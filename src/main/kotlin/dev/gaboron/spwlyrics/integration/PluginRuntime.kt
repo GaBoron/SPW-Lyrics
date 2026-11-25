@@ -111,6 +111,7 @@ private class PluginRuntimeSession : AutoCloseable {
     @Volatile private var timingPlayback: SpwTimingPlayback? = null
     @Volatile private var timingMedia: TimingMediaRuntime? = null
     @Volatile private var hostUi: HostUiIntegration? = null
+    private var lyricsReloadClock: AutoCloseable? = null
     @Volatile private var currentLyricsApi: CurrentLyricsBridge? = null
     @Volatile private var settings: PluginSettings? = null
     @Volatile private var cacheFolderOpener: CacheFolderOpener? = null
@@ -174,6 +175,7 @@ private class PluginRuntimeSession : AutoCloseable {
             LyricsResolver(providers, preferences = { settings?.lyricsPreferences() ?: dev.gaboron.spwlyrics.domain.LyricsPreferences() })
         }
         val hostRefreshBridge = ReflectiveLyricsRefreshBridge()
+        lyricsReloadClock = SpwLyricsReloadClock.install { !closed }
         val refreshBridge = object : LyricsRefreshBridge {
             override fun reloadCurrentLyrics(): Boolean {
                 val track = externalPlayback.snapshot()
@@ -420,9 +422,11 @@ private class PluginRuntimeSession : AutoCloseable {
         startupRecovery?.close()
         startupRecovery = null
         maintenance.shutdownNow()
-        val resources = listOfNotNull(currentLyricsApi, hostUi, workspace, timingMedia, settings, batchProcessor, precache, coordinator)
+        val resources = listOfNotNull(currentLyricsApi, hostUi, workspace, timingMedia, settings, batchProcessor, precache,
+            coordinator, lyricsReloadClock)
         currentLyricsApi = null
         hostUi = null
+        lyricsReloadClock = null
         workspace = null
         timingMedia = null
         timingPlayback = null

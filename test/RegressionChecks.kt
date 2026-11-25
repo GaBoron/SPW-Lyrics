@@ -3,6 +3,7 @@ package dev.gaboron.spwlyrics.regression
 import dev.gaboron.spwlyrics.application.AutomaticReplacementPolicy
 import dev.gaboron.spwlyrics.application.BackgroundAttemptGate
 import dev.gaboron.spwlyrics.application.LyricsLoadPhase
+import dev.gaboron.spwlyrics.integration.preservePausedLyricsClock
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -12,7 +13,8 @@ object RegressionChecks {
         replacementPolicy()
         backgroundRetry()
         concurrentCallbacks()
-        println("Replacement phase policy and background retry checks passed")
+        reloadClock()
+        println("Replacement policy, background retry and lyric clock checks passed")
     }
 
     private fun replacementPolicy() {
@@ -64,5 +66,25 @@ object RegressionChecks {
         } finally {
             workers.shutdownNow()
         }
+    }
+
+    private fun reloadClock() {
+        fun clockActions(initiallyPlaying: Boolean, resumeDuringPause: Boolean = false): List<String> {
+            var playing = initiallyPlaying
+            return buildList {
+                preservePausedLyricsClock(
+                    isPlaying = { playing },
+                    pause = {
+                        add("pause")
+                        playing = resumeDuringPause
+                    },
+                    resume = { add("resume") },
+                )
+            }
+        }
+
+        check(clockActions(initiallyPlaying = true).isEmpty())
+        check(clockActions(initiallyPlaying = false) == listOf("pause"))
+        check(clockActions(initiallyPlaying = false, resumeDuringPause = true) == listOf("pause", "resume"))
     }
 }
