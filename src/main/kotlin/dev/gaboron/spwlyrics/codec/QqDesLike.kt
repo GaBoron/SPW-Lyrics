@@ -1,3 +1,8 @@
+/*
+ * Based on Lyricify Lyrics Helper's DESHelper.cs, Copyright 2023 XY Wang, WXRIW.
+ * Adapted to Kotlin for QRC decryption under Apache-2.0.
+ * See THIRD_PARTY_NOTICES.md for the upstream source and license.
+ */
 package dev.gaboron.spwlyrics.codec
 
 /** QQ Music uses a DES-compatible construction with two historical S-box deviations. */

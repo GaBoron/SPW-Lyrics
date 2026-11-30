@@ -61,6 +61,11 @@ configurations.runtimeClasspath {
         .forEach { exclude(group = "androidx.compose.$it") }
 }
 
+tasks.processResources {
+    from("LICENSE", "THIRD_PARTY_NOTICES.md")
+    from("licenses") { into("licenses") }
+}
+
 tasks.jar {
     // Ignore Windows-only resources left in the output directory by earlier builds.
     exclude("native/compose/**")

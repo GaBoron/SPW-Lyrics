@@ -32,7 +32,7 @@
 | 批量管理 | 提前缓存歌词，按所选字段补充或覆盖音频标签 |
 | AMLL 互通 | 向 [AMLL into SPW](https://github.com/GaBoron/AMLL-into-SPW) 提供原始 TTML，保留来源中的声部、背景人声、翻译、音译和注音 |
 
-歌词来源包括 AMLL TTML DB、QQ 音乐、汽水音乐、酷狗音乐、网易云音乐、Apple Music / [lrc.red](https://lrc.red) 和 LrcShare；MusicBrainz 仅提供元数据，Apple Music 歌词依赖第三方服务。
+支持的歌词来源和选择顺序见[使用说明](docs/使用说明.md#自动加载)。
 
 ## 📦 安装与开始使用
 
@@ -57,4 +57,4 @@
 
 ## 📄 许可证
 
-[MIT License](LICENSE)。第三方资源声明随安装包保留，见[开发说明](docs/开发说明.md#参考与第三方资源)。
+[MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
