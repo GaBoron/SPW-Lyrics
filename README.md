@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/spw-lyrics-logo.svg" width="112" height="112" alt="">
+</p>
+
 <h1 align="center">SPW Lyrics</h1>
 
 <p align="center">

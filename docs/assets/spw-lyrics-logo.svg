@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="112" height="112" viewBox="0 0 112 112" role="img" aria-labelledby="title description">
+  <title id="title">SPW Lyrics</title>
+  <desc id="description">A magnifying glass framing three lyric lines, with the matching line highlighted.</desc>
+  <defs>
+    <linearGradient id="tile" x1="8" y1="8" x2="104" y2="104" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6245A1"/>
+      <stop offset="1" stop-color="#2B1B50"/>
+    </linearGradient>
+  </defs>
+  <rect x="8.75" y="8.75" width="94.5" height="94.5" rx="24.25" fill="url(#tile)" stroke="#A88DEB" stroke-width="1.5"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M69.5 69.5 81 81" stroke="#F5EEFF" stroke-width="7"/>
+    <circle cx="52" cy="52" r="23.25" stroke="#F5EEFF" stroke-width="5.5"/>
+    <path d="M42 43h17m-17 18h12" stroke="#D8C7FF" stroke-width="3.75"/>
+    <path d="M42 52h21" stroke="#7EF2DA" stroke-width="4.5"/>
+  </g>
+</svg>
