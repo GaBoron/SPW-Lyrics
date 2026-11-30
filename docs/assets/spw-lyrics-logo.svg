@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="112" height="112" viewBox="0 0 112 112" role="img" aria-labelledby="title description">
   <title id="title">SPW Lyrics</title>
-  <desc id="description">A rounded rectangular outline containing a music note and two lines of lyrics.</desc>
-  <rect x="15" y="24" width="82" height="64" rx="17" fill="none" stroke="#456EC3" stroke-width="6"/>
-  <path fill="#00877B" d="
-    M40 56.6V43a3 3 0 0 1 5.3-1.9c1.5 1.8 3.6 3.1 6.1 3.8
+  <desc id="description">A blue rounded square with a mint music note and two white lyric lines.</desc>
+  <rect x="12" y="12" width="88" height="88" rx="22" fill="#456EC3"/>
+  <path fill="#A9FAE9" d="
+    M40 58.6V45a3 3 0 0 1 5.3-1.9c1.5 1.8 3.6 3.1 6.1 3.8
     a2.5 2.5 0 0 1-1.3 4.8c-1.7-.5-3.4-1.2-5.1-2.3v13.1
     c0 4.4-3.7 7.6-8.6 7.6-4 0-6.6-2.2-6.6-5.4
     0-3.5 3.6-6.4 8-6.4.8 0 1.5.1 2.2.3z
   "/>
-  <path d="M62 47h17m-17 14h10" fill="none" stroke="#456EC3" stroke-width="6" stroke-linecap="round"/>
+  <path d="M62 49h17m-17 14h10" fill="none" stroke="#F6F9FF" stroke-width="6" stroke-linecap="round"/>
 </svg>
