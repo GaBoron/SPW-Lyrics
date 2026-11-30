@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/spw-lyrics-logo.svg" width="112" height="112" alt="">
+  <img src="docs/assets/spw-lyrics-logo.svg" width="160" height="160" alt="">
 </p>
 
 <h1 align="center">SPW Lyrics</h1>
