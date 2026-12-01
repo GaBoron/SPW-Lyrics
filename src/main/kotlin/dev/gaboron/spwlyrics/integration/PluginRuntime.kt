@@ -19,6 +19,7 @@ import dev.gaboron.spwlyrics.codec.MetadataTimedLyricsReader
 import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
+import dev.gaboron.spwlyrics.domain.LyricsPart
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
@@ -270,8 +271,8 @@ private class PluginRuntimeSession : AutoCloseable {
             override fun preview(candidate: LyricsCandidate) = coordinator?.preview(candidate)
             override fun automatic(query: TrackQuery) = coordinator?.previewAutomatic(query)
             override fun inspect(candidates: List<LyricsCandidate>, report: (LyricsCandidate) -> Unit) = resolver.inspectManual(candidates, report)
-            override fun apply(query: TrackQuery, candidate: LyricsCandidate) =
-                isCurrentTrack(query) && coordinator?.applyManual(query, candidate) == true
+            override fun apply(query: TrackQuery, candidate: LyricsCandidate, parts: Set<LyricsPart>) =
+                isCurrentTrack(query) && coordinator?.applyManual(query, candidate, parts) == true
             override fun useLocal(query: TrackQuery) = isCurrentTrack(query) && coordinator?.useLocal(query) == true
             override fun useAutomatic(query: TrackQuery) = isCurrentTrack(query) && coordinator?.useAutomatic(query) == true
             override fun delay(query: TrackQuery) = delays.get(query)

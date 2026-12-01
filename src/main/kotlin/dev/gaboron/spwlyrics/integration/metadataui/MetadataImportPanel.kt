@@ -4,6 +4,7 @@ import dev.gaboron.spwlyrics.integration.tutorialui.tutorialTarget
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.*
@@ -12,6 +13,9 @@ import dev.gaboron.spwlyrics.integration.composeui.DesktopButton
 import dev.gaboron.spwlyrics.integration.composeui.DesktopCheck
 import dev.gaboron.spwlyrics.domain.OnlineMetadataImport
 import dev.gaboron.spwlyrics.domain.AudioMetadataField
+import dev.gaboron.spwlyrics.domain.LyricsPart
+import dev.gaboron.spwlyrics.domain.availableParts
+import dev.gaboron.spwlyrics.codec.selectParts
 
 @Composable
 internal fun MetadataImportPanel(controller: MetadataEditorController, pending: OnlineMetadataImport, modifier: Modifier) {
@@ -46,9 +50,21 @@ internal fun MetadataImportPanel(controller: MetadataEditorController, pending: 
                 DesktopCheck(pending.lyricsSelected, controller::selectLyricsImport, enabled,
                     "内嵌歌词（${pending.lyricsDocument?.lines?.size ?: 0} 行）")
                 val document = pending.lyricsDocument
-                if (document != null) LyricsDocumentPreview(document.lines, pending.lyricsMainAgent, state.importId,
-                    Modifier.fillMaxWidth().height(320.dp))
-                else Text(pending.lyricsText)
+                if (document != null) {
+                    val options = remember(document) { document.availableParts() - LyricsPart.ORIGINAL }
+                    if (options.isNotEmpty()) {
+                        FlowRow(Modifier.padding(start = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (part in options) {
+                                val checked = part in pending.lyricsParts
+                                DesktopCheck(checked, { controller.selectLyricsPart(part, !checked) },
+                                    enabled && pending.lyricsSelected,
+                                    if (part == LyricsPart.TRANSLATION) "导入翻译" else "导入音译")
+                            }
+                        }
+                    }
+                    val lines = remember(document, pending.lyricsParts) { document.lines.selectParts(pending.lyricsParts) }
+                    LyricsDocumentPreview(lines, pending.lyricsMainAgent, state.importId, Modifier.fillMaxWidth().height(320.dp))
+                } else Text(pending.lyricsText)
             } else {
                 LyricsStatus("此候选没有可导入的歌词，可更换歌词来源后重试。")
             }

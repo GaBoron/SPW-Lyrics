@@ -21,8 +21,8 @@ import dev.gaboron.spwlyrics.integration.tutorialui.tutorialTarget
 @Composable
 internal fun ManualCandidateList(state: ManualSearchState, select: (CandidateScore) -> Unit, selectSort: (CandidateColumn) -> Unit, modifier: Modifier) {
     val sort = state.sort
-    val rows = remember(state.candidates, state.automatic, state.applied, sort) {
-        sort.rows(state.candidates, state.automatic, state.applied)
+    val rows = remember(state.candidates, state.automatic, state.applied, sort, state.typeFilter) {
+        sort.rows(state.candidates, state.automatic, state.applied).filter(state.typeFilter::matches)
     }
     val list = rememberLazyListState()
     val focus = remember { FocusRequester() }
@@ -51,6 +51,8 @@ internal fun ManualCandidateList(state: ManualSearchState, select: (CandidateSco
             }.focusable()) {
                 when {
                     state.readingTrack || rows.isEmpty() && (state.searching || state.matchingAutomatic) -> EmptyWorkspace("正在查找歌词", loading = true)
+                    rows.isEmpty() && state.searched && state.typeFilter != CandidateType.ALL ->
+                        EmptyWorkspace("没有符合此类型的结果", "歌词类型会随读取更新，也可切回「全部类型」查看其他候选")
                     rows.isEmpty() -> EmptyWorkspace(if (state.searched) "没有找到相关歌词" else "搜索你正在听的歌",
                         if (state.searched) "缩短关键词，或选择其他来源重试" else "选择结果后即可预览、应用或写入歌曲")
                     else -> {

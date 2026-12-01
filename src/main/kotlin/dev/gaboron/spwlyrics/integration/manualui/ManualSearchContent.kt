@@ -43,12 +43,7 @@ internal fun ManualSearchContent(controller: ManualSearchController, tutorial: M
             DesktopButton("恢复自动匹配", controller::useAutomatic, Modifier.tutorialTarget(ManualTutorialTarget.RECOVERY), enabled = state.canMutate)
             DesktopButton("切回本地歌词", controller::useLocal, enabled = state.canMutate)
             DesktopButton("应用元数据", controller::editMetadata, Modifier.tutorialTarget(ManualTutorialTarget.IMPORT), enabled = !state.busy && state.selected != null)
-            DesktopTooltip("仅更改当前歌曲使用的歌词，不修改歌曲文件") {
-                DesktopButton(if (state.selectedIsApplied) "已应用" else "应用歌词", controller::apply,
-                    Modifier.tutorialTarget(ManualTutorialTarget.APPLY),
-                    enabled = state.canMutate && state.document != null && !state.selectedIsApplied,
-                    primary = true, glyph = DesktopGlyph.Check)
-            }
+            ManualApplyLyrics(controller)
         }
     }
 }

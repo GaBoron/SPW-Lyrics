@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.Text
 import dev.gaboron.spwlyrics.integration.composeui.*
 import dev.gaboron.spwlyrics.integration.workspace.LyricsStatus
+import dev.gaboron.spwlyrics.integration.workspace.LyricsMenu
 import dev.gaboron.spwlyrics.integration.tutorialui.tutorialTarget
 
 /** A compact search desk leaves the page's width and height to candidates and lyrics. */
@@ -38,13 +39,15 @@ internal fun ManualSearchToolbar(controller: ManualSearchController, searchFocus
                     Box(Modifier.tutorialTarget(ManualTutorialTarget.SOURCE)) {
                         ManualSourceFilter(state.source, controller::source, !state.readingTrack && !state.mutating)
                     }
+                    LyricsMenu(state.typeFilter.title, CandidateType.entries, state.typeFilter, { it.title }, controller::typeFilter,
+                        enabled = !state.readingTrack && !state.mutating)
                     DesktopButton("搜索", controller::search, enabled = state.canSearch, primary = true, loading = state.searching)
                 }
             }
             if (maxWidth >= 900.dp) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 track(Modifier.weight(1f))
-                search(Modifier, Modifier.width(280.dp))
+                search(Modifier, Modifier.width(254.dp))
             } else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 track(Modifier.fillMaxWidth())
                 search(Modifier.widthIn(max = 560.dp).fillMaxWidth(), Modifier.weight(1f))

@@ -4,6 +4,7 @@ import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
+import dev.gaboron.spwlyrics.domain.LyricsPart
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import java.nio.charset.StandardCharsets
@@ -36,6 +37,7 @@ data class ManualOverride(
     val candidate: LyricsCandidate? = null,
     val modelVersion: Int = MANUAL_OVERRIDE_MODEL_VERSION,
     val embedded: Boolean = false,
+    val parts: Set<LyricsPart> = LyricsPart.ALL,
 )
 
 const val LYRICS_CACHE_MODEL_VERSION = 6
@@ -89,7 +91,11 @@ class FileLyricsCache(
             synchronized(memory) { memory[key]?.takeIf(::validLyrics)?.let { return it } }
             val stored = read(layout.lyrics(query))?.let { runCatching { json.decodeFromString<CachedLyrics>(it) }.getOrNull() }
                 ?.takeIf(::validLyrics)
-                ?.let { if (it.encoded == null) it.copy(encoded = SpwLyricsEncoder.encode(it.document)) else it }
+                ?.let {
+                    if (it.encoded == null || it.encoderVersion != SpwLyricsEncoder.VERSION) {
+                        it.copy(encoded = SpwLyricsEncoder.encode(it.document), encoderVersion = SpwLyricsEncoder.VERSION)
+                    } else it
+                }
             stored?.let { synchronized(memory) { memory[key] = it } }
             stored
         }
@@ -143,7 +149,7 @@ class FileLyricsCache(
     private fun trackLock(key: String): Any = trackLocks[(key.hashCode() and Int.MAX_VALUE) % trackLocks.size]
 
     private fun validLyrics(value: CachedLyrics): Boolean =
-        value.modelVersion == LYRICS_CACHE_MODEL_VERSION && value.encoderVersion == SpwLyricsEncoder.VERSION &&
+        value.modelVersion == LYRICS_CACHE_MODEL_VERSION &&
             (value.document.format != LyricsFormat.TTML || value.document.rawTtml != null) &&
             !expired(value.savedAtEpochMs, successTtl)
 

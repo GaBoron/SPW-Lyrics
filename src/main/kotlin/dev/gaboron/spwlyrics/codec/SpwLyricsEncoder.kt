@@ -7,7 +7,7 @@ import dev.gaboron.spwlyrics.domain.LyricsQuality
 import kotlin.math.max
 
 object SpwLyricsEncoder {
-    const val VERSION = 9
+    const val VERSION = 10
 
     fun encode(source: LyricsDocument, delayMs: Int = 0): String {
         if (source.isInstrumental) return ""
@@ -15,7 +15,7 @@ object SpwLyricsEncoder {
         if (document.lines.isEmpty()) return ""
         if (document.quality == LyricsQuality.PLAIN) {
             return document.lines.flatMap { line ->
-                listOfNotNull(line.text.takeIf(String::isNotBlank), line.translation?.takeIf(String::isNotBlank))
+                listOfNotNull(line.text.takeIf(String::isNotBlank), line.secondaryText())
             }.joinToString("\n")
         }
 
@@ -32,11 +32,17 @@ object SpwLyricsEncoder {
                     }
                     add(main)
 
-                    val secondary = line.translation?.takeIf(String::isNotBlank)
-                        ?: line.romanization?.takeIf(String::isNotBlank)
-                    secondary?.lineSequence()?.filter(String::isNotBlank)?.forEach { add(timestamp(start) + it) }
+                    line.secondaryText()?.lineSequence()?.filter(String::isNotBlank)?.forEach { add(timestamp(start) + it) }
                 }
         }.joinToString("\n")
+    }
+
+    private fun LyricLine.secondaryText(): String? {
+        val translated = translation?.takeIf(String::isNotBlank)
+        val romanized = romanization?.takeIf(String::isNotBlank)
+        if (translated == null || romanized == null) return translated ?: romanized
+        // The host consumes one secondary field per row. Keep both tracks in that field.
+        return (translated.lineSequence() + romanized.lineSequence()).filter(String::isNotBlank).joinToString(" · ")
     }
 
     private fun displayStart(original: Long, end: Long?, occupied: MutableSet<Long>): Long {

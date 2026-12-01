@@ -13,6 +13,7 @@ internal data class OnlineMetadataImport(
     val lyricsDocument: LyricsDocument? = null,
     val lyricsMainAgent: String = "v1",
     val lyricsSelected: Boolean = true,
+    val lyricsParts: Set<LyricsPart> = LyricsPart.ALL,
 ) {
     val hasSelection get() = fields.any { (field, value) -> field in selected && value.isNotBlank() } ||
         coverSelected && cover != null || lyricsSelected && !lyricsText.isNullOrBlank()
