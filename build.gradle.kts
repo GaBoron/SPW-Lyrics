@@ -5,8 +5,8 @@ plugins {
     kotlin("jvm") version "2.4.20"
     kotlin("plugin.serialization") version "2.4.20"
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.20"
-    id("org.jetbrains.compose") version "1.12.2"
-    id("com.xuncorp.spw.workshop") version "0.1.0-dev23"
+    id("org.jetbrains.compose") version "1.13.0-rc01"
+    id("com.xuncorp.spw.workshop") version "0.1.0-dev24"
 }
 
 group = "dev.gaboron.spwlyrics"
@@ -28,7 +28,7 @@ kotlin {
 
 dependencies {
     compileOnly(kotlin("stdlib"))
-    compileOnly("com.github.Moriafly.spw-workshop-api:spw-workshop-api:0.1.0-dev23") {
+    compileOnly("com.github.Moriafly.spw-workshop-api:spw-workshop-api:0.1.0-dev24") {
         isTransitive = false
     }
     compileOnly("org.pf4j:pf4j:3.12.0")
@@ -38,14 +38,14 @@ dependencies {
     implementation("net.jthink:jaudiotagger:3.0.1")
     // Native decoding is leased from the separately installed SPW Media Runtime.
     implementation("io.github.gaboron.spwmedia:spw-media-sdk:0.2.0")
-    // The host renders plugin pages with its Compose classes and platform-native Skiko.
-    compileOnly("org.jetbrains.compose.desktop:desktop:1.12.2")
+    // Share Compose, Skiko and Salt UI types and theme state with the host.
+    compileOnly("org.jetbrains.compose.desktop:desktop:1.13.0-rc01")
     // Use the host's native bridge for protocol activation, without bundling JNA.
     compileOnly("net.java.dev.jna:jna-platform:5.18.1")
-    implementation("io.github.moriafly:salt-ui:3.0.0-beta03")
+    compileOnly("io.github.moriafly:salt-ui:3.1.0-alpha02")
 }
 
-// UI components are packaged; shared runtimes and the native dispatcher belong to SPW.
+// Shared runtimes and the native dispatcher belong to SPW.
 configurations.runtimeClasspath {
     exclude(group = "org.jetbrains.kotlin")
     exclude(group = "org.jetbrains.skiko")

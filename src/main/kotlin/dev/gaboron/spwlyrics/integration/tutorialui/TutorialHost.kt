@@ -42,7 +42,8 @@ import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.Text
 import dev.gaboron.spwlyrics.integration.SponsorLink
 import dev.gaboron.spwlyrics.integration.composeui.DesktopButton
-import dev.gaboron.spwlyrics.integration.composeui.LocalDesktopPopupMaterial
+import com.moriafly.salt.ui.UnstableSaltUiApi
+import com.moriafly.salt.ui.material.subMaterial
 import kotlinx.coroutines.delay
 
 private data class TutorialAnchor(val owner: Any, val bounds: Rect)
@@ -110,10 +111,10 @@ internal fun <S : TutorialStep, D : AutoCloseable> TutorialHost(controller: Tuto
 }
 
 @Composable
+@OptIn(UnstableSaltUiApi::class)
 private fun <S : TutorialStep> TutorialOverlay(controller: TutorialController<S>, target: Rect, placementTarget: Rect, modifier: Modifier) {
     val accent = SaltTheme.colors.highlight
     val corners = SaltTheme.shapes.large
-    val material = LocalDesktopPopupMaterial.current
     val density = LocalDensity.current
     val focus = remember { FocusRequester() }
     var bubbleSize by remember { mutableStateOf(IntSize.Zero) }
@@ -161,7 +162,7 @@ private fun <S : TutorialStep> TutorialOverlay(controller: TutorialController<S>
         val bubbleOffset = position.value
         val shape = remember(corners, target, bubbleOffset) { TutorialBubbleShape(corners, target.translate(-bubbleOffset)) }
         val bounds = Modifier.clip(shape)
-        val surface = material?.invoke(bounds) ?: bounds.background(SaltTheme.colors.popup)
+        val surface = bounds.subMaterial(fallback = SaltTheme.colors.popup)
         Canvas(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
             drawTutorialSpotlight(target, accent)
         }

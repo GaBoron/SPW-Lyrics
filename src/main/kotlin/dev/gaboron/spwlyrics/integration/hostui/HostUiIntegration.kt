@@ -26,7 +26,6 @@ internal class HostUiIntegration(
         val cached: Boolean,
         val bridge: HostUiBridge,
         val menu: Result<HostPlayerMenu>,
-        val captionMenuReady: Boolean,
     )
     private val worker = Executors.newSingleThreadScheduledExecutor { Thread(it, "spw-lyrics-host-ui").apply { isDaemon = true } }
     @Volatile private var stopped = false
@@ -91,12 +90,8 @@ internal class HostUiIntegration(
             checkActive()
             val main = HostUiDiscovery.discover(index)
             checkActive()
-            val popup = runCatching { HostPopupMaterialDiscovery.discover(index) }.onFailure {
-                System.getLogger("SPW Lyrics").log(System.Logger.Level.WARNING, "宿主菜单材质未接入，使用普通菜单", it)
-            }.getOrNull()
-            checkActive()
             val menu = runCatching { HostPlayerMenuDiscovery.discover(index) }
-            prepareTargets(host, HostUiTargets(main, popup, menu.getOrNull()), source, cached = false, menuFailure = menu.exceptionOrNull())
+            prepareTargets(host, HostUiTargets(main, menu.getOrNull()), source, cached = false, menuFailure = menu.exceptionOrNull())
         }
     }
 
@@ -108,20 +103,13 @@ internal class HostUiIntegration(
         menuFailure: Throwable? = null,
     ): Prepared = performance.measure(PluginPerformance.Operation.HOST_PREPARE) {
         checkActive()
-        val bridge = HostUiBridge(targets.main, host.classLoader, workspace, targets.popup)
-        val captionMenu = runCatching {
-            bridge.prepareCaptionMenu(checkNotNull(targets.menu))
-        }
-        if (cached) captionMenu.getOrThrow()
-        else captionMenu.onFailure {
-            System.getLogger("SPW Lyrics").log(System.Logger.Level.WARNING, "宿主顶部菜单未接入，使用兼容菜单", it)
-        }
+        val bridge = HostUiBridge(targets.main, host.classLoader, workspace)
         val menu = runCatching {
             if (menuFailure != null) throw menuFailure
-            HostPlayerMenu(checkNotNull(targets.menu), host.classLoader, workspace) { bridge.isDarkTheme() }
+            HostPlayerMenu(checkNotNull(targets.menu), host.classLoader, workspace)
         }
         if (cached) menu.getOrThrow()
-        Prepared(targets, source, cached, bridge, menu, captionMenu.isSuccess)
+        Prepared(targets, source, cached, bridge, menu)
     }
 
     private fun install(prepared: Prepared) {
@@ -151,7 +139,7 @@ internal class HostUiIntegration(
                 checkActive()
                 workspace.beforeOpen = prepared.bridge::enter
                 workspace.available = true
-                if (!prepared.cached && menuInstalled && prepared.captionMenuReady && prepared.targets.complete) execute {
+                if (!prepared.cached && menuInstalled) execute {
                     checkActive()
                     prepared.source?.let { cache.write(it, prepared.targets) }
                 }

@@ -11,10 +11,9 @@ import java.util.Properties
 /** Descriptors only: bridge objects, host instances, class loaders and Hook handles are never cached. */
 internal data class HostUiTargets(
     val main: HostUiDiscovery.Targets,
-    val popup: HostPopupMaterialDiscovery.Targets?,
     val menu: HostPlayerMenuDiscovery.Targets?,
 ) {
-    val complete: Boolean get() = popup != null && menu != null
+    val complete: Boolean get() = menu != null
 }
 
 internal data class HostUiSource(val path: Path, val hostClass: String, val size: Long, val modified: String) {
@@ -46,14 +45,9 @@ internal class HostUiTargetCache(private val path: Path) {
                 values.method("main.collapsePlayer"), values.field("main.playerState"), values.method("main.playerExpanded"),
                 values.items("main.navigation") { values.method(it) }, values.field("main.backStack"),
                 values.items("main.locals") { values.field(it) },
-                HostThemeDiscovery.Targets(values.method("theme.configs"), values.method("theme.dark")),
             ),
-            popup = HostPopupMaterialDiscovery.Targets(values.method("popup.modifier"), values.field("popup.material"),
-                values.method("popup.menu")),
             menu = HostPlayerMenuDiscovery.Targets(
-                values.method("menu.builder"), values.required("menu.scope"),
-                values.required("menu.scopeParameter").toInt(), values.required("menu.popupParameter").toInt(),
-                values.method("menu.dismiss"), values.method("menu.label"),
+                values.method("menu.builder"), values.required("menu.scopeParameter").toInt(),
             ),
         )
     }.getOrNull()
@@ -81,19 +75,9 @@ internal class HostUiTargetCache(private val path: Path) {
             putItems("main.navigation", main.navigation()) { key, value -> putMethod(key, value) }
             putField("main.backStack", main.backStack())
             putItems("main.locals", main.locals()) { key, value -> putField(key, value) }
-            putMethod("theme.configs", main.theme().configs())
-            putMethod("theme.dark", main.theme().dark())
-            val popup = checkNotNull(targets.popup)
-            putMethod("popup.modifier", popup.modifier())
-            putField("popup.material", popup.material())
-            putMethod("popup.menu", popup.menu())
             val menu = checkNotNull(targets.menu)
             putMethod("menu.builder", menu.builder())
-            setProperty("menu.scope", menu.scope())
             setProperty("menu.scopeParameter", menu.scopeParameter().toString())
-            setProperty("menu.popupParameter", menu.popupParameter().toString())
-            putMethod("menu.dismiss", menu.dismiss())
-            putMethod("menu.label", menu.label())
         }
         save(values)
     }
@@ -153,7 +137,7 @@ internal class HostUiTargetCache(private val path: Path) {
     }
 
     private companion object {
-        const val FORMAT = "2"
+        const val FORMAT = "3"
         const val MAX_BYTES = 128 * 1024
     }
 }
