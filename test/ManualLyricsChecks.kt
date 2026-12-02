@@ -54,9 +54,24 @@ internal object ManualLyricsChecks {
 
     fun run() {
         projectionPreservesTtml()
+        playbackEncodesSeparateSecondaryLines()
         manualSelectionSurvivesRefetch()
         lrcRedAttributionStaysOutsideLyrics()
         ManualPlaybackChecks.run()
+    }
+
+    private fun playbackEncodesSeparateSecondaryLines() {
+        val row = LyricLine(text = "Original", translation = "Translation\n\nMore translation", romanization = "Romanized")
+        val plain = LyricsDocument(source, LyricsFormat.PLAIN, listOf(row))
+        check(SpwLyricsEncoder.encode(plain) == "Original\nTranslation\nMore translation\nRomanized")
+
+        val timed = LyricsDocument(source, LyricsFormat.LRC, listOf(row.copy(startMs = 1_000L, endMs = 3_000L)))
+        check(SpwLyricsEncoder.encode(timed, delayMs = 250).lines() == listOf(
+            "[00:01.250]Original[00:03.250]",
+            "[00:01.250]Translation",
+            "[00:01.250]More translation",
+            "[00:01.250]Romanized",
+        ))
     }
 
     private fun projectionPreservesTtml() {
