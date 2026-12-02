@@ -17,30 +17,41 @@ internal class JmxTtmlReceiver(
     private val server: MBeanServer = ManagementFactory.getPlatformMBeanServer(),
     private val external: ExternalPlaybackClient = ExternalPlaybackClient(),
 ) : NativeTtmlReceiver {
+    private val footer = JmxLyricsFooter(server)
+    private data class ReceiverState(val external: String?, val native: Boolean, val footer: Boolean, val generation: Long)
     private val generation = AtomicLong()
     private val listener = NotificationListener { notification, _ ->
-        if (notification is MBeanServerNotification && notification.mBeanName == NAME) generation.incrementAndGet()
+        if (notification is MBeanServerNotification &&
+            (notification.mBeanName == NAME || notification.mBeanName == JmxLyricsFooter.NAME)) generation.incrementAndGet()
     }
     private var listening = false
 
     override fun state(): Any? {
-        external.snapshot()?.let { return it.identity }
         if (!listening) {
             server.addNotificationListener(MBeanServerDelegate.DELEGATE_NAME, listener, null, null)
             listening = true
         }
-        return if (server.isRegistered(NAME) && server.getAttribute(NAME, "ProtocolVersion") == 1 &&
-            server.getAttribute(NAME, "Active") == true) generation.get() else null
+        val playback = external.snapshot()?.identity
+        val native = nativeActive()
+        val hasFooter = footer.active()
+        return if (playback != null || native || hasFooter) ReceiverState(playback, native, hasFooter, generation.get()) else null
     }
 
+    private fun nativeActive(): Boolean = runCatching {
+        server.isRegistered(NAME) && server.getAttribute(NAME, "ProtocolVersion") == 1 &&
+            server.getAttribute(NAME, "Active") == true
+    }.getOrDefault(false)
+
+    override fun updateFooter(query: TrackQuery, document: LyricsDocument?) = footer.update(query, document)
+
     override fun submit(query: TrackQuery, rawTtml: String, offsetMs: Long): Boolean =
-        (query.path.isNotBlank() || query.trackId.isNotBlank()) && state() != null && server.invoke(
+        (query.path.isNotBlank() || query.trackId.isNotBlank()) && nativeActive() && server.invoke(
             NAME, "submitTtml", arrayOf<Any>(query.trackId, query.path, rawTtml, offsetMs),
             arrayOf("java.lang.String", "java.lang.String", "java.lang.String", "long"),
         ) == true
 
     override fun select(query: TrackQuery, rawTtml: String?, offsetMs: Long): Boolean {
-        if ((query.path.isBlank() && query.trackId.isBlank()) || state() == null) return false
+        if ((query.path.isBlank() && query.trackId.isBlank()) || !nativeActive()) return false
         // The optional selection operation preserves protocol-1 compatibility with older receivers.
         if (server.getMBeanInfo(NAME).operations.any { it.name == "selectLyrics" }) return server.invoke(
             NAME, "selectLyrics", arrayOf<Any>(query.trackId, query.path, rawTtml.orEmpty(), offsetMs),
@@ -54,7 +65,7 @@ internal class JmxTtmlReceiver(
             matchingExternal(query)?.let(external::clear)
             return
         }
-        if ((query.path.isNotBlank() || query.trackId.isNotBlank()) && state() != null) server.invoke(
+        if ((query.path.isNotBlank() || query.trackId.isNotBlank()) && nativeActive()) server.invoke(
             NAME, "clearTtml", arrayOf(query.trackId, query.path),
             arrayOf("java.lang.String", "java.lang.String"),
         )

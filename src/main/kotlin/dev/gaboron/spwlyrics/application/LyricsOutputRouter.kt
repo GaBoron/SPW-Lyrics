@@ -18,6 +18,7 @@ interface NativeTtmlReceiver : AutoCloseable {
     fun clear(query: TrackQuery)
     /** A playback provider can accept the complete document without a host lyric reload. */
     fun selectDocument(query: TrackQuery, document: LyricsDocument?, offsetMs: Int): Boolean? = null
+    fun updateFooter(query: TrackQuery, document: LyricsDocument?) {}
     override fun close() {}
 }
 
@@ -108,7 +109,7 @@ class LyricsOutputRouter(
             selection = null
             fallback = null
             revision++
-            worker.execute { runCatching { receiver.clear(query) } }
+            worker.execute { clearOutputs(query) }
         }
     }
 
@@ -122,7 +123,7 @@ class LyricsOutputRouter(
             (selection ?: return) to revision
         }
         if (!current(selected.query)) {
-            runCatching { receiver.clear(selected.query) }
+            clearOutputs(selected.query)
             synchronized(lock) {
                 if (revision == expectedRevision) { selection = null; revision++ }
             }
@@ -139,6 +140,9 @@ class LyricsOutputRouter(
             receiver.select(selected.query, raw, if (raw == null) 0 else selected.delayMs.toLong())
         }.getOrDefault(false))
         if (!accepted) runCatching { receiver.clear(selected.query) }
+        if (current(selected.query) && synchronized(lock) { !closed && revision == expectedRevision }) {
+            runCatching { receiver.updateFooter(selected.query, selected.document) }
+        }
         val stillCurrent = current(selected.query)
         val shouldRefresh = synchronized(lock) {
             if (closed || revision != expectedRevision || !stillCurrent) {
@@ -153,13 +157,18 @@ class LyricsOutputRouter(
             }
         }
         // Submissions and clears share this worker: a superseded result cannot clear a newer submit.
-        if (accepted && synchronized(lock) { closed || revision != expectedRevision || !stillCurrent }) {
-            runCatching { receiver.clear(selected.query) }
+        if (synchronized(lock) { closed || revision != expectedRevision || !stillCurrent }) {
+            clearOutputs(selected.query)
         }
         if (shouldRefresh && current(selected.query)) refresh(selected.query)
     }
 
     private fun current(query: TrackQuery): Boolean = runCatching { isCurrent(query) }.getOrDefault(false)
+
+    private fun clearOutputs(query: TrackQuery) {
+        runCatching { receiver.clear(query) }
+        runCatching { receiver.updateFooter(query, null) }
+    }
 
     override fun close() {
         synchronized(lock) {
@@ -169,7 +178,7 @@ class LyricsOutputRouter(
             selection = null
             revision++
             worker.execute {
-                previous?.let { runCatching { receiver.clear(it.query) } }
+                previous?.let { clearOutputs(it.query) }
                 runCatching(receiver::close)
             }
             worker.shutdown()
