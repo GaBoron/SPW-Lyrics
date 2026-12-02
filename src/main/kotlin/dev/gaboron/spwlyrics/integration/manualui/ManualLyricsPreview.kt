@@ -14,7 +14,6 @@ internal fun ManualLyricsPreview(state: ManualSearchState, modifier: Modifier) {
     }
     LyricsSection(modifier) {
         LyricsSectionTitle("歌词预览")
-        LyricsSourceAttribution(state.document)
         val mode = when { state.selected == null -> 0; state.previewing -> 1; lines.isEmpty() -> 2; else -> 3 }
         LyricsTransition(mode, Modifier.weight(1f).fillMaxWidth()) { page ->
             when (page) {
