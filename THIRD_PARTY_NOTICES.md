@@ -38,7 +38,7 @@ Jaudiotagger 以未经修改的独立 JAR 发行。可获取 [v3.0.1 源码和�
 | --- | --- |
 | [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db#共享协议) | 歌词索引和逐词 TTML。上游以 CC0 1.0 分享提交者自行编写的部分，外来数据沿用原提供方的共享协议。 |
 | QQ 音乐、汽水音乐、酷狗音乐、网易云音乐 | 曲目搜索、歌词和可用的元数据及封面。 |
-| [lrc.red](https://lrc.red/api) | Apple Music / lrc.red 来源优先搜索的 ISRC 歌词目录。插件按 API 要求标识客户端，并在歌词末尾保留来源链接。 |
+| [lrc.red](https://lrc.red/api) | Apple Music / lrc.red 来源优先搜索的 ISRC 歌词目录。插件标识请求客户端，并在歌词预览和播放器菜单中显示来源链接。 |
 | [iTunes Search API](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/) 与 [Paxsenix](https://lyrics.paxsenix.org/) | Apple Music / lrc.red 来源的备用曲目搜索和 TTML 获取。 |
 | [LrcShare](https://api.lrcshare.com/docs/) | 歌词目录、搜索和下载。 |
 | [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_Database/License) 与 [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive) | 曲目元数据及关联封面。 |

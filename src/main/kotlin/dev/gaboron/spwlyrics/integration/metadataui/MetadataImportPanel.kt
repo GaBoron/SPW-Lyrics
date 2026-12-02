@@ -51,6 +51,7 @@ internal fun MetadataImportPanel(controller: MetadataEditorController, pending: 
                     "内嵌歌词（${pending.lyricsDocument?.lines?.size ?: 0} 行）")
                 val document = pending.lyricsDocument
                 if (document != null) {
+                    LyricsSourceAttribution(document)
                     val options = remember(document) { document.availableParts() - LyricsPart.ORIGINAL }
                     if (options.isNotEmpty()) {
                         FlowRow(Modifier.padding(start = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

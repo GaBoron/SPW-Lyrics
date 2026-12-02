@@ -3,6 +3,7 @@ package dev.gaboron.spwlyrics.integration.manualui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.gaboron.spwlyrics.application.ManualLyricsSelection
 import dev.gaboron.spwlyrics.domain.CandidateScore
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsPart
@@ -34,17 +35,16 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
     private var searchGeneration = 0
     private var previewGeneration = 0
     private var automaticGeneration = 0
+    private var trackRead: Future<*>? = null
+    private var followAfterMutation = false
     private var inspection: Future<*>? = null
     private var automatic: Future<*>? = null
 
     fun searchMetadata(query: TrackQuery) {
         if (closed || state.mutating) return
-        inspection?.cancel(true)
-        automatic?.cancel(true)
-        automaticGeneration++
-        trackGeneration++
-        searchGeneration++
-        previewGeneration++
+        trackRead?.cancel(true)
+        ++trackGeneration
+        invalidateTrackResults()
         state = ManualSearchState(query = query, source = state.source, sort = state.sort, typeFilter = CandidateType.ALL,
             metadataOnly = true, readingTrack = false,
             keywords = listOf(query.title, query.artists.joinToString(" ")).filter(String::isNotBlank).joinToString(" "),
@@ -52,28 +52,54 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         search()
     }
 
-    fun refreshTrack() {
-        if (closed || state.mutating || state.readingTrack && trackGeneration > 0) return
+    private fun invalidateTrackResults() {
         inspection?.cancel(true)
         automatic?.cancel(true)
         automaticGeneration++
-        val generation = ++trackGeneration
         searchGeneration++
         previewGeneration++
-        state = ManualSearchState(source = state.source, sort = state.sort, typeFilter = state.typeFilter)
-        submit({ trackGeneration == generation }, {
-            operations.currentQuery()?.let { Triple(it, operations.delay(it), operations.applied(it)) }
+    }
+
+    fun followCurrentTrack() {
+        if (state.mutating) {
+            followAfterMutation = true
+            return
+        }
+        readCurrentTrack(force = false)
+    }
+
+    fun refreshTrack() = readCurrentTrack(force = true)
+
+    private fun readCurrentTrack(force: Boolean) {
+        if (closed || state.mutating) return
+        val generation = ++trackGeneration
+        trackRead?.cancel(true)
+        val previous = state.query.takeUnless { force || state.metadataOnly }
+        state = state.copy(readingTrack = true)
+        trackRead = submit({ trackGeneration == generation }, {
+            val current = operations.currentQuery()
+            if (current != null && current == previous) return@submit null
+            TrackRead(current, current?.let(operations::delay) ?: 0, current?.let(operations::applied))
         }, { loaded ->
-            state = state.copy(
-                query = loaded?.first, keywords = loaded?.first?.title.orEmpty(),
-                delayText = (loaded?.second ?: 0).toString(), savedDelay = loaded?.second ?: 0,
-                applied = loaded?.third?.let { MatchEngine.score(loaded.first, it.candidate) },
-                appliedParts = loaded?.third?.parts ?: LyricsPart.ALL,
-                readingTrack = false, status = if (loaded == null) "请先播放歌曲，再点击“刷新歌曲”。" else "正在搜索…",
+            if (loaded == null) {
+                state = state.copy(readingTrack = false)
+                return@submit
+            }
+            invalidateTrackResults()
+            val query = loaded.query
+            state = ManualSearchState(
+                query = query, keywords = query?.title.orEmpty(),
+                delayText = loaded.delay.toString(), savedDelay = loaded.delay,
+                applied = query?.let { loaded.applied?.let { selection -> MatchEngine.score(query, selection.candidate) } },
+                appliedParts = loaded.applied?.parts ?: LyricsPart.ALL,
+                source = state.source, sort = state.sort, typeFilter = state.typeFilter, readingTrack = false,
+                status = if (query == null) "请先播放歌曲，再点击“刷新歌曲”。" else "正在搜索…",
             )
-            if (loaded != null) search()
+            if (query != null) search()
         }, { state = state.copy(readingTrack = false); reportFailure(it) })
     }
+
+    private data class TrackRead(val query: TrackQuery?, val delay: Int, val applied: ManualLyricsSelection?)
 
     fun keywords(value: String) {
         if (value != state.keywords) { invalidateSearch(); state = state.copy(keywords = value) }
@@ -241,8 +267,9 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
     fun localLyricsSaved(path: String) {
         if (closed || state.query?.path != path) return
         // An earlier apply request must not restore its badge after a later file write.
-        trackGeneration++
+        if (state.mutating) trackGeneration++
         state = state.copy(applied = null, mutating = false)
+        resumeFollowingPlayback()
     }
 
     fun useAutomatic() {
@@ -273,7 +300,8 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         submit({ searchGeneration == generation }, { operations.metadata(candidate) }, { enriched ->
             state = state.copy(mutating = false, status = "在线元数据已读取。")
             operations.editMetadata(query, enriched, document, preserveDraft)
-        }, { state = state.copy(mutating = false); reportFailure(it) })
+            resumeFollowingPlayback()
+        }, ::mutationFailed)
     }
 
     private fun mutate(message: String, action: () -> Boolean, success: () -> Unit = {}) {
@@ -284,7 +312,20 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
             state = state.copy(mutating = false)
             if (result) { success(); status(message) }
             else status("操作未完成：当前歌曲可能已变化，请刷新当前歌曲后重试。", true)
-        }, { state = state.copy(mutating = false); reportFailure(it) })
+            resumeFollowingPlayback()
+        }, ::mutationFailed)
+    }
+
+    private fun mutationFailed(error: Throwable) {
+        state = state.copy(mutating = false)
+        reportFailure(error)
+        resumeFollowingPlayback()
+    }
+
+    private fun resumeFollowingPlayback() {
+        if (!followAfterMutation) return
+        followAfterMutation = false
+        followCurrentTrack()
     }
 
     private fun status(message: String, error: Boolean = false) { state = state.copy(status = message, error = error) }
@@ -307,5 +348,5 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
     }
 
     // A submitted apply/save may finish after the user closes the view, as before.
-    override fun close() { closed = true; inspection?.cancel(true); automatic?.cancel(true); workers.shutdown() }
+    override fun close() { closed = true; trackRead?.cancel(true); inspection?.cancel(true); automatic?.cancel(true); workers.shutdown() }
 }

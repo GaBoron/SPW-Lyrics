@@ -7,6 +7,8 @@ import dev.gaboron.spwlyrics.application.LyricsRefreshBridge
 import dev.gaboron.spwlyrics.application.LyricsResolver
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
 import dev.gaboron.spwlyrics.codec.TtmlCodec
+import dev.gaboron.spwlyrics.codec.lrcRedSourceUrl
+import dev.gaboron.spwlyrics.codec.removeLegacyLrcRedCredit
 import dev.gaboron.spwlyrics.codec.selectParts
 import dev.gaboron.spwlyrics.domain.LyricLine
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
@@ -16,6 +18,8 @@ import dev.gaboron.spwlyrics.domain.LyricsPart
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.provider.LyricsProvider
+import dev.gaboron.spwlyrics.provider.LrcRedClient
+import dev.gaboron.spwlyrics.provider.ProviderHttp
 import dev.gaboron.spwlyrics.storage.CachedLyrics
 import dev.gaboron.spwlyrics.storage.LyricsCache
 import dev.gaboron.spwlyrics.storage.ManualOverride
@@ -51,6 +55,8 @@ internal object ManualLyricsChecks {
     fun run() {
         projectionPreservesTtml()
         manualSelectionSurvivesRefetch()
+        lrcRedAttributionStaysOutsideLyrics()
+        ManualPlaybackChecks.run()
     }
 
     private fun projectionPreservesTtml() {
@@ -69,6 +75,31 @@ internal object ManualLyricsChecks {
 
         val plain = LyricsDocument(source, LyricsFormat.PLAIN, listOf(LyricLine(text = "Original", romanization = "Romanized")))
         check(SpwLyricsEncoder.encode(plain.selectParts(originalAndRoman)) == "Original\nRomanized")
+    }
+
+    private fun lrcRedAttributionStaysOutsideLyrics() {
+        val isrc = "USAAA2600001"
+        val url = "https://lrc.red/s/$isrc"
+        val ttml = checkNotNull(original.rawTtml)
+        val client = LrcRedClient(object : ProviderHttp {
+            override fun get(url: String, headers: Map<String, String>): String {
+                check(url == "https://lrc.red/s/$isrc.ttml")
+                return ttml
+            }
+            override fun postJson(url: String, body: String, headers: Map<String, String>): String = error("Unexpected POST")
+            override fun postForm(url: String, values: Map<String, String>, headers: Map<String, String>): String = error("Unexpected POST")
+        })
+        val fetched = checkNotNull(client.fetch(candidate.copy(source = LyricsSource.APPLE, remoteId = "lrc.red:$isrc")))
+        check(fetched.lrcRedSourceUrl() == url)
+        check(fetched.rawTtml == ttml && "lrc.red" !in SpwLyricsEncoder.encode(fetched))
+
+        val legacy = ttml.replace("</body>", """<div><p begin="4001ms" ttm:role="x-credit">lrc.red · $url</p></div></body>""")
+        val legacyDocument = codec.parse(legacy, LyricsSource.APPLE).copy(metadata = fetched.metadata)
+        check(legacyDocument.lines.last().sourceCredit)
+        val restored = legacyDocument.removeLegacyLrcRedCredit()
+        check(restored.lines == fetched.lines && restored.lrcRedSourceUrl() == url)
+        check("lrc.red" !in SpwLyricsEncoder.encode(restored))
+        check(codec.parse(checkNotNull(restored.rawTtml), LyricsSource.APPLE).lines == fetched.lines)
     }
 
     private fun manualSelectionSurvivesRefetch() {

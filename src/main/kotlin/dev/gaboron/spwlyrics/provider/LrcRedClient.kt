@@ -2,7 +2,6 @@ package dev.gaboron.spwlyrics.provider
 
 import dev.gaboron.spwlyrics.codec.LyricsContentFilter
 import dev.gaboron.spwlyrics.codec.TtmlCodec
-import dev.gaboron.spwlyrics.codec.TtmlSourceCredit
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsSource
@@ -47,8 +46,10 @@ internal class LrcRedClient(private val http: ProviderHttp) {
         if (!candidate.remoteId.startsWith(ID_PREFIX) || !ISRC.matches(isrc)) return null
         val raw = http.get("$BASE/s/$isrc.ttml", HEADERS)
         val document = LyricsContentFilter.clean(TtmlCodec().parse(raw, LyricsSource.APPLE), candidate) ?: return null
-        // Attribution travels with playback, TTML handoff and exported lyrics, including offline use.
-        return TtmlSourceCredit.append(document, "lrc.red", "$BASE/s/$isrc")
+        return document.copy(metadata = document.metadata + mapOf(
+            "source_name" to listOf("lrc.red"),
+            "source_url" to listOf("$BASE/s/$isrc"),
+        ))
     }
 
     companion object {

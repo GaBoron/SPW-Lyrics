@@ -1,6 +1,7 @@
 package dev.gaboron.spwlyrics.storage
 
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
+import dev.gaboron.spwlyrics.codec.removeLegacyLrcRedCredit
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
@@ -89,13 +90,9 @@ class FileLyricsCache(
         synchronized(memory) { memory[key]?.takeIf(::validLyrics)?.let { return it } }
         return synchronized(trackLock(key)) {
             synchronized(memory) { memory[key]?.takeIf(::validLyrics)?.let { return it } }
-            val stored = read(layout.lyrics(query))?.let { runCatching { json.decodeFromString<CachedLyrics>(it) }.getOrNull() }
-                ?.takeIf(::validLyrics)
-                ?.let {
-                    if (it.encoded == null || it.encoderVersion != SpwLyricsEncoder.VERSION) {
-                        it.copy(encoded = SpwLyricsEncoder.encode(it.document), encoderVersion = SpwLyricsEncoder.VERSION)
-                    } else it
-                }
+            val stored = read(layout.lyrics(query))?.let { raw ->
+                runCatching { json.decodeFromString<CachedLyrics>(raw).takeIf(::validLyrics)?.restorePlayback() }.getOrNull()
+            }
             stored?.let { synchronized(memory) { memory[key] = it } }
             stored
         }
@@ -152,6 +149,12 @@ class FileLyricsCache(
         value.modelVersion == LYRICS_CACHE_MODEL_VERSION &&
             (value.document.format != LyricsFormat.TTML || value.document.rawTtml != null) &&
             !expired(value.savedAtEpochMs, successTtl)
+
+    private fun CachedLyrics.restorePlayback(): CachedLyrics {
+        val restored = document.removeLegacyLrcRedCredit()
+        if (restored === document && encoded != null && encoderVersion == SpwLyricsEncoder.VERSION) return this
+        return copy(document = restored, encoded = SpwLyricsEncoder.encode(restored), encoderVersion = SpwLyricsEncoder.VERSION)
+    }
 
     private fun expired(epochMs: Long, ttl: Duration): Boolean =
         Instant.ofEpochMilli(epochMs).plus(ttl).isBefore(clock.instant())

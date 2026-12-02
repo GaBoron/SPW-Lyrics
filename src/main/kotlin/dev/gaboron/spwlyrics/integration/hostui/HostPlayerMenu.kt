@@ -37,6 +37,9 @@ internal class HostPlayerMenu(
                     val scope = call.args[targets.scopeParameter()] as? PopupMenuScope ?: return
                     scope.lyricsToolItem("手动搜索歌词", DesktopGlyph.Search) { workspace.open(LyricsToolPage.SEARCH) }
                     scope.lyricsToolItem("编辑元数据", DesktopGlyph.Lyrics) { workspace.open(LyricsToolPage.METADATA) }
+                    workspace.currentLyricsSourceUrl()?.let { url ->
+                        scope.lyricsToolItem("歌词来源 · lrc.red", DesktopGlyph.Lyrics) { workspace.openLyricsSource(url) }
+                    }
                 }
             })
     }

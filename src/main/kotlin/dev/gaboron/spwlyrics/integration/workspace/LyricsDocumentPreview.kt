@@ -18,7 +18,17 @@ import androidx.compose.ui.unit.sp
 import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.Text
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
+import dev.gaboron.spwlyrics.codec.lrcRedSourceUrl
 import dev.gaboron.spwlyrics.domain.LyricLine
+import dev.gaboron.spwlyrics.domain.LyricsDocument
+import dev.gaboron.spwlyrics.integration.composeui.DesktopButton
+
+@Composable
+internal fun LyricsSourceAttribution(document: LyricsDocument?) {
+    val url = document?.lrcRedSourceUrl() ?: return
+    val uriHandler = LocalUriHandler.current
+    DesktopButton("来源 · lrc.red", { uriHandler.openUri(url) })
+}
 
 internal fun lyricVoiceLabel(duet: Boolean, background: Boolean): String =
     (if (duet) "对唱 · 右" else "主唱 · 左") + if (background) " · 背景人声" else ""
