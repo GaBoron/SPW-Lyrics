@@ -40,7 +40,7 @@
 
 ## 📦 安装与开始使用
 
-面向 **SPW 1.20.0 / Workshop API dev24 / JVM 25**。Windows 与 Linux 共用 `.spmod`，直接导入 SPW，无需解压或另装 JVM。
+面向 **SPW 1.20.0 / Workshop API dev24 / JVM 25**。Windows 与 Linux 共用 `.spmod`，直接导入 SPW，无需解压或另装 JVM。仍在使用 SPW 1.19 / dev23 时，请下载 [v3.5.0](https://github.com/GaBoron/SPW-Lyrics/releases/tag/v3.5.0)。
 
 1. 从 [Releases](https://github.com/GaBoron/SPW-Lyrics/releases/latest) 下载 `.spmod`，在 SPW「设置 → 创意工坊」中导入并启用。
 2. 授予「读取曲库」权限；使用管理页面和播放器菜单时，还需「类变换」权限。
