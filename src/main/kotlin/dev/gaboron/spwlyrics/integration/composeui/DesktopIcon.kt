@@ -6,11 +6,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 
-internal enum class DesktopGlyph { Search, Refresh, Chevron, Check, Library, Lyrics, Back, Exit, Edit, Drag }
+internal enum class DesktopGlyph { Search, Refresh, Chevron, Dropdown, Check, Library, Lyrics, Back, Exit, Edit, Drag }
 
 @Composable
 internal fun DesktopIcon(glyph: DesktopGlyph, color: Color, modifier: Modifier = Modifier.size(15.dp)) {
@@ -21,6 +22,12 @@ internal fun DesktopIcon(glyph: DesktopGlyph, color: Color, modifier: Modifier =
         when (glyph) {
             DesktopGlyph.Search -> { drawCircle(color, size.width * .28f, point(10f, 10f), style = Stroke(stroke)); line(15f, 15f, 21f, 21f) }
             DesktopGlyph.Chevron -> { line(6f, 9f, 12f, 15f); line(12f, 15f, 18f, 9f) }
+            DesktopGlyph.Dropdown -> drawPath(Path().apply {
+                moveTo(point(5f, 8f).x, point(5f, 8f).y)
+                lineTo(point(19f, 8f).x, point(19f, 8f).y)
+                lineTo(point(12f, 16f).x, point(12f, 16f).y)
+                close()
+            }, color)
             DesktopGlyph.Check -> { line(5f, 12f, 10f, 17f); line(10f, 17f, 20f, 6f) }
             DesktopGlyph.Back -> { line(14f, 5f, 7f, 12f); line(7f, 12f, 14f, 19f) }
             DesktopGlyph.Exit -> { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }

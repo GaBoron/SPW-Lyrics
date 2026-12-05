@@ -2,6 +2,7 @@ package dev.gaboron.spwlyrics.integration.manualui
 
 import dev.gaboron.spwlyrics.domain.CandidateScore
 import dev.gaboron.spwlyrics.domain.LyricsDocument
+import dev.gaboron.spwlyrics.domain.LyricsPart
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
@@ -13,9 +14,11 @@ internal data class ManualSearchState(
     val keywords: String = "",
     val source: LyricsSource? = null,
     val sort: CandidateColumn = CandidateColumn.PREFERENCE,
+    val typeFilter: CandidateType = CandidateType.ALL,
     val candidates: List<CandidateScore> = emptyList(),
     val automatic: CandidateScore? = null,
     val applied: CandidateScore? = null,
+    val appliedParts: Set<LyricsPart> = LyricsPart.ALL,
     val automaticDocument: LyricsDocument? = null,
     val matchingAutomatic: Boolean = false,
     val sourceStatuses: Map<LyricsSource, ProviderSearchStatus> = ProviderSearchStatus.unchecked(),

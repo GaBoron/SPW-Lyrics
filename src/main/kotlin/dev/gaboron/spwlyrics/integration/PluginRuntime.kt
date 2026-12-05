@@ -16,9 +16,11 @@ import dev.gaboron.spwlyrics.application.LyricsStartupRecovery
 import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.codec.TtmlCodec
 import dev.gaboron.spwlyrics.codec.MetadataTimedLyricsReader
+import dev.gaboron.spwlyrics.codec.lrcRedSourceUrl
 import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
+import dev.gaboron.spwlyrics.domain.LyricsPart
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
@@ -191,16 +193,7 @@ private class PluginRuntimeSession : AutoCloseable {
         }
         val output = LyricsOutputRouter(
             receiver = JmxTtmlReceiver(external = externalPlayback),
-            isCurrent = { query ->
-                if (query.isExternalPlayback) externalPlayback.snapshot()?.let {
-                    it.uri == query.playbackUri && it.sessionId == query.playbackSessionId &&
-                        it.trackRevision == query.playbackTrackRevision && it.provider == query.playbackProvider &&
-                        it.sourceName.canonicalName == query.playbackObjectName
-                } == true else externalPlayback.snapshot() == null &&
-                    WorkshopApi.playback.getCurrentMediaItem()?.let { item ->
-                        item.path == query.path && (query.trackId.isBlank() || item.id.isBlank() || query.trackId == item.id)
-                    } == true
-            },
+            isCurrent = ::isCurrentPlaybackOutput,
             refresh = { refreshBridge.reloadCurrentLyrics() },
         )
         coordinator = performance.measure(Operation.COORDINATOR) { LyricsLoadCoordinator(
@@ -270,8 +263,8 @@ private class PluginRuntimeSession : AutoCloseable {
             override fun preview(candidate: LyricsCandidate) = coordinator?.preview(candidate)
             override fun automatic(query: TrackQuery) = coordinator?.previewAutomatic(query)
             override fun inspect(candidates: List<LyricsCandidate>, report: (LyricsCandidate) -> Unit) = resolver.inspectManual(candidates, report)
-            override fun apply(query: TrackQuery, candidate: LyricsCandidate) =
-                isCurrentTrack(query) && coordinator?.applyManual(query, candidate) == true
+            override fun apply(query: TrackQuery, candidate: LyricsCandidate, parts: Set<LyricsPart>) =
+                isCurrentTrack(query) && coordinator?.applyManual(query, candidate, parts) == true
             override fun useLocal(query: TrackQuery) = isCurrentTrack(query) && coordinator?.useLocal(query) == true
             override fun useAutomatic(query: TrackQuery) = isCurrentTrack(query) && coordinator?.useAutomatic(query) == true
             override fun delay(query: TrackQuery) = delays.get(query)
@@ -295,7 +288,12 @@ private class PluginRuntimeSession : AutoCloseable {
         }
         workspace = performance.measure(Operation.WORKSPACE) {
             LyricsWorkspace({ LyricsWorkspaceSession(manualOperations, metadataOperations, tutorialPreferences, batch, describeBatchFailure,
-                timingTransport, calibration, SpwTimingAudioDecoder(timingRuntime, TimingRuntimeInstall(channel), performance)) }, ::toastWarning)
+                timingTransport, calibration, SpwTimingAudioDecoder(timingRuntime, TimingRuntimeInstall(channel), performance)) }, ::toastWarning) {
+                val selected = output.currentSelection()
+                selected?.document?.lrcRedSourceUrl()?.takeIf {
+                    !closed && runCatching { isCurrentPlaybackOutput(selected.query) }.getOrDefault(false)
+                }
+            }
         }
         hostUi = performance.measure(Operation.HOST_START) {
             HostUiIntegration(
@@ -316,7 +314,6 @@ private class PluginRuntimeSession : AutoCloseable {
             open = { _, stillCurrent -> java.awt.EventQueue.invokeLater {
                 if (!closed && stillCurrent() && workspace?.available == true) {
                     workspace?.open(LyricsToolPage.SEARCH)
-                    workspace?.session?.manual?.refreshTrack()
                 }
             } },
             match = { query, stillCurrent -> if (!closed && stillCurrent()) coordinator?.useAutomatic(query) },
@@ -504,6 +501,14 @@ private class PluginRuntimeSession : AutoCloseable {
     private fun isCurrentTrack(query: TrackQuery): Boolean = currentQuery()?.let {
         if (query.isExternalPlayback) it == query else it.key == query.key
     } == true
+
+    private fun isCurrentPlaybackOutput(query: TrackQuery): Boolean {
+        val external = externalPlayback.snapshot()
+        if (query.isExternalPlayback) return external?.identity == externalTrackIdentity(query)
+        return external == null && WorkshopApi.playback.getCurrentMediaItem()?.let { item ->
+            item.path == query.path && (query.trackId.isBlank() || item.id.isBlank() || query.trackId == item.id)
+        } == true
+    }
 
     private fun externalTrackIdentity(query: TrackQuery): String = listOf(query.playbackObjectName, query.playbackProvider,
         query.playbackSessionId, query.playbackTrackRevision.toString(), query.playbackUri).joinToString("") { "${it.length}:$it" }

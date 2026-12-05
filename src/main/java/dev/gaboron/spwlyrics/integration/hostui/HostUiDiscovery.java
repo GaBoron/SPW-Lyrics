@@ -12,8 +12,7 @@ public final class HostUiDiscovery {
     public record Site(Method target, String caller) {}
     public record Targets(Site page, Site captionEntry, Method captionControl, Method back, Method closeWindow,
                           Method navigate, Method collapsePlayer, Field playerState, Method playerExpanded,
-                          List<Method> navigation, Field backStack, List<Field> locals,
-                          HostThemeDiscovery.Targets theme) {}
+                          List<Method> navigation, Field backStack, List<Field> locals) {}
 
     public static Targets discover(HostBytecodeIndex index) {
         var bodies = index.methods().stream().toList();
@@ -72,8 +71,7 @@ public final class HostUiDiscovery {
         var playerExpanded = unique(back.calls().stream().filter(c -> c.descriptor().equals("()Z")
             && playerState.descriptor().equals("L" + c.owner() + ";")).distinct().toList(), "player sheet expanded state");
         return new Targets(page, captionSite, caption.method(), back.method(), closeWindow, navigate.method(), collapse, playerState, playerExpanded,
-            navigation, stack, locals,
-            HostThemeDiscovery.discover(index, entry.method().owner()));
+            navigation, stack, locals);
     }
 
     private static Site site(HostBytecodeIndex index, Method target) {

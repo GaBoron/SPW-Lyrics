@@ -42,7 +42,7 @@ internal class LyricsWorkspaceSession(
         if (metadata.state.loaded == null && !metadata.state.busy) metadata.current()
     }
     val manualTutorial = tutorial(TutorialKind.SEARCH, ManualTutorialStep.entries) {
-        if (manual.state.query == null && !manual.state.mutating) manual.refreshTrack()
+        manual.followCurrentTrack()
     }
     val batchTutorial = tutorial(TutorialKind.BATCH, BatchTutorialStep.entries) {
         if (batch.state.keys.isEmpty()) batch.load()
@@ -60,9 +60,14 @@ internal class LyricsWorkspaceSession(
     fun select(value: LyricsToolPage, initialize: Boolean = true) {
         if (timingFocused && value != LyricsToolPage.METADATA) timing.leave()
         page = value
-        if (!initialized.add(value) || !initialize) return
+        if (!initialize) return
+        if (value == LyricsToolPage.SEARCH) {
+            if (!manualTutorial.active || manual.state.metadataOnly) manual.followCurrentTrack()
+            return
+        }
+        if (!initialized.add(value)) return
         when (value) {
-            LyricsToolPage.SEARCH -> if (!manualTutorial.active) manual.refreshTrack()
+            LyricsToolPage.SEARCH -> Unit
             LyricsToolPage.BATCH -> if (!batchTutorial.active) batch.load()
             LyricsToolPage.METADATA -> if (!metadataTutorial.active && metadata.state.loaded == null && !metadata.state.busy) metadata.current()
         }

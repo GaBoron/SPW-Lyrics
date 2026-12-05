@@ -5,32 +5,45 @@ import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataLyricsView
 import java.awt.EventQueue
+import java.awt.Desktop
+import java.net.URI
 
 /** Owns the host page session. Hook integration supplies readiness and navigation activation. */
 internal class LyricsWorkspace(private val createSession: () -> LyricsWorkspaceSession,
-    private val onFailure: (String) -> Unit) : AutoCloseable {
+    private val onFailure: (String) -> Unit,
+    val currentLyricsSourceUrl: () -> String?,
+) : AutoCloseable {
     var session by mutableStateOf<LyricsWorkspaceSession?>(null)
         private set
     var available = false
     var beforeOpen: () -> Unit = {}
     private var stopped = false
 
-    fun open(page: LyricsToolPage? = null) = onEdt {
-        if (stopped) return@onEdt
-        if (!available) {
-            onFailure("歌词管理主窗口入口尚未启用，请检查类变换权限及插件启动提示。")
-            return@onEdt
+    fun openLyricsSource(url: String) {
+        runCatching { Desktop.getDesktop().browse(URI(url)) }.onFailure {
+            onFailure("无法打开歌词来源：$url")
         }
-        if (runCatching(beforeOpen).onFailure {
-            onFailure("歌词管理页面未能打开：${it.cause?.message ?: it.message}")
-        }.isFailure) return@onEdt
-        val active = session ?: createSession().also { session = it }
+    }
+
+    fun open(page: LyricsToolPage? = null) = onEdt {
+        val active = openSession() ?: return@onEdt
         active.select(page ?: active.page)
     }
 
+    private fun openSession(): LyricsWorkspaceSession? {
+        if (stopped) return null
+        if (!available) {
+            onFailure("歌词管理主窗口入口尚未启用，请检查类变换权限及插件启动提示。")
+            return null
+        }
+        if (runCatching(beforeOpen).onFailure {
+            onFailure("歌词管理页面未能打开：${it.cause?.message ?: it.message}")
+        }.isFailure) return null
+        return session ?: createSession().also { session = it }
+    }
+
     fun importSearch(query: TrackQuery, candidate: dev.gaboron.spwlyrics.domain.LyricsCandidate, document: LyricsDocument?, preserveDraft: Boolean) = onEdt {
-        open()
-        session?.let { active ->
+        openSession()?.let { active ->
             active.select(LyricsToolPage.METADATA, initialize = false)
             if (active.lyricsView == MetadataLyricsView.TIMING) active.selectLyricsView(MetadataLyricsView.STRUCTURED)
             if (active.metadata.state.busy) onFailure("元数据正在读写，请完成后重试导入。")
@@ -39,8 +52,7 @@ internal class LyricsWorkspace(private val createSession: () -> LyricsWorkspaceS
     }
 
     fun searchMetadata(query: TrackQuery) = onEdt {
-        open()
-        session?.let { active ->
+        openSession()?.let { active ->
             if (active.manual.state.mutating) onFailure("搜索页正在处理，请完成后重试。")
             else {
                 active.select(LyricsToolPage.SEARCH, initialize = false)

@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://github.com/GaBoron/SPW-Lyrics/releases/latest"><img src="https://img.shields.io/github/v/release/GaBoron/SPW-Lyrics?label=Release&color=6750A4" alt="最新版本"></a>
   <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3821567732"><img src="https://img.shields.io/badge/Steam-Workshop-1B2838?logo=steam&logoColor=white" alt="Steam 创意工坊"></a>
-  <img src="https://img.shields.io/badge/SPW-1.19.0-3A7AFE" alt="目标 SPW 版本">
+  <img src="https://img.shields.io/badge/SPW-1.20.0-3A7AFE" alt="目标 SPW 版本">
   <img src="https://img.shields.io/badge/Windows%20%2F%20Linux-0078D4" alt="Windows 和 Linux">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/GaBoron/SPW-Lyrics?color=2E8B57" alt="MIT 许可证"></a>
 </p>
@@ -40,7 +40,7 @@
 
 ## 📦 安装与开始使用
 
-面向 **SPW 1.19.0 / Workshop API dev23 / JVM 25**。Windows 与 Linux 共用 `.spmod`，直接导入 SPW，无需解压或另装 JVM。SPW 1.18 请按 [v0.4.0](https://github.com/GaBoron/SPW-Lyrics/releases/tag/v0.4.0) 的说明安装旧版。
+面向 **SPW 1.20.0 / Workshop API dev24 / JVM 25**。Windows 与 Linux 共用 `.spmod`，直接导入 SPW，无需解压或另装 JVM。
 
 1. 从 [Releases](https://github.com/GaBoron/SPW-Lyrics/releases/latest) 下载 `.spmod`，在 SPW「设置 → 创意工坊」中导入并启用。
 2. 授予「读取曲库」权限；使用管理页面和播放器菜单时，还需「类变换」权限。

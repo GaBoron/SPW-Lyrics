@@ -82,5 +82,20 @@ internal class TtmlSecondaryText(private val xml: Document) {
         val ROMANIZATIONS = setOf("romanization", "transliteration", "x-roman")
         private val SECONDARY_ROLES = TRANSLATIONS + ROMANIZATIONS
         private val BACKGROUND_ROLES = setOf("background", "x-bg")
+
+        fun removeExcluded(xml: Document, translation: Boolean, romanization: Boolean) {
+            val elements = xml.getElementsByTagName("*")
+            // Walk backwards because these are live DOM collections.
+            for (index in elements.length - 1 downTo 0) {
+                val element = elements.item(index) as Element
+                val role = element.getAttributeNS(TTM, "role").ifBlank { element.getAttribute("role") }.lowercase()
+                val linkedTrack = element.namespaceURI in SOURCE_NAMESPACES
+                val excludedTranslation = !translation && (role in TRANSLATIONS ||
+                    linkedTrack && element.localName in setOf("translations", "translation"))
+                val excludedRomanization = !romanization && (role in ROMANIZATIONS ||
+                    linkedTrack && element.localName in setOf("transliterations", "transliteration"))
+                if (excludedTranslation || excludedRomanization) element.parentNode.removeChild(element)
+            }
+        }
     }
 }

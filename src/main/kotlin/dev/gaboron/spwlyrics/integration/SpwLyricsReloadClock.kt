@@ -18,14 +18,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class SpwLyricsReloadClock private constructor(
     internal val applyDocument: Method,
     private val emitter: Field,
-    private val playing: Method,
     private val pause: Method,
     private val resume: Method,
 ) {
     internal fun afterApply(service: Any) {
         val clock = emitter.get(service)
         preservePausedLyricsClock(
-            isPlaying = { playing.invoke(null, service) as Boolean },
+            isPlaying = { WorkshopApi.playback.isPlaying() },
             pause = { pause.invoke(null, clock) },
             resume = { resume.invoke(null, clock) },
         )
@@ -59,12 +58,9 @@ internal class SpwLyricsReloadClock private constructor(
             val emitterType = emitter.type
             val apply = service.declaredMethods.single { method ->
                 method.name == "lyricsLoader\$lambda\$0" && Modifier.isStatic(method.modifiers) &&
-                    method.parameterCount == 2 && method.parameterTypes[0] == service && method.returnType == Unit::class.java
+                    method.parameterCount == 3 && method.parameterTypes[0] == service &&
+                    method.parameterTypes[1] == String::class.java && method.returnType == Unit::class.java
             }
-            val playing = service.declaredMethods.single { method ->
-                method.name.startsWith("lyricsEmitter\$lambda\$") && Modifier.isStatic(method.modifiers) &&
-                    method.parameterTypes.contentEquals(arrayOf(service)) && method.returnType == Boolean::class.javaPrimitiveType
-            }.also { check(it.trySetAccessible()) }
 
             val owner = service.name.replace('.', '/')
             val emitterOwner = emitterType.name.replace('.', '/')
@@ -85,7 +81,7 @@ internal class SpwLyricsReloadClock private constructor(
             fun action(call: InvokeInstruction): Method = emitterType
                 .getDeclaredMethod(call.name().stringValue(), emitterType)
                 .also { check(it.trySetAccessible()) }
-            return SpwLyricsReloadClock(apply, emitter, playing, action(stateCalls.last()), action(resumeCall))
+            return SpwLyricsReloadClock(apply, emitter, action(stateCalls.last()), action(resumeCall))
         }
 
         private fun calls(service: Class<*>, owner: String, method: String): List<InvokeInstruction> {

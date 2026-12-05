@@ -14,7 +14,10 @@ object RegressionChecks {
         backgroundRetry()
         concurrentCallbacks()
         reloadClock()
-        println("Replacement policy, background retry and lyric clock checks passed")
+        ManualLyricsChecks.run()
+        SodaMusicChecks.run()
+        LyricsCreditChecks.run()
+        println("Replacement policy, background retry, lyric clock, manual selection, Soda Music and lyric credits checks passed")
     }
 
     private fun replacementPolicy() {

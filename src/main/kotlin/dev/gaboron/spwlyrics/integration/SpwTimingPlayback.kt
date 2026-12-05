@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicLong
 /** Public playback commands plus the exact clock and speed used by the host's lyric renderer. */
 internal class SpwTimingPlayback : TimingPlayback {
     override fun pauseForCalibration() { WorkshopApi.playback.pause() }
-    private data class Access(val controller: Any, val service: Any, val position: Method, val playing: Method,
+    private data class Access(val controller: Any, val service: Any, val position: Method,
         val rate: Method, val changeRate: Method)
     private var access: Access? = null
     private var checkedPaths: Pair<Path, String>? = null
@@ -25,7 +25,7 @@ internal class SpwTimingPlayback : TimingPlayback {
         val generation = seekGeneration.get()
         val prepared = access ?: discover().also { access = it }
         val position = (prepared.position.invoke(null, prepared.service) as Number).toLong()
-        val playing = prepared.playing.invoke(null, prepared.service) as Boolean
+        val playing = WorkshopApi.playback.isPlaying()
         val rate = (prepared.rate.invoke(prepared.controller) as Number).toFloat()
         val after = matching(expectedPath)
         check(item.id == after.id && item.path == after.path) { "宿主已切歌，请重新播放正在编辑的文件。" }
@@ -70,12 +70,13 @@ internal class SpwTimingPlayback : TimingPlayback {
         val serviceField = type.declaredFields.single { Modifier.isStatic(it.modifiers) && it.type.name == "com.xuncorp.voxzen.service.PlaybackService" }
         check(serviceField.trySetAccessible())
         val service = checkNotNull(serviceField.get(null))
-        // These host-owned suppliers are the clock and playing-state sources wired into its lyrics emitter.
-        fun supplier(result: Class<*>): Method = service.javaClass.declaredMethods.single { method ->
+        // Use the same position source as the host's lyrics emitter.
+        val position = service.javaClass.declaredMethods.single { method ->
             Modifier.isStatic(method.modifiers) && method.name.startsWith("lyricsEmitter\$lambda\$") &&
-                method.returnType == result && method.parameterTypes.contentEquals(arrayOf(service.javaClass))
+                method.returnType == Long::class.javaPrimitiveType &&
+                method.parameterTypes.contentEquals(arrayOf(service.javaClass))
         }.also { check(it.trySetAccessible()) }
-        Access(controller, service, supplier(Long::class.javaPrimitiveType!!), supplier(Boolean::class.javaPrimitiveType!!),
+        Access(controller, service, position,
             type.getMethod("getPlaybackSpeed"), type.getMethod("changeSpeed", Float::class.javaPrimitiveType))
     } catch (error: Exception) {
         throw IllegalStateException("当前 SPW 版本的打轴时钟或倍速接口不可用，请更新宿主或反馈版本信息。", error)

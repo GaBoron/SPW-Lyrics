@@ -7,15 +7,15 @@ import dev.gaboron.spwlyrics.domain.LyricsQuality
 import kotlin.math.max
 
 object SpwLyricsEncoder {
-    const val VERSION = 9
+    const val VERSION = 11
 
     fun encode(source: LyricsDocument, delayMs: Int = 0): String {
         if (source.isInstrumental) return ""
         val document = LyricsTimingOffset.shift(source, delayMs)
         if (document.lines.isEmpty()) return ""
         if (document.quality == LyricsQuality.PLAIN) {
-            return document.lines.flatMap { line ->
-                listOfNotNull(line.text.takeIf(String::isNotBlank), line.translation?.takeIf(String::isNotBlank))
+            return document.lines.asSequence().flatMap { line ->
+                sequenceOf(line.text).filter(String::isNotBlank) + line.secondaryLines()
             }.joinToString("\n")
         }
 
@@ -32,12 +32,13 @@ object SpwLyricsEncoder {
                     }
                     add(main)
 
-                    val secondary = line.translation?.takeIf(String::isNotBlank)
-                        ?: line.romanization?.takeIf(String::isNotBlank)
-                    secondary?.lineSequence()?.filter(String::isNotBlank)?.forEach { add(timestamp(start) + it) }
+                    line.secondaryLines().forEach { add(timestamp(start) + it) }
                 }
         }.joinToString("\n")
     }
+
+    private fun LyricLine.secondaryLines(): Sequence<String> =
+        sequenceOf(translation, romanization).filterNotNull().flatMap(String::lineSequence).filter(String::isNotBlank)
 
     private fun displayStart(original: Long, end: Long?, occupied: MutableSet<Long>): Long {
         var display = original

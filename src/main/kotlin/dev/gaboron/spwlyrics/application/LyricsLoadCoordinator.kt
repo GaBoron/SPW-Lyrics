@@ -2,12 +2,15 @@ package dev.gaboron.spwlyrics.application
 
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
+import dev.gaboron.spwlyrics.domain.LyricsPart
 import dev.gaboron.spwlyrics.domain.TrackQuery
+import dev.gaboron.spwlyrics.domain.availableParts
 import dev.gaboron.spwlyrics.storage.CachedLyrics
 import dev.gaboron.spwlyrics.storage.LyricsCache
 import dev.gaboron.spwlyrics.storage.ManualOverride
 import dev.gaboron.spwlyrics.storage.LyricsDelaySettings
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
+import dev.gaboron.spwlyrics.codec.selectParts
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -19,6 +22,8 @@ import dev.gaboron.spwlyrics.diagnostics.PluginPerformance
 interface LyricsRefreshBridge {
     fun reloadCurrentLyrics(): Boolean
 }
+
+internal data class ManualLyricsSelection(val candidate: LyricsCandidate, val parts: Set<LyricsPart> = LyricsPart.ALL)
 
 class LyricsLoadCoordinator(
     private val cache: LyricsCache,
@@ -40,6 +45,7 @@ class LyricsLoadCoordinator(
     private val qualityUpgradeAttempts = BackgroundAttemptGate(QUALITY_UPGRADE_RETRY_SECONDS)
     private val notifiedFailures = ConcurrentHashMap.newKeySet<String>()
     private val selectionLock = Any()
+    private var manualRendering: ManualRendering? = null
     private var selectionRevision = 0L
     private var trackGeneration = 0L
     @Volatile private var closed = false
@@ -56,12 +62,14 @@ class LyricsLoadCoordinator(
     }
 
     /** Restores the applied identity and its cached preview without requiring another provider request. */
-    fun manualSelection(query: TrackQuery): LyricsCandidate? {
-        val candidate = cache.getSelection(query)?.takeUnless { it.local }?.candidate ?: return null
-        cache.getLyrics(query)?.takeIf { cached ->
-            cached.candidate?.let { it.source == candidate.source && it.remoteId == candidate.remoteId } == true
-        }?.let { resolver.rememberManual(ResolvedLyrics(candidate, it.document, it.selectionKey)) }
-        return candidate
+    internal fun manualSelection(query: TrackQuery): ManualLyricsSelection? {
+        val override = cache.getSelection(query)?.takeUnless { it.local } ?: return null
+        val candidate = override.candidate ?: return null
+        val cached = cache.getLyrics(query)?.takeIf { it.matches(candidate) }
+        if (cached == null) return ManualLyricsSelection(candidate, override.parts)
+        val inspected = candidate.copy(qualityHint = cached.document.quality)
+        resolver.rememberManual(ResolvedLyrics(inspected, cached.document, cached.selectionKey))
+        return ManualLyricsSelection(inspected, override.parts)
     }
 
     fun selectionChanged() {
@@ -114,14 +122,15 @@ class LyricsLoadCoordinator(
             if (override?.local == true) return@synchronized followHost(query)
             val automaticLoadAllowed = replacementPolicy.allowsAutomaticLoad(phase)
             if (override?.candidate == null && !automaticLoadAllowed) return@synchronized followHost(query)
-            cache.getLyrics(query)?.takeIf { override?.candidate != null || it.selectionKey == resolver.selectionKey() }?.let { cached ->
+            cache.getLyrics(query)?.takeIf { usableCache(it, override?.candidate) }?.let { cached ->
                 notifiedFailures.remove(query.key)
                 if (override?.candidate == null && !tasks.contains(query.key)) {
                     startQualityUpgradeIfNeeded(query, resolvedFromCache(query, cached))
                 }
-                return@synchronized render(query, cached.document, cached.encoded)
+                val playback = if (override?.candidate != null) playbackLyrics(cached, override.parts) else cached
+                return@synchronized render(query, playback.document, playback.encoded)
             }
-            startLoad(query, override?.candidate)
+            startLoad(query, override?.takeIf { it.candidate != null })
             // Delivery takes the same lock, so a fast result follows this initial handback.
             followHost(query)
         }
@@ -133,8 +142,8 @@ class LyricsLoadCoordinator(
         val override = cache.getSelection(query)
         if (override?.local == true) return null
         if (override?.candidate == null && hasLocalLyrics) return null
-        if (cache.getLyrics(query)?.let { override?.candidate != null || it.selectionKey == resolver.selectionKey() } == true) return null
-        return startLoad(query, override?.candidate, background = true)
+        if (cache.getLyrics(query)?.let { usableCache(it, override?.candidate) } == true) return null
+        return startLoad(query, override?.takeIf { it.candidate != null }, background = true)
     }
 
     fun searchManual(query: TrackQuery, keywords: String, source: dev.gaboron.spwlyrics.domain.LyricsSource?,
@@ -152,22 +161,27 @@ class LyricsLoadCoordinator(
         return resolved?.takeIf { it.selectionKey == resolver.selectionKey() }?.also(resolver::rememberManual)
     }
 
-    fun applyManual(query: TrackQuery, candidate: LyricsCandidate): Boolean {
+    fun applyManual(query: TrackQuery, candidate: LyricsCandidate, parts: Set<LyricsPart> = LyricsPart.ALL): Boolean {
         val expectedRevision = synchronized(selectionLock) {
             if (closed || !isCurrent(query)) return false
             ++selectionRevision
         }
         tasks.cancel(upgradeKey(query))
         val resolved = resolver.fetchManual(candidate) ?: return false
+        val available = resolved.document.availableParts()
+        require(parts.any { it in available }) { "所选内容在这份歌词中不可用。" }
         val cached = resolver.toCache(resolved)
+        val rendering = prepareManualRendering(cached, parts)
         synchronized(selectionLock) {
             if (closed || !isCurrent(query) || selectionRevision != expectedRevision) return false
             tasks.cancel(query.key)
             tasks.cancel(upgradeKey(query))
-            cache.putOverride(query, ManualOverride(local = false, source = candidate.source, candidate = candidate))
+            cache.putOverride(query, ManualOverride(local = false, source = candidate.source, candidate = candidate, parts = parts))
             cache.clearSavedLyrics(query)
             cache.putLyrics(query, cached)
-            offer(query, resolved.document)
+            manualRendering = rendering
+            val playback = rendering?.playback ?: cached
+            offer(query, playback.document)
             notifiedFailures.remove(query.key)
             refreshOrNotify(query)
         }
@@ -241,7 +255,7 @@ class LyricsLoadCoordinator(
         return null
     }
 
-    private fun startLoad(query: TrackQuery, manual: LyricsCandidate?, background: Boolean = false): Future<*> =
+    private fun startLoad(query: TrackQuery, manual: ManualOverride?, background: Boolean = false): Future<*> =
         tasks.start(query.key, background) { isActive ->
             try {
                 if (manual == null) {
@@ -256,15 +270,19 @@ class LyricsLoadCoordinator(
                         else recordAutomaticFailure(query)
                     }
                 } else {
-                    val fetched = resolver.fetchManual(manual) ?: return@start
+                    val fetched = resolver.fetchManual(checkNotNull(manual.candidate)) ?: return@start
+                    val available = fetched.document.availableParts()
+                    if (manual.parts.none { it in available }) return@start
                     val cached = resolver.toCache(fetched)
+                    val rendering = prepareManualRendering(cached, manual.parts)
                     synchronized(selectionLock) {
-                        if (!isActive() || cache.getSelection(query)?.candidate != manual) return@start
+                        if (!isActive() || cache.getSelection(query) != manual) return@start
                         if (query.isExternalPlayback && !isCurrent(query)) return@start
                         cache.putLyrics(query, cached)
                         notifiedFailures.remove(query.key)
                         if (current.get()?.key == query.key) {
-                            offer(query, fetched.document)
+                            manualRendering = rendering
+                            offer(query, (rendering?.playback ?: cached).document)
                             refreshOrNotify(query)
                         }
                     }
@@ -275,6 +293,26 @@ class LyricsLoadCoordinator(
                 if (isActive() && manual == null) recordAutomaticFailure(query)
             }
         }
+
+    private fun CachedLyrics.matches(candidate: LyricsCandidate): Boolean =
+        this.candidate?.let { it.source == candidate.source && it.remoteId == candidate.remoteId } == true
+
+    private fun usableCache(cached: CachedLyrics, manual: LyricsCandidate?): Boolean =
+        if (manual != null) cached.matches(manual) else cached.selectionKey == resolver.selectionKey()
+
+    private data class ManualRendering(val original: CachedLyrics, val parts: Set<LyricsPart>, val playback: CachedLyrics)
+
+    private fun prepareManualRendering(cached: CachedLyrics, parts: Set<LyricsPart>): ManualRendering? {
+        if (parts == LyricsPart.ALL) return null
+        val selected = cached.document.selectParts(parts)
+        return ManualRendering(cached, parts, cached.copy(document = selected, encoded = SpwLyricsEncoder.encode(selected)))
+    }
+
+    // Disk and the inspector keep the complete candidate so a partial application can be edited later.
+    private fun playbackLyrics(cached: CachedLyrics, parts: Set<LyricsPart>): CachedLyrics =
+        manualRendering?.takeIf { it.original === cached && it.parts == parts }?.playback
+            ?: prepareManualRendering(cached, parts).also { manualRendering = it }?.playback
+            ?: cached
 
     private fun applyAutomaticResult(query: TrackQuery, result: ResolvedLyrics, isActive: () -> Boolean) = synchronized(selectionLock) {
         if (closed || !isActive()) return@synchronized

@@ -11,13 +11,17 @@ import dev.gaboron.spwlyrics.codec.TtmlLyricRows
 import dev.gaboron.spwlyrics.codec.LyricEditTime
 import dev.gaboron.spwlyrics.codec.AudioArtworkImages
 import dev.gaboron.spwlyrics.codec.TtmlVocalParts
+import dev.gaboron.spwlyrics.codec.selectParts
 import dev.gaboron.spwlyrics.application.OnlineArtworkImport
 import dev.gaboron.spwlyrics.codec.TimingWordPreparation
 import dev.gaboron.spwlyrics.domain.TimingSplit
 import dev.gaboron.spwlyrics.domain.EditableLyricLine
 import dev.gaboron.spwlyrics.domain.EditableLyrics
 import dev.gaboron.spwlyrics.domain.LyricsDocument
+import dev.gaboron.spwlyrics.domain.LyricsPart
+import dev.gaboron.spwlyrics.domain.availableParts
 import dev.gaboron.spwlyrics.domain.TrackQuery
+import dev.gaboron.spwlyrics.domain.AudioMetadata
 import dev.gaboron.spwlyrics.domain.AudioMetadataField
 import dev.gaboron.spwlyrics.domain.OnlineMetadataImport
 import dev.gaboron.spwlyrics.storage.AudioMetadataSnapshot
@@ -288,6 +292,14 @@ internal class MetadataEditorController(
         if (!closed && !state.busy) state = state.copy(onlineImport = pending.copy(lyricsSelected = !pending.lyricsSelected))
     }
 
+    fun selectLyricsPart(part: LyricsPart, selected: Boolean) {
+        val pending = state.onlineImport ?: return
+        if (closed || state.busy || !pending.lyricsSelected || part == LyricsPart.ORIGINAL ||
+            part !in pending.lyricsDocument?.availableParts().orEmpty()) return
+        val parts = if (selected) pending.lyricsParts + part else pending.lyricsParts - part
+        state = state.copy(onlineImport = pending.copy(lyricsParts = parts))
+    }
+
     fun retryCoverImport() {
         val pending = state.onlineImport ?: return
         run({ artworkImport.retry(pending) }, {
@@ -321,7 +333,16 @@ internal class MetadataEditorController(
         val pending = state.onlineImport ?: return
         if (closed || state.busy || state.loaded == null || !pending.hasSelection) return
         val before = state.draft
-        val updated = pending.apply(state.draft)
+        val document = pending.lyricsDocument
+        if (pending.lyricsSelected && document != null && pending.lyricsParts != LyricsPart.ALL) {
+            run({
+                val lyrics = MetadataLyricsExport.encode(document.selectParts(pending.lyricsParts), MetadataLyricsFormat.TTML)
+                pending.copy(lyricsText = lyrics).apply(before)
+            }, { updated -> finishImport(pending, before, updated) })
+        } else finishImport(pending, before, pending.apply(before))
+    }
+
+    private fun finishImport(pending: OnlineMetadataImport, before: AudioMetadata, updated: AudioMetadata) {
         if (updated.lyrics != before.lyrics) lyrics(updated.lyrics)
         state = state.copy(draft = updated, onlineImport = pending, importBefore = before, busy = true, error = false,
             status = "所选内容已应用到草稿。核对后点击“写入歌曲文件”保存。")
