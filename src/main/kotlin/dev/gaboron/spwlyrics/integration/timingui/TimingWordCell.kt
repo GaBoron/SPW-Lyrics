@@ -43,7 +43,7 @@ internal fun TimingWordCell(word: EditableLyricWord, selected: Boolean, playing:
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         TimingTimeLabel(word.start, start = true)
         Text(word.text, fontSize = 22.sp, fontWeight = FontWeight.Medium,
-            maxLines = 1, modifier = Modifier.padding(vertical = 2.dp))
+            modifier = Modifier.padding(vertical = 2.dp))
         TimingTimeLabel(word.end, start = false)
     }
 }

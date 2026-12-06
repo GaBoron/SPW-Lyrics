@@ -3,6 +3,9 @@ package dev.gaboron.spwlyrics.regression
 import dev.gaboron.spwlyrics.application.TimingPlayback
 import dev.gaboron.spwlyrics.application.TimingPlaybackSnapshot
 import dev.gaboron.spwlyrics.codec.MetadataLyricsImport
+import dev.gaboron.spwlyrics.codec.LyricEditTime
+import dev.gaboron.spwlyrics.codec.MetadataLyricsExport
+import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.codec.TimingTextFormatting
 import dev.gaboron.spwlyrics.codec.TimingWordPreparation
 import dev.gaboron.spwlyrics.codec.TtmlEditCodec
@@ -27,6 +30,8 @@ import java.nio.file.attribute.FileTime
 internal object TimingTextChecks {
     fun run() {
         tokenization()
+        enhancedLrcResplitting()
+        mixedTtmlResplitting()
         formatting()
         combinedHistory()
     }
@@ -57,7 +62,53 @@ internal object TimingTextChecks {
         check(prepared.lines[0].words.map { it.text } == listOf("sing", "ing", "Oh-", "oh-", "oh"))
         check(prepared.lines[0].text == "singing\nOh-oh-oh")
         check(prepared.lines[0].translation == "translated")
-        check(prepared.lines[1] == source.lines[1])
+        check(prepared.lines[1].words.map { it.text } == listOf("beau", "ti", "ful"))
+    }
+
+    private fun enhancedLrcResplitting() {
+        val raw = """
+            [ti:Timing test]
+            [00:44.44]I'm [00:44.63]coming [00:44.80]home [00:45.40]I'm [00:45.66]moving [00:46.33]on [00:47.50]
+            [00:44.44]译文仍然保留[00:47.50]
+        """.trimIndent()
+        val base = TtmlEditCodec.open(checkNotNull(MetadataLyricsImport.preview(raw)))
+        val original = base.lines.single()
+        val english = TtmlEditCodec.openRaw(TimingWordPreparation.prepare(base, TimingSplit.ENGLISH_SYLLABLES).raw)
+        val row = english.lines.single()
+        check(row.words.map { it.text } == listOf("I'm", "com", "ing", "home", "I'm", "mov", "ing", "on")) {
+            "Timed enhanced LRC produced ${row.words.map { it.text }}"
+        }
+        check(row.text == original.text && row.translation == original.translation)
+        check(row.words[1].start == original.words[1].start && row.words[2].end == original.words[1].end)
+        check(row.words[1].end == row.words[2].start)
+        check(LyricEditTime.parse(row.words[1].end) in 44_631L..44_799L)
+        check(row.words[4].start == original.words[3].start && row.words.last().end == original.words.last().end)
+        val exported = MetadataLyricsExport.encode(checkNotNull(MetadataLyricsImport.preview(english.raw)), MetadataLyricsFormat.ENHANCED_LRC)
+        val reloaded = checkNotNull(MetadataLyricsImport.preview(exported)).lines.single()
+        check(reloaded.text == original.text && reloaded.translation == original.translation)
+        check(reloaded.words.map { it.text.trimEnd() } == row.words.map { it.text })
+        val whitespace = TtmlEditCodec.openRaw(TimingWordPreparation.prepare(english, TimingSplit.WHITESPACE).raw)
+        check(whitespace.lines.single().words.map { it.text } == listOf("I'm", "coming", "home", "I'm", "moving", "on"))
+        check(whitespace.lines.single().words[1].start == original.words[1].start)
+        check(whitespace.lines.single().words[1].end == original.words[1].end)
+        check(TimingWordPreparation.prepare(whitespace, TimingSplit.WHITESPACE).raw == whitespace.raw)
+    }
+
+    private fun mixedTtmlResplitting() {
+        val original = TtmlEditCodec.openRaw(ttml("""
+            <p begin="1s" end="6s">前 <span begin="2s" end="3s">已</span>知<![CDATA[ 后半句🧑‍🎤末尾]]><span ttm:role="x-translation">untouched</span></p>
+            <p begin="6s" end="9s"><span begin="6s" end="7s" xml:id="styled" style="x">保留<span ttm:role="x-rt">ruby</span></span> 后面还有字</p>
+        """))
+        val expected = listOf("前 已知 后半句🧑‍🎤末尾", "保留 后面还有字")
+        for (mode in listOf(TimingSplit.WHITESPACE, TimingSplit.CJK)) {
+            val result = TtmlEditCodec.openRaw(TimingWordPreparation.prepare(original, mode).raw)
+            check(result.lines.map { it.text } == expected)
+            check(result.lines[0].words.last().text.endsWith("尾"))
+            check(result.lines[0].translation == "untouched")
+            check(result.lines[1].words.first().hasMarkup && "xml:id=\"styled\"" in result.raw)
+            check(result.lines[1].words.last().text.endsWith("字"))
+            check(checkNotNull(MetadataLyricsImport.preview(result.raw)).lines.first().text == expected.first())
+        }
     }
 
     private fun formatting() {
@@ -109,8 +160,14 @@ internal object TimingTextChecks {
         try {
             EventQueue.invokeAndWait { timing.prepare(TimingSplit.ENGLISH_SYLLABLES) }
             awaitEditor { !editor.state.busy && timing.state.canUndo }
+            EventQueue.invokeAndWait { timing.prepare(TimingSplit.WHITESPACE) }
+            awaitEditor { !editor.state.busy && timing.state.lines[0].words.map { it.text } == listOf("hello") }
             EventQueue.invokeAndWait {
+                timing.undo()
                 check(timing.state.lines[0].words.map { it.text } == listOf("hel", "lo"))
+                timing.undo(redoing = true)
+                check(timing.state.lines[0].words.map { it.text } == listOf("hello"))
+                timing.undo()
                 timing.poll()
                 timing.choose(TimingCursor(0, 0))
                 timing.click(TimingMark.START)

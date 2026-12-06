@@ -25,6 +25,7 @@ internal fun TimingWordRow(line: EditableLyricLine, state: TimingEditorState, ta
     var width by remember { mutableIntStateOf(0) }
     val word = target?.takeIf { it.lineId == line.id }?.word
     val location = bounds[word]
+    val gaps = remember(line.text, line.words) { untimedText(line) }
     LaunchedEffect(word, location, width, scroll.maxValue) {
         if (location != null && width > 0 && scroll.maxValue != Int.MAX_VALUE) {
             val center = location.first + location.second / 2
@@ -39,6 +40,7 @@ internal fun TimingWordRow(line: EditableLyricLine, state: TimingEditorState, ta
         }
         line.words.forEachIndexed { index, value ->
             if (value.text.isNotBlank()) key(line.id, index) {
+                UntimedText(gaps?.get(index).orEmpty())
                 val cursor = TimingCursor(line.id, index)
                 TimingWordCell(value, state.cursor == cursor, cursor in playing.cursors, !state.busy, { choose(cursor) },
                     Modifier.onGloballyPositioned {
@@ -47,5 +49,24 @@ internal fun TimingWordRow(line: EditableLyricLine, state: TimingEditorState, ta
                     })
             }
         }
+        if (line.words.isNotEmpty()) UntimedText(gaps?.last() ?: line.text)
     }
+}
+
+@Composable
+private fun UntimedText(text: String) {
+    if (text.isNotBlank()) Text(text, Modifier.widthIn(max = 220.dp).padding(horizontal = 8.dp))
+}
+
+private fun untimedText(line: EditableLyricLine): List<String>? {
+    var offset = 0
+    val gaps = line.words.map { word ->
+        val text = word.text.trim()
+        if (text.isEmpty()) "" else {
+            val start = line.text.indexOf(text, offset)
+            if (start < 0) return null
+            line.text.substring(offset, start).also { offset = start + text.length }
+        }
+    }
+    return gaps + line.text.substring(offset)
 }

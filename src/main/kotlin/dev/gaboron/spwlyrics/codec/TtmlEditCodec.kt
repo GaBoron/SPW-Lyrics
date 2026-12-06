@@ -138,7 +138,7 @@ internal object TtmlEditCodec {
     private fun Element.lyricText(trim: Boolean = true): String = buildString {
         fun walk(node: Node) {
             if (node is Element && node !== this@lyricText && node.role() in translations + romanizations + backgrounds + setOf("x-rt", "x-rt-before", "x-rt-after")) return
-            if (node.nodeType == Node.TEXT_NODE) append(node.nodeValue)
+            if (node.nodeType == Node.TEXT_NODE || node.nodeType == Node.CDATA_SECTION_NODE) append(node.nodeValue)
             else if (node is Element && node.localName == "br") append('\n')
             else for (i in 0 until node.childNodes.length) walk(node.childNodes.item(i))
         }

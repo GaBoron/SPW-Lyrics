@@ -90,7 +90,7 @@ class TtmlCodec : LyricCodec {
 
         fun walk(node: Node) {
             when (node.nodeType) {
-                Node.TEXT_NODE -> text.append(node.nodeValue)
+                Node.TEXT_NODE, Node.CDATA_SECTION_NODE -> text.append(node.nodeValue)
                 Node.ELEMENT_NODE -> {
                     val child = node as Element
                     if (child.localName == "br") {
