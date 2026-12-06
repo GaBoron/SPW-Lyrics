@@ -12,6 +12,8 @@ import com.moriafly.salt.ui.popup.PopupActionMenu
 import dev.gaboron.spwlyrics.domain.TimingMark
 import dev.gaboron.spwlyrics.domain.TimingSplit
 import dev.gaboron.spwlyrics.integration.composeui.DesktopButton
+import dev.gaboron.spwlyrics.integration.composeui.DesktopGlyph
+import dev.gaboron.spwlyrics.integration.composeui.DesktopIconButton
 
 @OptIn(UnstableSaltUiApi::class)
 @Composable
@@ -30,6 +32,15 @@ internal fun TimingCaptureControls(controller: LyricsTimingController, keyboard:
                     TimingMarkButton("H 词尾", TimingMark.END, controller)
                     Spacer(Modifier.width(8.dp))
                     DesktopButton(if (keyboard) "键盘已启用" else "启用键盘", focus, primary = keyboard)
+                    Spacer(Modifier.width(8.dp))
+                    DesktopIconButton("撤销（Ctrl+Z）", DesktopGlyph.Undo, {
+                        controller.undo()
+                        focus()
+                    }, enabled = state.canUndo && !state.busy)
+                    DesktopIconButton("重做（Ctrl+Y）", DesktopGlyph.Redo, {
+                        controller.undo(redoing = true)
+                        focus()
+                    }, enabled = state.canRedo && !state.busy)
                 }
             }
             val options: @Composable () -> Unit = {
@@ -47,10 +58,6 @@ internal fun TimingCaptureControls(controller: LyricsTimingController, keyboard:
                     Box {
                         DesktopButton("更多", { expanded = true })
                         PopupActionMenu(expanded, { expanded = false }) {
-                            item(text = { Text("撤销  Ctrl+Z") }, onClick = { controller.undo() },
-                                enabled = state.canUndo && !state.busy)
-                            item(text = { Text("重做  Ctrl+Y") }, onClick = { controller.undo(true) },
-                                enabled = state.canRedo && !state.busy)
                             item(text = { Text("定位所选词") }, onClick = { controller.seekToCursor() },
                                 enabled = state.available && state.cursor != null && !state.busy)
                             item(text = { Text("跳过本句") }, onClick = { controller.skipLine() },

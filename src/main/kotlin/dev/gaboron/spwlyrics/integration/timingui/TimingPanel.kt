@@ -52,13 +52,6 @@ internal fun TimingPanel(controller: LyricsTimingController, controlsModifier: M
                         follow, { follow = !follow }, spectrum, { spectrum = !spectrum })
                 }
             }
-            val selected = state.cursor?.let { cursor -> state.lines.firstOrNull { it.id == cursor.lineId }?.words?.getOrNull(cursor.word) }
-            AnimatedVisibility(tool == TimingToolView.LYRICS, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                LyricsLayoutTransition(selected?.text to (state.cursor?.lineId to state.error), Modifier.fillMaxWidth()) { (word, _) ->
-                    LyricsStatus(if (state.error) state.message else word?.let { "所选词：$it　　选中为主高亮，播放为次高亮（支持重叠）" }
-                        ?: "点击歌词选择打轴位置", state.error)
-                }
-            }
             LyricsPageTransition(tool, { it.ordinal }, Modifier.weight(1f).fillMaxWidth()) { page ->
                 when (page) {
                     TimingToolView.SETTINGS -> TimingSettingsPage(controller,
