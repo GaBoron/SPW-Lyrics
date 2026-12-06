@@ -1,7 +1,9 @@
 package dev.gaboron.spwlyrics.storage
 
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -15,6 +17,20 @@ internal class AudioTagRollbackFailure(recovery: Path, cause: Exception) :
 
 /** Supports players which allow file writes but hold a handle that prevents replacing the directory entry. */
 internal object AudioTagFileCommit {
+    fun openForWrite(target: Path): FileChannel = try {
+        // Open the existing file without creating or truncating it.
+        FileChannel.open(target, WRITE)
+    } catch (error: IOException) {
+        val reason = when (error) {
+            is AccessDeniedException -> error.reason ?: "访问被拒绝"
+            else -> error.message ?: error.javaClass.simpleName
+        }
+        throw IllegalStateException(
+            "无法以写入方式打开歌曲（$reason），原文件未修改。请检查文件权限，或停止播放和同步后重试。",
+            error,
+        )
+    }
+
     fun <T> commit(stage: Path, target: Path, recovery: Path, ensureUnchanged: () -> Unit, verify: () -> T): T {
         var mutated = false
         var output: FileChannel? = null
@@ -23,12 +39,9 @@ internal object AudioTagFileCommit {
             try {
                 Files.move(stage, target, ATOMIC_MOVE, REPLACE_EXISTING)
                 mutated = true
-            } catch (blocked: FileSystemException) {
+            } catch (_: FileSystemException) {
                 ensureUnchanged()
-                // Do not truncate when opening: a write lock must fail before changing any bytes.
-                output = try { FileChannel.open(target, WRITE) } catch (error: Exception) {
-                    throw IllegalStateException("歌曲正被播放器或同步程序占用，原文件未修改。请切换歌曲或等待同步完成后重试。", error)
-                }
+                output = openForWrite(target)
                 ensureUnchanged()
                 FileChannel.open(stage, READ).use { input ->
                     mutated = true

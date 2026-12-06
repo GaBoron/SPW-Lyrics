@@ -53,8 +53,9 @@ internal class FileAudioMetadataStore : AudioMetadataStore {
         val target = original.path
         require(edited != original.metadata) { "没有需要写入的修改。" }
         require(edited.lyrics.length <= 4_000_000) { "歌词过大，最多支持 400 万字符。" }
-        require(Files.isWritable(target)) { "歌曲不可写，请检查文件权限。" }
         ensureUnchanged(original)
+        // Windows' ACL-based write check can disagree with an actual open on SMB shares.
+        AudioTagFileCommit.openForWrite(target).use { }
         val workspace = AudioTagWorkspace(extension(target))
         val stage = workspace.stage
         try {
