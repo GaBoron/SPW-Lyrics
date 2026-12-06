@@ -18,6 +18,8 @@ internal data class MetadataWriteRequest(
     val continuation: (() -> Unit)?,
 )
 
+internal data class TimingDraft(val base: EditableLyrics, val lineEdits: Map<Int, EditableLyricLine>, val raw: String)
+
 internal data class MetadataEditorState(
     val loaded: AudioMetadataSnapshot? = null,
     val onlineImport: dev.gaboron.spwlyrics.domain.OnlineMetadataImport? = null,

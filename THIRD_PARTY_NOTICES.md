@@ -21,12 +21,13 @@ Jaudiotagger 以未经修改的独立 JAR 发行。可获取 [v3.0.1 源码和�
 | 上游 | 本项目中的用途 | 声明 |
 | --- | --- | --- |
 | [Lyricify Lyrics Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper/blob/3f4eeff7baf1b744c506a2456996b4a0e0307849/Lyricify.Lyrics.Helper/Decrypter/Qrc/DESHelper.cs) | `QqDesLike.kt` 将 QRC 所用的 DES 变体改写为 Kotlin。QQ、酷狗和网易云的接口与歌词格式也参考了该项目。 | Copyright 2023 XY Wang, WXRIW。 [Apache-2.0](licenses/Apache-2.0.txt) |
-| [hyphen 1.14.1](https://www.npmjs.com/package/hyphen/v/1.14.1)（Yevhen Tiurin） | 将 `patterns/en-us.js` 的美式英语断词模式无损转换为 `classes/hyphen/en-us.json.gz`，用于打轴时的英文音节拆分。 | [ISC 版权和许可证](licenses/hyphen-1.14.1.txt) |
+| [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict/tree/74790861f652b15e4ac49015a90074ad62a27690) | 用北美英语发音核对音节数，生成打轴词表 `classes/syllables/en-us.txt.gz`。 | [CMU 版权和许可证](licenses/cmudict.txt) |
+| [Moby Hyphenation List](https://www.gutenberg.org/ebooks/3204)（Grady Ward） | 提供词表中原拼写的候选边界。生成脚本固定使用 [Moby 镜像的指定修订](https://github.com/Hyneman/moby-project/tree/672f6bdca054c42d375f065ffee87e8ceba0c242/moby/mhyph)。 | 作者将数据置于公有领域 |
 
 ## 协议、工作流与运行环境
 
 - [Lyrico Plugins](https://github.com/Replica0110/Lyrico-Plugins/tree/45821884fb7a1917db364ad19bf30c5f5b6b484b)的汽水、QQ、酷狗和网易云插件用于核对搜索路径、请求参数和元数据字段。
-- [AMLL TTML Tool](https://github.com/amll-dev/amll-ttml-tool)是逐词打轴工作流的参考，也使用 hyphen 的模式数据。
+- [AMLL TTML Tool](https://github.com/amll-dev/amll-ttml-tool)是逐词打轴工作流的参考。
 - [SPW Workshop API](https://github.com/Moriafly/spw-workshop-api)用于编译宿主接入代码。SPW 提供 PF4J、Kotlin 标准库、协程、Compose Desktop、Skiko、[Salt UI 3.1.0-alpha02](https://github.com/Moriafly/SaltUI/tree/3.1.0-alpha02)、JNA 及渲染所需的原生库。频谱和波形分析使用单独安装的 [SPW Media Runtime](https://github.com/GaBoron/SPW-Media-Runtime)，其 FFmpeg 随 Runtime 提供。
 - 源码仓库附带 [Gradle Wrapper](https://github.com/gradle/gradle/releases/tag/v9.8.0)及启动脚本，采用 [Apache-2.0](licenses/Apache-2.0.txt)。
 

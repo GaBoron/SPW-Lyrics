@@ -11,6 +11,7 @@ import com.moriafly.salt.ui.*
 import com.moriafly.salt.ui.popup.PopupActionMenu
 import dev.gaboron.spwlyrics.domain.TimingMark
 import dev.gaboron.spwlyrics.domain.TimingSplit
+import dev.gaboron.spwlyrics.domain.TimingTextFormat
 import dev.gaboron.spwlyrics.integration.composeui.DesktopButton
 import dev.gaboron.spwlyrics.integration.composeui.DesktopGlyph
 import dev.gaboron.spwlyrics.integration.composeui.DesktopIconButton
@@ -23,6 +24,8 @@ internal fun TimingCaptureControls(controller: LyricsTimingController, keyboard:
     val state = controller.state
     var expanded by remember { mutableStateOf(false) }
     var splitting by remember { mutableStateOf(false) }
+    var formatting by remember { mutableStateOf(false) }
+    val canEditText = state.lines.isNotEmpty() && !state.busy && !state.preparing
     ItemContainer {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val capture: @Composable () -> Unit = {
@@ -46,10 +49,24 @@ internal fun TimingCaptureControls(controller: LyricsTimingController, keyboard:
             val options: @Composable () -> Unit = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box {
-                        DesktopButton("自动分词", { splitting = true }, enabled = state.lines.isNotEmpty() && !state.busy && !state.preparing)
-                        PopupActionMenu(splitting, { splitting = false }) {
+                        DesktopButton("分词", { splitting = true }, enabled = canEditText, glyph = DesktopGlyph.Chevron)
+                        PopupActionMenu(splitting && canEditText, { splitting = false }) {
                             TimingSplit.entries.forEach { mode ->
-                                item(text = { Text(mode.label) }, onClick = { controller.prepare(mode) })
+                                item(text = { Text(mode.label) }, onClick = {
+                                    controller.prepare(mode)
+                                    focus()
+                                })
+                            }
+                        }
+                    }
+                    Box {
+                        DesktopButton("文本格式", { formatting = true }, enabled = canEditText, glyph = DesktopGlyph.Chevron)
+                        PopupActionMenu(formatting && canEditText, { formatting = false }) {
+                            TimingTextFormat.entries.forEach { format ->
+                                item(text = { Text(format.label) }, onClick = {
+                                    controller.format(format)
+                                    focus()
+                                })
                             }
                         }
                     }

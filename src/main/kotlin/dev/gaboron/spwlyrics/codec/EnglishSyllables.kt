@@ -1,49 +1,34 @@
 package dev.gaboron.spwlyrics.codec
 
-import kotlinx.serialization.json.*
 import java.util.Locale
 import java.util.zip.GZIPInputStream
 
-/** Liang pattern matching, using the same English (US) pattern data as the upstream editor. */
+/** Written syllable boundaries checked against North American English pronunciations. */
 internal object EnglishSyllables {
-    private val definition by lazy {
-        val stream = checkNotNull(javaClass.getResourceAsStream("/hyphen/en-us.json.gz"))
-        GZIPInputStream(stream).bufferedReader().use { Json.parseToJsonElement(it.readText()).jsonArray }
+    private val divisions by lazy {
+        val stream = checkNotNull(javaClass.getResourceAsStream("/syllables/en-us.txt.gz"))
+        GZIPInputStream(stream).bufferedReader(Charsets.US_ASCII).useLines { lines ->
+            lines.associate { marked ->
+                var offset = 0
+                val ends = marked.split('-').map { part ->
+                    offset += part.length
+                    offset
+                }.toIntArray()
+                marked.replace("-", "") to ends
+            }
+        }
     }
 
     fun split(word: String): List<String> {
-        if (word.length < 5) return listOf(word)
-        val lower = word.lowercase(Locale.ROOT).replace('’', '\'')
-        val exceptions = definition[2].jsonObject
-        val boundaries = exceptions[lower]?.jsonArray?.map { it.jsonPrimitive.int } ?: boundaries(lower)
-        return (listOf(0) + boundaries + word.length).zipWithNext { from, to -> word.substring(from, to) }
-    }
-
-    private fun boundaries(word: String): List<Int> {
-        val text = ".$word."
-        val weights = IntArray(word.length + 1)
-        val table = definition[0].jsonArray
-        val root = definition[1].jsonObject
-        for (start in 0 until text.length - 2) {
-            val base = (start - 1).coerceAtLeast(0)
-            var branch = root
-            for (end in start until text.length) {
-                val node = branch[text[end].toString()] ?: break
-                val index = when (node) {
-                    is JsonArray -> node[1].jsonPrimitive.int
-                    is JsonPrimitive -> node.int
-                    else -> null
-                }
-                if (index != null) table[index].jsonArray.forEachIndexed { offset, weight ->
-                    if (base + offset < weights.size) weights[base + offset] = maxOf(weights[base + offset], weight.jsonPrimitive.int)
-                }
-                branch = when (node) {
-                    is JsonArray -> node[0].jsonObject
-                    is JsonObject -> node
-                    else -> break
-                }
-            }
+        if ('\'' in word || '’' in word) return listOf(word)
+        val lower = word.lowercase(Locale.ROOT)
+        if (lower.length != word.length) return listOf(word)
+        val ends = divisions[lower] ?: return listOf(word)
+        var start = 0
+        return ends.map { end ->
+            val syllable = word.substring(start, end)
+            start = end
+            syllable
         }
-        return (2..word.length - 2).filter { weights[it] % 2 == 1 }
     }
 }

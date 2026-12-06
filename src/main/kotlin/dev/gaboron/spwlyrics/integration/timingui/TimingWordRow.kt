@@ -35,7 +35,7 @@ internal fun TimingWordRow(line: EditableLyricLine, state: TimingEditorState, ta
         horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
         if (line.words.isEmpty()) Column(Modifier.padding(12.dp)) {
             Text(line.text)
-            LyricsStatus(if (state.busy || state.preparing) "正在准备逐字内容…" else "点击上方“自动分词”准备逐字内容。")
+            LyricsStatus(if (state.busy || state.preparing) "正在准备逐字内容…" else "点击上方“分词”准备逐字内容。")
         }
         line.words.forEachIndexed { index, value ->
             if (value.text.isNotBlank()) key(line.id, index) {

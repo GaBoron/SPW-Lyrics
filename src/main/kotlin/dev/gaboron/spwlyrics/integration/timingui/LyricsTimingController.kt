@@ -3,8 +3,12 @@ package dev.gaboron.spwlyrics.integration.timingui
 import androidx.compose.runtime.*
 import dev.gaboron.spwlyrics.application.*
 import dev.gaboron.spwlyrics.codec.LyricEditTime
+import dev.gaboron.spwlyrics.codec.TimingTextChange
+import dev.gaboron.spwlyrics.codec.TimingTextFormatting
+import dev.gaboron.spwlyrics.codec.TimingWordPreparation
 import dev.gaboron.spwlyrics.domain.*
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorController
+import dev.gaboron.spwlyrics.integration.metadataui.TimingDraft
 import dev.gaboron.spwlyrics.integration.JavaSoundCalibrationAudio
 import dev.gaboron.spwlyrics.storage.TimingCalibrationStore
 import dev.gaboron.spwlyrics.storage.MemoryTimingCalibrationStore
@@ -27,7 +31,7 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
     var playback by mutableStateOf<TimingPlaybackSnapshot?>(null); private set
     var selectionRevision by mutableIntStateOf(0); private set
     private var loaded: Any? = null
-    private var raw: String? = null
+    private var base: EditableLyrics? = null
     private var observedEdits: Any? = null
     private var retryAfter = 0L
     private var dependencyCheck = 0L
@@ -35,8 +39,7 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
     private var changedRate = false
     private data class Press(val snapshot: TimingPlaybackSnapshot, val cursor: TimingCursor?, val at: Long)
     private val pressing = mutableMapOf<TimingMark, Press>()
-    private data class Edit(val before: Map<Int, EditableLyricLine>, val after: Map<Int, EditableLyricLine>,
-        val previous: TimingProgress, val next: TimingProgress)
+    private data class Edit(val previous: TimingProgress, val next: TimingProgress, val apply: (redoing: Boolean) -> Boolean)
     private val undo = ArrayDeque<Edit>()
     private val redo = ArrayDeque<Edit>()
 
@@ -63,17 +66,24 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
         val current = editor.state
         val base = current.structured
         if (loaded !== current.loaded) spectrum.reset()
-        if (loaded !== current.loaded || raw != base?.raw || observedEdits !== current.lineEdits) {
-            loaded = current.loaded; raw = base?.raw; observedEdits = current.lineEdits
+        if (loaded !== current.loaded || this.base !== base || observedEdits !== current.lineEdits) {
+            loaded = current.loaded
             undo.clear(); redo.clear(); pressing.clear()
-            val lines = base?.lines?.map { current.line(it.id) ?: it }.orEmpty()
-            val cursor = LyricTiming.cursors(lines).firstOrNull { it.lineId == current.selectedLineId }
-                ?: LyricTiming.cursors(lines).firstOrNull()
-            state = state.copy(lines = lines, progress = TimingProgress(cursor), skipped = emptySet(), emptyBeats = emptyMap())
+            adoptDraft()
+            val cursors = LyricTiming.cursors(state.lines)
+            val cursor = cursors.firstOrNull { it.lineId == current.selectedLineId } ?: cursors.firstOrNull()
+            state = state.copy(progress = TimingProgress(cursor), skipped = emptySet(), emptyBeats = emptyMap())
         }
         state = state.copy(busy = current.busy,
             preparing = current.structured == null && current.validating || current.loaded == null,
             canUndo = undo.isNotEmpty(), canRedo = redo.isNotEmpty())
+    }
+
+    private fun adoptDraft() {
+        val current = editor.state
+        base = current.structured
+        observedEdits = current.lineEdits
+        state = state.copy(lines = base?.lines.orEmpty().map { current.lineEdits[it.id] ?: it })
     }
 
     fun choose(cursor: TimingCursor) {
@@ -140,9 +150,7 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
             state.emptyBeats[state.cursor] ?: 0)
         val before = change.lines.keys.associateWith { id -> state.lines.first { it.id == id } }
         check(apply(change.lines)) { "歌词草稿已变化，请重新选择后打轴。" }
-        undo.addLast(Edit(before, change.lines, beforeProgress, change.progress))
-        while (undo.size > 100) undo.removeFirst()
-        redo.clear()
+        rememberEdit(Edit(beforeProgress, change.progress) { redoing -> apply(if (redoing) change.lines else before) })
         state = state.copy(progress = change.progress, message = if (change.progress.cursor == null) "已到最后一个词；核对后写入歌曲文件。"
             else if (change.lines.isEmpty()) "空拍 ${change.progress.emptyBeat} / ${state.emptyBeats[state.cursor] ?: 0}"
             else "已记录 ${LyricEditTime.format((time + state.options.offsetMs).coerceAtLeast(0))}。", error = false)
@@ -152,7 +160,7 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
     }
 
     private fun apply(lines: Map<Int, EditableLyricLine>): Boolean {
-        val expected = raw ?: return false
+        val expected = base?.raw ?: return false
         if (lines.isNotEmpty() && !editor.applyTimingLines(expected, lines)) return false
         observedEdits = editor.state.lineEdits
         if (lines.isNotEmpty()) state = state.copy(lines = state.lines.map { lines[it.id] ?: it })
@@ -161,17 +169,52 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
 
     fun undo(redoing: Boolean = false) = perform {
         syncDraft()
+        if (state.busy) return@perform
         val source = if (redoing) redo else undo
         val target = if (redoing) undo else redo
         val edit = source.peekLast() ?: return@perform
-        check(apply(if (redoing) edit.after else edit.before)) { "草稿已变化，无法恢复这一步。" }
+        check(edit.apply(redoing)) { "草稿已变化，无法恢复这一步。" }
         source.removeLast(); target.addLast(edit); pressing.clear()
         state = state.copy(progress = if (redoing) edit.next else edit.previous, message = if (redoing) "已重做上一步打轴。" else "已撤销上一步打轴。", error = false)
+        state.cursor?.let { editor.selectLine(it.lineId) }
         selectionRevision++
         syncDraft()
     }
 
-    fun prepare(mode: TimingSplit) { pressing.clear(); editor.prepareTimingWords(mode) }
+    fun prepare(mode: TimingSplit) = changeText { TimingWordPreparation.prepare(it, mode) }
+
+    fun format(format: TimingTextFormat) = changeText { TimingTextFormatting.format(it, format) }
+
+    private fun changeText(transform: (EditableLyrics) -> TimingTextChange) = perform {
+        syncDraft()
+        if (state.busy || state.preparing) return@perform
+        pressing.clear()
+        val previous = state.progress
+        editor.transformTimingText(transform) { before, after ->
+            adoptDraft()
+            val cursors = LyricTiming.cursors(state.lines, state.skipped)
+            val next = when {
+                previous.cursor in cursors -> previous
+                else -> TimingProgress(cursors.firstOrNull { it.lineId == editor.state.selectedLineId } ?: cursors.firstOrNull())
+            }
+            rememberEdit(Edit(previous, next) { redoing -> restoreDraft(if (redoing) after else before) })
+            state = state.copy(progress = next, error = false)
+            selectionRevision++
+            syncDraft()
+        }
+    }
+
+    private fun restoreDraft(draft: TimingDraft): Boolean {
+        if (!editor.restoreTimingDraft(draft)) return false
+        adoptDraft()
+        return true
+    }
+
+    private fun rememberEdit(edit: Edit) {
+        undo.addLast(edit)
+        while (undo.size > 100) undo.removeFirst()
+        redo.clear()
+    }
     fun editRange(cursor: TimingCursor, start: Long, end: Long) = perform {
         syncDraft()
         check(!state.busy && !state.preparing) { "请等待歌词读取完成。" }
@@ -182,9 +225,8 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
         val previous = state.progress
         check(apply(mapOf(before.id to after))) { "歌词草稿已变化，请重新拖动。" }
         val next = TimingProgress(cursor)
-        undo.addLast(Edit(mapOf(before.id to before), mapOf(after.id to after), previous, next))
-        while (undo.size > 100) undo.removeFirst()
-        redo.clear(); pressing.clear()
+        rememberEdit(Edit(previous, next) { redoing -> apply(mapOf(before.id to if (redoing) after else before)) })
+        pressing.clear()
         state = state.copy(progress = next, error = false, message = "已调整区间，可用 Ctrl+Z 撤销。")
         editor.selectLine(cursor.lineId)
         selectionRevision++
