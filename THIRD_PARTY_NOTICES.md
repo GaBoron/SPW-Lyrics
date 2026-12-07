@@ -10,11 +10,16 @@ SPW Lyrics 自有内容采用 [MIT 许可证](LICENSE)。下列代码、依赖�
 | [OpenCC4J](https://github.com/houbb/opencc4j) 与其依赖 [Heaven](https://github.com/houbb/heaven)、[NLP Common](https://central.sonatype.com/artifact/com.github.houbb/nlp-common/0.0.5) | 1.14.0、0.13.0、0.0.5 | `opencc4j-1.14.0.jar`、`heaven-0.13.0.jar`、`nlp-common-0.0.5.jar` | Apache-2.0 |
 | [API Guardian](https://github.com/apiguardian-team/apiguardian) | 1.0.0 | `apiguardian-api-1.0.0.jar` | Apache-2.0 |
 | [Jaudiotagger](https://bitbucket.org/ijabz/jaudiotagger/src/v3.0.1/)（Paul Taylor / JThink） | 3.0.1 | `jaudiotagger-3.0.1.jar` | [LGPL-2.1-or-later](licenses/LGPL-2.1.txt) |
-| [SPW Media Runtime SDK / Protocol](https://github.com/GaBoron/SPW-Media-Runtime) | 0.2.0 | `spw-media-sdk-0.2.0.jar`、`spw-media-protocol-0.2.0.jar` | Apache-2.0 |
 
 [Apache License 2.0 原文](licenses/Apache-2.0.txt)和 [kotlinx.serialization 的 NOTICE](licenses/kotlinx-serialization-NOTICE.txt)随包提供。各依赖 JAR 保留上游已包含的声明。OpenCC4J 的字典包含 [OpenCC](https://github.com/BYVoid/OpenCC) 的原始数据，适用同一 Apache 许可证。
 
 Jaudiotagger 以未经修改的独立 JAR 发行。可获取 [v3.0.1 源码和构建文件](https://bitbucket.org/ijabz/jaudiotagger/src/v3.0.1/)及 [Maven Central 对应版本的源码 JAR](https://repo.maven.apache.org/maven2/net/jthink/jaudiotagger/3.0.1/jaudiotagger-3.0.1-sources.jar)。可在停用插件后，替换安装包中的该 JAR，再将重新打包的 `.spmod` 导入 SPW。替换版本需与插件使用的接口兼容。
+
+## 内置音频解码器
+
+[FFmpeg](https://ffmpeg.org/) 以独立程序随包发行，用于本地音频频谱和波形分析。Windows 和 Linux x64 的二进制位于 `classes/native/ffmpeg/`，适用 [LGPL-2.1-or-later](licenses/LGPL-2.1.txt)。对应版本为 [FFmpeg 8.1.3-18-g46d899d7a0 源码](https://github.com/FFmpeg/FFmpeg/archive/46d899d7a02bc63237472cc4897258d5ddf274ac.tar.gz)，与 [构建脚本](native/ffmpeg/build.sh) 和 [Windows 链接器补丁](native/ffmpeg/windows-zig.patch) 一同使用。构建脚本和补丁也随包放在 `classes/licenses/ffmpeg/build/`。
+
+构建使用 [Zig 0.15.2](https://github.com/ziglang/zig/tree/0.15.2)，随包保留 [Zig](licenses/ffmpeg/zig.txt)、[musl](licenses/ffmpeg/musl.txt) 和 [MinGW-w64](licenses/ffmpeg/mingw-w64.txt) 的许可。解压对应 FFmpeg 源码后，在 Windows 目标构建前从源码目录用 `patch -p1` 应用补丁，再从仓库运行 `bash native/ffmpeg/build.sh windows-x64 <源码目录> <构建目录>`。Linux 目标使用 `linux-x64`，可直接构建原始源码。构建需要 Bash、GNU Make 和 Zig，产物分别为 `ffmpeg.exe` 和 `ffmpeg`。
 
 ## 纳入插件的源码和数据
 
@@ -28,7 +33,7 @@ Jaudiotagger 以未经修改的独立 JAR 发行。可获取 [v3.0.1 源码和�
 
 - [Lyrico Plugins](https://github.com/Replica0110/Lyrico-Plugins/tree/45821884fb7a1917db364ad19bf30c5f5b6b484b)的汽水、QQ、酷狗和网易云插件用于核对搜索路径、请求参数和元数据字段。
 - [AMLL TTML Tool](https://github.com/amll-dev/amll-ttml-tool)是逐词打轴工作流的参考。
-- [SPW Workshop API](https://github.com/Moriafly/spw-workshop-api)用于编译宿主接入代码。SPW 提供 PF4J、Kotlin 标准库、协程、Compose Desktop、Skiko、[Salt UI 3.1.0-alpha02](https://github.com/Moriafly/SaltUI/tree/3.1.0-alpha02)、JNA 及渲染所需的原生库。频谱和波形分析使用单独安装的 [SPW Media Runtime](https://github.com/GaBoron/SPW-Media-Runtime)，其 FFmpeg 随 Runtime 提供。
+- [SPW Workshop API](https://github.com/Moriafly/spw-workshop-api)用于编译宿主接入代码。SPW 提供 PF4J、Kotlin 标准库、协程、Compose Desktop、Skiko、[Salt UI 3.1.0-alpha02](https://github.com/Moriafly/SaltUI/tree/3.1.0-alpha02)及渲染所需的原生库。
 - 源码仓库附带 [Gradle Wrapper](https://github.com/gradle/gradle/releases/tag/v9.8.0)及启动脚本，采用 [Apache-2.0](licenses/Apache-2.0.txt)。
 
 ## 在线数据来源

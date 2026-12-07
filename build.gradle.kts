@@ -36,12 +36,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("com.github.houbb:opencc4j:1.14.0")
     implementation("net.jthink:jaudiotagger:3.0.1")
-    // Native decoding is leased from the separately installed SPW Media Runtime.
-    implementation("io.github.gaboron.spwmedia:spw-media-sdk:0.2.0")
     // Share Compose, Skiko and Salt UI types and theme state with the host.
     compileOnly("org.jetbrains.compose.desktop:desktop:1.13.0-rc01")
-    // Use the host's native bridge for protocol activation, without bundling JNA.
-    compileOnly("net.java.dev.jna:jna-platform:5.18.1")
     compileOnly("io.github.moriafly:salt-ui:3.1.0-alpha02")
 }
 
@@ -64,6 +60,10 @@ configurations.runtimeClasspath {
 tasks.processResources {
     from("LICENSE", "THIRD_PARTY_NOTICES.md")
     from("licenses") { into("licenses") }
+    from("native/ffmpeg") {
+        include("build.sh", "windows-zig.patch")
+        into("licenses/ffmpeg/build")
+    }
 }
 
 tasks.jar {

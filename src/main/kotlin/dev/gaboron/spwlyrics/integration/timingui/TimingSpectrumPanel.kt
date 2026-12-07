@@ -26,7 +26,7 @@ internal fun TimingSpectrumPanel(timing: LyricsTimingController, followPlayback:
     val file = timing.audioPath
     var browsing by remember(file) { mutableStateOf(false) }
     LaunchedEffect(state.cursor, followPlayback) { browsing = false }
-    LaunchedEffect(file, center, controller.spanMs, browsing, controller.dependency.available) {
+    LaunchedEffect(file, center, controller.spanMs, browsing) {
         if (!browsing) file?.let { controller.follow(it, center, snapshot?.durationMs ?: 0) }
     }
     DisposableEffect(controller) { onDispose { controller.cancel() } }
@@ -66,7 +66,7 @@ internal fun TimingSpectrumPanel(timing: LyricsTimingController, followPlayback:
                         { browsing = true; controller.panBy(it) }, Modifier.fillMaxSize())
                 } else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     LyricsTransition(controller.loading to controller.error) { (loading, error) ->
-                        LyricsStatus(if (loading) "正在通过 Runtime 解码并分析当前时间窗…" else error ?: "打开歌曲后分析频谱。", error != null)
+                        LyricsStatus(if (loading) "正在分析当前时间窗…" else error ?: "打开歌曲后分析频谱。", error != null)
                     }
                 }
             }
@@ -75,7 +75,6 @@ internal fun TimingSpectrumPanel(timing: LyricsTimingController, followPlayback:
                 LyricsTransition(controller.error) { error -> error?.let { LyricsStatus(it, true) } }
             }
             LyricsStatus("滚轮横移 · 拖动字块平移，边缘调整词首尾 · Ctrl+Z 撤销")
-            TimingRuntimeNotice(controller.dependency)
         }
     }
 }

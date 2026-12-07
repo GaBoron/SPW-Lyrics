@@ -1,0 +1,12 @@
+diff --git a/configure b/configure
+--- a/configure
++++ b/configure
+@@ -6179,7 +6179,7 @@
+         if enabled x86_32; then
+             disabled debug && add_ldexeflags -Wl,--pic-executable,-e,_mainCRTStartup
+         elif enabled x86_64; then
+-            disabled debug && add_ldexeflags -Wl,--pic-executable,-e,mainCRTStartup
++            disabled debug && add_ldexeflags -Wl,-e,mainCRTStartup
+             check_ldflags -Wl,--high-entropy-va # binutils 2.25
+             # Set image base >4GB for extra entropy with HEASLR
+             add_ldexeflags -Wl,--image-base,0x140000000

@@ -23,7 +23,8 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
 ) : AutoCloseable {
     val calibration = TimingCalibrationController(calibrationStore, createBeatAudio)
     val spectrum = TimingSpectrumController(decoder ?: object : TimingAudioDecoder {
-        override fun decode(path: java.nio.file.Path, startMs: Long, durationMs: Long, cancelled: () -> Boolean): TimingPcm = error("频谱编辑需要同时安装并启用 SPW Media Runtime。")
+        override fun decode(path: java.nio.file.Path, startMs: Long, durationMs: Long, cancelled: () -> Boolean): TimingPcm =
+            error("当前工作区无法分析音频。")
         override fun cancel() {}
     })
     val audioPath get() = editor.state.loaded?.path
@@ -34,7 +35,6 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
     private var base: EditableLyrics? = null
     private var observedEdits: Any? = null
     private var retryAfter = 0L
-    private var dependencyCheck = 0L
     private var originalRate: Float? = null
     private var changedRate = false
     private data class Press(val snapshot: TimingPlaybackSnapshot, val cursor: TimingCursor?, val at: Long)
@@ -45,7 +45,6 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
 
     fun poll() {
         syncDraft()
-        if (System.nanoTime() >= dependencyCheck) { spectrum.refreshDependency(); dependencyCheck = System.nanoTime() + 1_000_000_000 }
         val path = editor.state.loaded?.path ?: return
         if (System.nanoTime() < retryAfter) return
         try {

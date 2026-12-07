@@ -1,21 +1,31 @@
 package dev.gaboron.spwlyrics.integration
 
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
-/** Owns an executable lease until actual process exit, even if a decoder stops waiting. */
-internal class AnalysisProcess(val process: Process, lease: AutoCloseable) {
+/** Records cancellation even while the worker is starting the executable. */
+internal class AnalysisProcess {
     private val stopping = AtomicBoolean()
-    val released: CompletableFuture<Void> = process.onExit().thenRunAsync {
-        lease.close()
+    private val child = AtomicReference<Process?>()
+    val stopped: Boolean get() = stopping.get()
+
+    fun attach(process: Process) {
+        child.set(process)
+        if (stopped) stopChild()
     }
 
     fun stop() {
-        if (!process.isAlive || !stopping.compareAndSet(false, true)) return
+        stopping.set(true)
+        stopChild()
+    }
+
+    private fun stopChild() {
+        val process = child.getAndSet(null) ?: return
+        if (!process.isAlive) return
         // Neither page cancellation nor plugin stop waits for an unresponsive child.
         Thread.ofVirtual().name("spw-lyrics-process-stop").start {
             runCatching { process.destroyForcibly() }.onFailure {
-                System.getLogger("SPW Lyrics").log(System.Logger.Level.WARNING, "终止音频分析进程失败，保留资源租约", it)
+                System.getLogger("SPW Lyrics").log(System.Logger.Level.WARNING, "终止音频分析进程失败", it)
             }
         }
     }

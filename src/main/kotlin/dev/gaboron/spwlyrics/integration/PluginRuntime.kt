@@ -59,12 +59,12 @@ object PluginRuntime {
     @Volatile private var session: PluginRuntimeSession? = null
 
     @Synchronized
-    fun install(pluginId: String, channel: com.xuncorp.spw.workshop.api.Channel) {
+    fun install() {
         if (session != null) return
         val started = System.nanoTime()
         val next = PluginRuntimeSession()
         try {
-            next.install(pluginId, channel)
+            next.install()
             session = next
             next.recoverCurrentLyrics()
         } catch (error: Throwable) {
@@ -112,7 +112,6 @@ private class PluginRuntimeSession : AutoCloseable {
     @Volatile private var precache: LyricsPrecache? = null
     @Volatile private var workspace: LyricsWorkspace? = null
     @Volatile private var timingPlayback: SpwTimingPlayback? = null
-    @Volatile private var timingMedia: TimingMediaRuntime? = null
     @Volatile private var hostUi: HostUiIntegration? = null
     private var lyricsReloadClock: AutoCloseable? = null
     @Volatile private var currentLyricsApi: CurrentLyricsBridge? = null
@@ -131,7 +130,7 @@ private class PluginRuntimeSession : AutoCloseable {
 
     @Synchronized
     @OptIn(UnstableSpwWorkshopApi::class)
-    fun install(pluginId: String, channel: com.xuncorp.spw.workshop.api.Channel) {
+    fun install() {
         if (coordinator != null) return
         val localData = System.getenv("LOCALAPPDATA")?.takeIf(String::isNotBlank)
             ?.let(::Path) ?: Path(System.getProperty("user.home"))
@@ -287,7 +286,7 @@ private class PluginRuntimeSession : AutoCloseable {
             }
         }
         val timingTransport = SpwTimingPlayback().also { timingPlayback = it }
-        val timingRuntime = TimingMediaRuntime(pluginId, performance).also { timingMedia = it }
+        val ffmpeg = BundledFfmpeg(root.resolve("音频解码器"))
         val calibration by lazy { FileTimingCalibrationStore(root.resolve("打轴输入校准.properties")) }
         val tutorialPreferences = object : TutorialPreferences {
             override fun completed(kind: TutorialKind) = uiState.tutorialCompleted(kind.storageKey)
@@ -296,7 +295,7 @@ private class PluginRuntimeSession : AutoCloseable {
         }
         workspace = performance.measure(Operation.WORKSPACE) {
             LyricsWorkspace({ LyricsWorkspaceSession(manualOperations, metadataOperations, tutorialPreferences, batch, describeBatchFailure,
-                timingTransport, calibration, SpwTimingAudioDecoder(timingRuntime, TimingRuntimeInstall(channel), performance)) }, ::toastWarning) {
+                timingTransport, calibration, SpwTimingAudioDecoder(ffmpeg, performance)) }, ::toastWarning) {
                 val selected = output.currentSelection()
                 selected?.document?.lrcRedSourceUrl()?.takeIf {
                     !closed && runCatching { isCurrentPlaybackOutput(selected.query) }.getOrDefault(false)
@@ -427,13 +426,12 @@ private class PluginRuntimeSession : AutoCloseable {
         startupRecovery?.close()
         startupRecovery = null
         maintenance.shutdownNow()
-        val resources = listOfNotNull(currentLyricsApi, hostUi, workspace, timingMedia, settings, batchProcessor, precache,
+        val resources = listOfNotNull(currentLyricsApi, hostUi, workspace, settings, batchProcessor, precache,
             coordinator, lyricsReloadClock)
         currentLyricsApi = null
         hostUi = null
         lyricsReloadClock = null
         workspace = null
-        timingMedia = null
         timingPlayback = null
         cacheFolderOpener = null
         resetTutorialState = null

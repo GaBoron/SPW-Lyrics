@@ -16,7 +16,6 @@ internal class TimingSpectrumController(private val decoder: TimingAudioDecoder)
     var data by mutableStateOf<TimingSpectrum?>(null); private set
     var loading by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
-    var dependency by mutableStateOf(decoder.dependency()); private set
     var spanMs by mutableLongStateOf(16000); private set
     var viewStartMs by mutableLongStateOf(0); private set
     private var path: Path? = null
@@ -29,11 +28,6 @@ internal class TimingSpectrumController(private val decoder: TimingAudioDecoder)
     private var task: Future<*>? = null
     @Volatile private var closed = false
 
-    fun refreshDependency() {
-        val next = decoder.dependency()
-        if (next.available && !dependency.available) error = null
-        dependency = next
-    }
     fun follow(file: Path, centerMs: Long, duration: Long, force: Boolean = false) {
         val changed = path != file
         if (changed) reset()
@@ -59,7 +53,7 @@ internal class TimingSpectrumController(private val decoder: TimingAudioDecoder)
         viewStartMs = next
         ensureData(debounce = 70)
     }
-    fun retry() { refreshDependency(); ensureData(force = true) }
+    fun retry() = ensureData(force = true)
     private fun clamp(start: Long) = start.coerceIn(0, if (durationMs > 0) (durationMs - spanMs).coerceAtLeast(0) else Long.MAX_VALUE / 2)
     private fun ensureData(force: Boolean = false, debounce: Long = 0) {
         val file = path ?: return
