@@ -47,6 +47,7 @@ data class LyricsDocument(
     val lines: List<LyricLine>,
     val metadata: Map<String, List<String>> = emptyMap(),
     val rawTtml: String? = null,
+    val romanizationFirst: Boolean = false,
 ) {
     val isInstrumental: Boolean
         get() = InstrumentalLyricsClassifier.matches(lines)

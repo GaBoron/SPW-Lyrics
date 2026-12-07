@@ -4,9 +4,10 @@ import dev.gaboron.spwlyrics.application.ResolvedLyrics
 import dev.gaboron.spwlyrics.application.ManualLyricsSelection
 import dev.gaboron.spwlyrics.domain.CandidateScore
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
+import dev.gaboron.spwlyrics.domain.LyricsContentMode
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.LyricsDocument
-import dev.gaboron.spwlyrics.domain.LyricsPart
+import dev.gaboron.spwlyrics.domain.LyricsPlaybackContent
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
 
@@ -17,13 +18,14 @@ internal interface ManualSearchOperations {
     fun saveCandidateSort(value: String): Boolean = true
     fun searchSource(): String? = null
     fun saveSearchSource(value: String?): Boolean = true
+    fun defaultContentMode(): LyricsContentMode = LyricsContentMode.DEFAULT
     fun applied(query: TrackQuery): ManualLyricsSelection?
     fun search(query: TrackQuery, keywords: String, source: LyricsSource?,
         onStatus: (ProviderSearchStatus) -> Unit): List<CandidateScore>
     fun preview(candidate: LyricsCandidate): ResolvedLyrics?
     fun automatic(query: TrackQuery): ResolvedLyrics?
     fun inspect(candidates: List<LyricsCandidate>, report: (LyricsCandidate) -> Unit)
-    fun apply(query: TrackQuery, candidate: LyricsCandidate, parts: Set<LyricsPart>): Boolean
+    fun apply(query: TrackQuery, candidate: LyricsCandidate, content: LyricsPlaybackContent): Boolean
     fun useLocal(query: TrackQuery): Boolean
     fun useAutomatic(query: TrackQuery): Boolean
     fun delay(query: TrackQuery): Int

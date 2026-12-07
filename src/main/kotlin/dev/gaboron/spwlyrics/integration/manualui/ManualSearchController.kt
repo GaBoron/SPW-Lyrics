@@ -7,6 +7,7 @@ import dev.gaboron.spwlyrics.application.ManualLyricsSelection
 import dev.gaboron.spwlyrics.domain.CandidateScore
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsPart
+import dev.gaboron.spwlyrics.domain.LyricsPlaybackContent
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.MatchEngine
 import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
@@ -26,6 +27,8 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         sort = CandidateColumn.entries.firstOrNull { it.name == operations.candidateSort() } ?: CandidateColumn.PREFERENCE,
         source = LyricsSource.entries.firstOrNull { it.name == operations.searchSource() },
     ))
+        private set
+    var defaultContent by mutableStateOf(operations.defaultContentMode().content)
         private set
     private val workers = Executors.newFixedThreadPool(3) { task ->
         Thread(task, "spw-lyrics-manual-search").apply { isDaemon = true }
@@ -91,7 +94,7 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
                 query = query, keywords = query?.title.orEmpty(),
                 delayText = loaded.delay.toString(), savedDelay = loaded.delay,
                 applied = query?.let { loaded.applied?.let { selection -> MatchEngine.score(query, selection.candidate) } },
-                appliedParts = loaded.applied?.parts ?: LyricsPart.ALL,
+                appliedContent = loaded.applied?.content ?: LyricsPlaybackContent(),
                 source = state.source, sort = state.sort, typeFilter = state.typeFilter, readingTrack = false,
                 status = if (query == null) "请先播放歌曲，再点击“刷新歌曲”。" else "正在搜索…",
             )
@@ -245,15 +248,21 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         }, { state = state.copy(previewing = false); reportFailure(it) })
     }
 
-    fun apply(parts: Set<LyricsPart> = LyricsPart.ALL) {
+    fun reloadDefaultContent() {
+        if (!closed) defaultContent = operations.defaultContentMode().content
+    }
+
+    fun apply(parts: Set<LyricsPart> = defaultContent.parts) {
         val query = state.query ?: return
         val selected = state.selected ?: return
         val candidate = selected.candidate
         val available = state.document?.availableParts().orEmpty()
-        if (!candidate.source.hasLyrics || state.busy || parts.none { it in available }) return
-        if (state.selectedIsApplied && state.appliedParts.intersect(available) == parts.intersect(available)) return
-        mutate("歌词已应用并保存为当前歌曲的手动选择。", action = { operations.apply(query, candidate, parts) }) {
-            state = state.copy(applied = selected, appliedParts = parts)
+        val content = defaultContent.copy(parts = parts)
+        val selectedContent = content.availableIn(available)
+        if (!candidate.source.hasLyrics || !state.canMutate || selectedContent.parts.isEmpty()) return
+        if (state.appliedContentIn(available) == selectedContent) return
+        mutate("歌词已应用并保存为当前歌曲的手动选择。", action = { operations.apply(query, candidate, content) }) {
+            state = state.copy(applied = selected, appliedContent = content)
         }
     }
 

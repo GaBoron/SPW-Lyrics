@@ -18,10 +18,12 @@ class PluginSettings(
     private val onSelectionChanged: () -> Unit = {},
     private val notify: (String) -> Unit = {},
     private val performance: PluginPerformance = PluginPerformance(),
+    private val onContentChanged: () -> Unit = {},
 ) : AutoCloseable {
     private val initialConfig = manager.getConfig(CONFIG_FILE)
     private val replacementPolicy = AtomicReference(readPolicy(initialConfig))
     private val selection = AtomicReference(readSelection(initialConfig).getOrDefault(LyricsPreferences()))
+    private val contentMode = AtomicReference(readContentMode(initialConfig))
     private var invalidInput: String? = null
     private val lock = Any()
     @Volatile private var closed = false
@@ -53,15 +55,17 @@ class PluginSettings(
         if (!config.reload()) return
         val nextPolicy = readPolicy(config)
         val next = readSelection(config)
-        val selectionChanged = synchronized(lock) {
+        val nextContent = readContentMode(config)
+        val (selectionChanged, contentChanged) = synchronized(lock) {
             if (closed || revision != expected) return
             val policyChanged = replacementPolicy.getAndSet(nextPolicy) != nextPolicy
             val changed = next.getOrNull()?.let { value -> selection.getAndSet(value) != value } ?: false
             val invalid = next.exceptionOrNull()?.message
             if (invalid != null && invalid != invalidInput) notify("排序未生效，已保留上一次有效设置。$invalid")
             invalidInput = invalid
-            changed || policyChanged
+            (changed || policyChanged) to (contentMode.getAndSet(nextContent) != nextContent)
         }
+        if (!closed && contentChanged) onContentChanged()
         if (!closed && selectionChanged) onSelectionChanged()
     }
 
@@ -72,6 +76,10 @@ class PluginSettings(
 
     fun automaticReplacementPolicy(): AutomaticReplacementPolicy = replacementPolicy.get()
     fun lyricsPreferences(): LyricsPreferences = selection.get()
+    fun defaultLyricsContent(): LyricsContentMode = contentMode.get()
+
+    private fun readContentMode(config: ConfigHelper): LyricsContentMode =
+        LyricsContentMode.fromConfigValue(config.get("default_lyrics_content", LyricsContentMode.DEFAULT.configValue))
 
     private fun readSelection(config: ConfigHelper): Result<LyricsPreferences> = runCatching {
         LyricsPreferenceInput.parse(config.get("lyrics_priority_mode", "type_first"),
@@ -91,13 +99,16 @@ class PluginSettings(
         config.set("lyrics_quality_order", LyricsPreferenceInput.DEFAULT_QUALITIES)
         config.set("lyrics_source_order", LyricsPreferenceInput.DEFAULT_SOURCES)
         if (!config.save()) return false
-        val changed = synchronized(lock) {
+        val nextContent = readContentMode(config)
+        val (changed, contentChanged) = synchronized(lock) {
             if (closed) return false
             revision++
             pending?.cancel(false)
             invalidInput = null
-            selection.getAndSet(LyricsPreferences()) != LyricsPreferences()
+            val defaults = LyricsPreferences()
+            (selection.getAndSet(defaults) != defaults) to (contentMode.getAndSet(nextContent) != nextContent)
         }
+        if (!closed && contentChanged) onContentChanged()
         if (!closed && changed) onSelectionChanged()
         return true
     }

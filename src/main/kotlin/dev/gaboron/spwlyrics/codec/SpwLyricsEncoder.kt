@@ -15,7 +15,7 @@ object SpwLyricsEncoder {
         if (document.lines.isEmpty()) return ""
         if (document.quality == LyricsQuality.PLAIN) {
             return document.lines.asSequence().flatMap { line ->
-                sequenceOf(line.text).filter(String::isNotBlank) + line.secondaryLines()
+                sequenceOf(line.text).filter(String::isNotBlank) + line.secondaryLines(document.romanizationFirst)
             }.joinToString("\n")
         }
 
@@ -32,13 +32,15 @@ object SpwLyricsEncoder {
                     }
                     add(main)
 
-                    line.secondaryLines().forEach { add(timestamp(start) + it) }
+                    line.secondaryLines(document.romanizationFirst).forEach { add(timestamp(start) + it) }
                 }
         }.joinToString("\n")
     }
 
-    private fun LyricLine.secondaryLines(): Sequence<String> =
-        sequenceOf(translation, romanization).filterNotNull().flatMap(String::lineSequence).filter(String::isNotBlank)
+    private fun LyricLine.secondaryLines(romanizationFirst: Boolean): Sequence<String> {
+        val secondary = if (romanizationFirst) sequenceOf(romanization, translation) else sequenceOf(translation, romanization)
+        return secondary.filterNotNull().flatMap(String::lineSequence).filter(String::isNotBlank)
+    }
 
     private fun displayStart(original: Long, end: Long?, occupied: MutableSet<Long>): Long {
         var display = original

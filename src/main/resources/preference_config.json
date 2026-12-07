@@ -22,6 +22,27 @@
           "default_value": "always"
         },
         {
+          "key": "default_lyrics_content",
+          "type": "list",
+          "title": "默认获取歌词内容",
+          "summary": "用于自动加载在线歌词和搜索页的「应用歌词」。始终保留正文，缺少的翻译或音译会跳过。",
+          "entries": [
+            "音译+翻译",
+            "翻译+音译",
+            "仅翻译",
+            "仅音译",
+            "仅歌词"
+          ],
+          "entry_values": [
+            "romanization_translation",
+            "translation_romanization",
+            "translation",
+            "romanization",
+            "original"
+          ],
+          "default_value": "romanization_translation"
+        },
+        {
           "key": "lyrics_priority_mode",
           "type": "list",
           "title": "歌词选择依据",

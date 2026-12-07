@@ -3,6 +3,7 @@ package dev.gaboron.spwlyrics.integration.manualui
 import dev.gaboron.spwlyrics.domain.CandidateScore
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsPart
+import dev.gaboron.spwlyrics.domain.LyricsPlaybackContent
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
@@ -18,7 +19,7 @@ internal data class ManualSearchState(
     val candidates: List<CandidateScore> = emptyList(),
     val automatic: CandidateScore? = null,
     val applied: CandidateScore? = null,
-    val appliedParts: Set<LyricsPart> = LyricsPart.ALL,
+    val appliedContent: LyricsPlaybackContent = LyricsPlaybackContent(),
     val automaticDocument: LyricsDocument? = null,
     val matchingAutomatic: Boolean = false,
     val sourceStatuses: Map<LyricsSource, ProviderSearchStatus> = ProviderSearchStatus.unchecked(),
@@ -46,4 +47,7 @@ internal data class ManualSearchState(
     fun isAutomatic(row: CandidateScore): Boolean = automatic?.candidate?.let { sameCandidate(it, row.candidate) } == true
     fun isApplied(row: CandidateScore): Boolean = applied?.candidate?.let { sameCandidate(it, row.candidate) } == true
     val selectedIsApplied: Boolean get() = selected?.let(::isApplied) == true
+
+    fun appliedContentIn(available: Set<LyricsPart>): LyricsPlaybackContent? =
+        appliedContent.takeIf { selectedIsApplied }?.availableIn(available)
 }

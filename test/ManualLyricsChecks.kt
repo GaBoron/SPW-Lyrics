@@ -5,6 +5,7 @@ import dev.gaboron.spwlyrics.application.LyricsLoadCoordinator
 import dev.gaboron.spwlyrics.application.LyricsLoadPhase
 import dev.gaboron.spwlyrics.application.LyricsRefreshBridge
 import dev.gaboron.spwlyrics.application.LyricsResolver
+import dev.gaboron.spwlyrics.application.ResolvedLyrics
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
 import dev.gaboron.spwlyrics.codec.TtmlCodec
 import dev.gaboron.spwlyrics.codec.lrcRedSourceUrl
@@ -12,9 +13,13 @@ import dev.gaboron.spwlyrics.codec.removeLegacyLrcRedCredit
 import dev.gaboron.spwlyrics.codec.selectParts
 import dev.gaboron.spwlyrics.domain.LyricLine
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
+import dev.gaboron.spwlyrics.domain.LyricsContentMode
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsPart
+import dev.gaboron.spwlyrics.domain.LyricsPlaybackContent
+import dev.gaboron.spwlyrics.domain.LyricsPreferences
+import dev.gaboron.spwlyrics.domain.LyricsQuality
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.provider.LyricsProvider
@@ -55,6 +60,7 @@ internal object ManualLyricsChecks {
     fun run() {
         projectionPreservesTtml()
         playbackEncodesSeparateSecondaryLines()
+        automaticContentChangesReuseFullCache()
         manualSelectionSurvivesRefetch()
         lrcRedAttributionStaysOutsideLyrics()
         ManualPlaybackChecks.run()
@@ -83,6 +89,8 @@ internal object ManualLyricsChecks {
         val restored = codec.parse(xml, source).lines.first()
         check(restored.text == "Original" && restored.words.single().startMs == 1_000L)
         check(restored.translation == null && restored.romanization == "Romanized")
+        val lyricsOnly = original.selectParts(setOf(LyricsPart.ORIGINAL))
+        check("Romanized" !in checkNotNull(lyricsOnly.rawTtml))
 
         val promoted = original.selectParts(romanOnly)
         val row = codec.parse(checkNotNull(promoted.rawTtml), source).lines.single()
@@ -90,6 +98,46 @@ internal object ManualLyricsChecks {
 
         val plain = LyricsDocument(source, LyricsFormat.PLAIN, listOf(LyricLine(text = "Original", romanization = "Romanized")))
         check(SpwLyricsEncoder.encode(plain.selectParts(originalAndRoman)) == "Original\nRomanized")
+    }
+
+    private fun automaticContentChangesReuseFullCache() {
+        val cache = MemoryCache()
+        val preferences = LyricsPreferences(qualities = listOf(LyricsQuality.LINE_SYNCED), sources = listOf(source))
+        val resolver = LyricsResolver(emptyList(), preferences = { preferences })
+        val row = LyricLine(startMs = 1_000L, endMs = 3_000L, text = "Original", translation = "Translation", romanization = "Romanized")
+        val full = LyricsDocument(source, LyricsFormat.LRC, listOf(row, row.copy(startMs = 4_000L, endMs = 5_000L,
+            text = "No secondary text", translation = null, romanization = null)))
+        cache.putLyrics(query, resolver.toCache(ResolvedLyrics(candidate, full, resolver.selectionKey())))
+        var mode = LyricsContentMode.DEFAULT
+        var refreshes = 0
+        val bridge = object : LyricsRefreshBridge {
+            override fun reloadCurrentLyrics(): Boolean {
+                refreshes++
+                return true
+            }
+        }
+
+        LyricsLoadCoordinator(cache, resolver, bridge, defaultContentMode = { mode }).use { coordinator ->
+            fun render() = coordinator.onLoad(query, LyricsLoadPhase.BEFORE_LOCAL, AutomaticReplacementPolicy.ALWAYS)
+            val expected = mapOf(
+                "romanization_translation" to listOf("Romanized", "Translation"),
+                "translation_romanization" to listOf("Translation", "Romanized"),
+                "translation" to listOf("Translation"),
+                "romanization" to listOf("Romanized"),
+                "original" to emptyList(),
+            )
+            check(LyricsContentMode.fromConfigValue("unknown") == LyricsContentMode.ROMANIZATION_TRANSLATION)
+            for ((value, secondary) in expected) {
+                mode = LyricsContentMode.fromConfigValue(value)
+                val lines = checkNotNull(render()).lines()
+                check(lines == listOf("[00:01.000]Original[00:03.000]") +
+                    secondary.map { "[00:01.000]$it" } + "[00:04.000]No secondary text[00:05.000]")
+            }
+            coordinator.contentChanged()
+            check(refreshes == 1)
+            check(cache.getLyrics(query)?.document == full)
+            check(coordinator.previewAutomatic(query)?.document == full)
+        }
     }
 
     private fun lrcRedAttributionStaysOutsideLyrics() {
@@ -129,7 +177,7 @@ internal object ManualLyricsChecks {
 
         LyricsLoadCoordinator(cache, LyricsResolver(listOf(provider)), refresh).use { coordinator ->
             coordinator.onLoad(query, phase, policy)
-            check(coordinator.applyManual(query, candidate, romanOnly))
+            check(coordinator.applyManual(query, candidate, LyricsPlaybackContent(romanOnly)))
             val rendered = checkNotNull(coordinator.onLoad(query, phase, policy))
             check("Romanized" in rendered && "Original" !in rendered)
             check(cache.getLyrics(query)?.document == original)
@@ -141,15 +189,18 @@ internal object ManualLyricsChecks {
         cache.removeLyrics(query)
         val executor = Executors.newSingleThreadExecutor()
         LyricsLoadCoordinator(cache, LyricsResolver(listOf(provider)), refresh, executor = executor).use { coordinator ->
-            check(coordinator.manualSelection(query)?.parts == romanOnly)
+            check(coordinator.manualSelection(query)?.content?.parts == romanOnly)
             check(coordinator.onLoad(query, phase, policy) == null)
             executor.submit {}.get(5, TimeUnit.SECONDS)
             val rendered = checkNotNull(coordinator.onLoad(query, phase, policy))
             check("Romanized" in rendered && "Original" !in rendered && "translation" !in rendered)
             check(coordinator.preview(candidate)?.document == original)
-            check(coordinator.applyManual(query, candidate))
+            val preferred = LyricsContentMode.DEFAULT.content
+            check(coordinator.applyManual(query, candidate, preferred))
             val all = checkNotNull(coordinator.onLoad(query, phase, policy))
             check("Original" in all && "translation" in all && "Romanized" in all)
+            check(all.indexOf("Romanized") < all.indexOf("Standalone translation"))
+            check(Json.decodeFromString<ManualOverride>(Json.encodeToString(checkNotNull(cache.getOverride(query)))).content == preferred)
         }
     }
 

@@ -20,7 +20,8 @@ import dev.gaboron.spwlyrics.codec.lrcRedSourceUrl
 import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
-import dev.gaboron.spwlyrics.domain.LyricsPart
+import dev.gaboron.spwlyrics.domain.LyricsContentMode
+import dev.gaboron.spwlyrics.domain.LyricsPlaybackContent
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
@@ -146,7 +147,12 @@ private class PluginRuntimeSession : AutoCloseable {
             if (closed) return@PluginSettings
             coordinator?.selectionChanged()
             coordinator?.currentQuery()?.let { precache?.trackChanged(it, force = true) }
-        }, ::toastWarning, performance) }
+        }, ::toastWarning, performance, onContentChanged = {
+            if (closed) return@PluginSettings
+            java.awt.EventQueue.invokeLater { workspace?.session?.manual?.reloadDefaultContent() }
+            coordinator?.contentChanged()
+        }) }
+        val defaultContentMode = { settings?.defaultLyricsContent() ?: LyricsContentMode.DEFAULT }
         val http = performance.measure(Operation.HTTP) { ProviderHttpClient() }
         val providers = performance.measure(Operation.PROVIDERS) {
             listOf(
@@ -205,6 +211,7 @@ private class PluginRuntimeSession : AutoCloseable {
             output = output,
             prepareQuery = libraryTracks::prepare,
             performance = performance,
+            defaultContentMode = defaultContentMode,
         ) }
         precache = LyricsPrecache(
             loadLibrary = libraryTracks::loadForPrecache,
@@ -256,6 +263,7 @@ private class PluginRuntimeSession : AutoCloseable {
             override fun saveCandidateSort(value: String) = uiState.rememberCandidateSort(value)
             override fun searchSource() = uiState.searchSource()
             override fun saveSearchSource(value: String?) = uiState.rememberSearchSource(value)
+            override fun defaultContentMode() = defaultContentMode.invoke()
             override fun applied(query: TrackQuery) = coordinator?.manualSelection(query)
             override fun currentQuery() = this@PluginRuntimeSession.currentQuery()
             override fun search(query: TrackQuery, keywords: String, source: LyricsSource?, onStatus: (ProviderSearchStatus) -> Unit) =
@@ -263,8 +271,8 @@ private class PluginRuntimeSession : AutoCloseable {
             override fun preview(candidate: LyricsCandidate) = coordinator?.preview(candidate)
             override fun automatic(query: TrackQuery) = coordinator?.previewAutomatic(query)
             override fun inspect(candidates: List<LyricsCandidate>, report: (LyricsCandidate) -> Unit) = resolver.inspectManual(candidates, report)
-            override fun apply(query: TrackQuery, candidate: LyricsCandidate, parts: Set<LyricsPart>) =
-                isCurrentTrack(query) && coordinator?.applyManual(query, candidate, parts) == true
+            override fun apply(query: TrackQuery, candidate: LyricsCandidate, content: LyricsPlaybackContent) =
+                isCurrentTrack(query) && coordinator?.applyManual(query, candidate, content) == true
             override fun useLocal(query: TrackQuery) = isCurrentTrack(query) && coordinator?.useLocal(query) == true
             override fun useAutomatic(query: TrackQuery) = isCurrentTrack(query) && coordinator?.useAutomatic(query) == true
             override fun delay(query: TrackQuery) = delays.get(query)

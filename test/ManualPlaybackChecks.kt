@@ -1,13 +1,20 @@
 package dev.gaboron.spwlyrics.regression
 
 import dev.gaboron.spwlyrics.domain.CandidateScore
+import dev.gaboron.spwlyrics.domain.LyricLine
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
+import dev.gaboron.spwlyrics.domain.LyricsContentMode
+import dev.gaboron.spwlyrics.domain.LyricsDocument
+import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsPart
+import dev.gaboron.spwlyrics.domain.LyricsPlaybackContent
 import dev.gaboron.spwlyrics.domain.LyricsSource
+import dev.gaboron.spwlyrics.domain.MatchEngine
 import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.integration.manualui.ManualSearchController
 import dev.gaboron.spwlyrics.integration.manualui.ManualSearchOperations
+import dev.gaboron.spwlyrics.integration.manualui.ManualSearchState
 import java.awt.EventQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -18,6 +25,7 @@ internal object ManualPlaybackChecks {
     private val draft = first.copy(title = "Draft", path = "/test/draft.flac")
 
     fun run() {
+        defaultApplyFollowsConfiguration()
         val operations = PlaybackOperations(first)
         val controller = ManualSearchController(operations)
         try {
@@ -66,6 +74,44 @@ internal object ManualPlaybackChecks {
         }
     }
 
+    private fun defaultApplyFollowsConfiguration() {
+        val candidate = LyricsCandidate(LyricsSource.QQ, "1", first.title, first.artists)
+        val row = MatchEngine.score(first, candidate)
+        val document = LyricsDocument(candidate.source, LyricsFormat.PLAIN,
+            listOf(LyricLine(text = "Lyrics", translation = "Translation", romanization = "Romanized")))
+        val operations = PlaybackOperations(first)
+        val controller = ManualSearchController(operations, ManualSearchState(
+            query = first, selected = row, document = document, readingTrack = false,
+        ))
+        try {
+            edt { controller.apply() }
+            await { controller.state.selectedIsApplied && !controller.state.mutating }
+            check(operations.lastApplied == LyricsPlaybackContent(romanizationFirst = true))
+
+            edt {
+                operations.mode = LyricsContentMode.TRANSLATION_ROMANIZATION
+                controller.reloadDefaultContent()
+                controller.apply()
+            }
+            await { !controller.state.mutating }
+            check(operations.lastApplied == LyricsPlaybackContent())
+
+            edt {
+                operations.mode = LyricsContentMode.ROMANIZATION
+                controller.reloadDefaultContent()
+                controller.apply()
+            }
+            await { !controller.state.mutating }
+            check(operations.lastApplied?.parts == setOf(LyricsPart.ORIGINAL, LyricsPart.ROMANIZATION))
+
+            edt { controller.apply(setOf(LyricsPart.TRANSLATION)) }
+            await { !controller.state.mutating }
+            check(operations.lastApplied?.parts == setOf(LyricsPart.TRANSLATION))
+        } finally {
+            edt { controller.close() }
+        }
+    }
+
     private fun edt(action: () -> Unit) = EventQueue.invokeAndWait(action)
 
     private fun await(condition: () -> Boolean) {
@@ -81,6 +127,9 @@ internal object ManualPlaybackChecks {
 
     private class PlaybackOperations(@Volatile var playing: TrackQuery?) : ManualSearchOperations {
         @Volatile var read: (() -> TrackQuery?)? = null
+        var mode = LyricsContentMode.DEFAULT
+        @Volatile var lastApplied: LyricsPlaybackContent? = null
+        override fun defaultContentMode() = mode
         override fun currentQuery() = read?.invoke() ?: playing
         override fun applied(query: TrackQuery) = null
         override fun search(query: TrackQuery, keywords: String, source: LyricsSource?,
@@ -88,7 +137,10 @@ internal object ManualPlaybackChecks {
         override fun preview(candidate: LyricsCandidate) = null
         override fun automatic(query: TrackQuery) = null
         override fun inspect(candidates: List<LyricsCandidate>, report: (LyricsCandidate) -> Unit) = Unit
-        override fun apply(query: TrackQuery, candidate: LyricsCandidate, parts: Set<LyricsPart>) = false
+        override fun apply(query: TrackQuery, candidate: LyricsCandidate, content: LyricsPlaybackContent): Boolean {
+            lastApplied = content
+            return true
+        }
         override fun useLocal(query: TrackQuery) = false
         override fun useAutomatic(query: TrackQuery) = false
         override fun delay(query: TrackQuery) = 0

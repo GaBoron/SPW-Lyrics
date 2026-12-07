@@ -6,6 +6,7 @@ import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsPart
+import dev.gaboron.spwlyrics.domain.LyricsPlaybackContent
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import java.nio.charset.StandardCharsets
@@ -39,7 +40,10 @@ data class ManualOverride(
     val modelVersion: Int = MANUAL_OVERRIDE_MODEL_VERSION,
     val embedded: Boolean = false,
     val parts: Set<LyricsPart> = LyricsPart.ALL,
-)
+    val romanizationFirst: Boolean = false,
+) {
+    internal val content get() = LyricsPlaybackContent(parts, romanizationFirst)
+}
 
 const val LYRICS_CACHE_MODEL_VERSION = 6
 const val MANUAL_OVERRIDE_MODEL_VERSION = 2
