@@ -33,6 +33,7 @@ import dev.gaboron.spwlyrics.integration.workspace.LyricsStatus
 @Composable
 internal fun BatchMetadataDialog(count: Int, dismiss: () -> Unit, start: (BatchMetadataOptions) -> Unit) {
     DesktopDialog(dismiss) {
+        // The default menu material samples this layer. SPW 1.20.0 does not expose PopupMenuMaterial enums to plugins.
         PopupMenuBackdrop {
             Box(Modifier.verticalScroll(rememberScrollState())) {
                 BatchMetadataOptionsContent(count, dismiss, start)
@@ -49,8 +50,7 @@ internal fun BatchMetadataOptionsContent(count: Int, dismiss: () -> Unit, start:
         Column(Modifier.tutorialTarget(BatchTutorialTarget.OPTIONS), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("向 $count 首歌曲写入哪些数据？")
             LyricsMenu(if (options.fillMissing) "仅补充空数据" else "覆盖所选数据", listOf(true, false), options.fillMissing,
-                { if (it) "仅补充空数据" else "覆盖所选数据" }, { options = options.copy(fillMissing = it) },
-                blurBackground = true)
+                { if (it) "仅补充空数据" else "覆盖所选数据" }, { options = options.copy(fillMissing = it) })
         }
         Column {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -86,8 +86,7 @@ internal fun BatchMetadataOptionsContent(count: Int, dismiss: () -> Unit, start:
 private fun BatchLyricsOptions(options: BatchMetadataOptions, modifier: Modifier, update: (BatchMetadataOptions) -> Unit) {
     val enabled = options.lyrics
     Column(modifier) {
-        MetadataFormatPicker(options.lyricsFormat, { update(options.copy(lyricsFormat = it)) },
-            enabled = enabled, blurBackground = true)
+        MetadataFormatPicker(options.lyricsFormat, { update(options.copy(lyricsFormat = it)) }, enabled = enabled)
         FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((part, label) in listOf(LyricsPart.ORIGINAL to "原文", LyricsPart.ROMANIZATION to "音译", LyricsPart.TRANSLATION to "翻译")) {
