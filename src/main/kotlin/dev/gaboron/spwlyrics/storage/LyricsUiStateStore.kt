@@ -2,7 +2,6 @@ package dev.gaboron.spwlyrics.storage
 
 import dev.gaboron.spwlyrics.domain.TimingCommand
 import dev.gaboron.spwlyrics.domain.TimingControls
-import dev.gaboron.spwlyrics.domain.TimingJapaneseMode
 import dev.gaboron.spwlyrics.domain.TimingShortcut
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -31,8 +30,8 @@ internal class LyricsUiStateStore(private val path: Path) {
     @Synchronized
     fun timingControls(): TimingControls {
         val step = values.getProperty("timing.seekMs")?.toLongOrNull()?.takeIf { it in TimingControls.steps } ?: 1000
-        val japanese = TimingJapaneseMode.entries.firstOrNull { it.name == values.getProperty("timing.japanese") }
-            ?: TimingJapaneseMode.AUTO
+        val showPronunciation = values.getProperty("timing.showPronunciation")?.toBooleanStrictOrNull()
+            ?: (values.getProperty("timing.japanese") != "OFF")
         val shortcuts = TimingCommand.entries.mapNotNull { command ->
             val parts = values.getProperty("timing.key.${command.name}")?.split(',') ?: return@mapNotNull null
             if (parts.size != 3) return@mapNotNull null
@@ -41,7 +40,7 @@ internal class LyricsUiStateStore(private val path: Path) {
                 parts[2].toBooleanStrictOrNull() ?: return@mapNotNull null)
             if (key.supported) command to key else null
         }.toMap()
-        val saved = TimingControls(step, shortcuts, japanese)
+        val saved = TimingControls(step, shortcuts, showPronunciation)
         return if (TimingCommand.entries.distinctBy(saved::shortcut).size == TimingCommand.entries.size) saved
         else saved.copy(shortcuts = emptyMap())
     }
@@ -51,7 +50,7 @@ internal class LyricsUiStateStore(private val path: Path) {
         TimingCommand.entries.associate { command ->
             val key = value.shortcuts[command]
             "timing.key.${command.name}" to (key?.let { "${it.code},${it.ctrl},${it.shift}" }.orEmpty())
-        } + mapOf("timing.seekMs" to value.stepMs.toString(), "timing.japanese" to value.japaneseMode.name),
+        } + mapOf("timing.seekMs" to value.stepMs.toString(), "timing.showPronunciation" to value.showPronunciation.toString()),
     )
 
     @Synchronized

@@ -51,14 +51,10 @@ internal enum class TimingCommand(val label: String, val default: TimingShortcut
     REDO("重做", TimingShortcut(VK_Y, ctrl = true));
 }
 
-internal enum class TimingJapaneseMode(val label: String) {
-    AUTO("自动识别"), ON("手动启用"), OFF("隐藏")
-}
-
 internal data class TimingControls(
     val stepMs: Long = 1000,
     val shortcuts: Map<TimingCommand, TimingShortcut> = emptyMap(),
-    val japaneseMode: TimingJapaneseMode = TimingJapaneseMode.AUTO,
+    val showPronunciation: Boolean = true,
 ) {
     fun shortcut(command: TimingCommand): TimingShortcut = shortcuts[command] ?: command.default
 

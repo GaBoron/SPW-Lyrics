@@ -188,10 +188,10 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
 
     fun format(format: TimingTextFormat) = changeText { TimingTextFormatting.format(it, format) }
 
-    fun prepareJapaneseAt(line: EditableLyricLine, offset: Int) {
+    fun preparePronunciationAt(line: EditableLyricLine, offset: Int) {
         syncDraft()
         if (state.lines.none { it.id == line.id && it.text == line.text && it.words.isEmpty() }) return
-        changeText(anchor = line.id to offset) { TimingWordPreparation.prepare(it, TimingSplit.JAPANESE_READING, onlyUntimed = true) }
+        changeText(anchor = line.id to offset) { TimingWordPreparation.prepare(it, TimingSplit.PRONUNCIATION, onlyUntimed = true) }
     }
 
     private fun changeText(anchor: Pair<Int, Int>? = null, transform: (EditableLyrics) -> TimingTextChange) = perform {

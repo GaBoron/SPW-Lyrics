@@ -20,7 +20,7 @@ import dev.gaboron.spwlyrics.integration.composeui.DesktopIconButton
 @OptIn(UnstableSaltUiApi::class)
 @Composable
 internal fun TimingCaptureControls(controller: LyricsTimingController, keyboard: Boolean, focus: () -> Unit,
-    openSettings: () -> Unit, openJapaneseSettings: () -> Unit, follow: Boolean, toggleFollow: () -> Unit,
+    openSettings: () -> Unit, follow: Boolean, toggleFollow: () -> Unit,
     spectrum: Boolean, toggleSpectrum: () -> Unit) {
     val state = controller.state
     val shortcuts = controller.controls
@@ -53,7 +53,7 @@ internal fun TimingCaptureControls(controller: LyricsTimingController, keyboard:
                     Box {
                         DesktopButton("分词", { splitting = true }, enabled = canEditText, glyph = DesktopGlyph.Chevron)
                         PopupActionMenu(splitting && canEditText, { splitting = false }) {
-                            TimingSplit.entries.filter { it != TimingSplit.JAPANESE_READING }.forEach { mode ->
+                            TimingSplit.entries.forEach { mode ->
                                 item(text = { Text(mode.label) }, onClick = {
                                     controller.prepare(mode)
                                     focus()
@@ -77,7 +77,6 @@ internal fun TimingCaptureControls(controller: LyricsTimingController, keyboard:
                     Box {
                         DesktopButton("更多", { expanded = true })
                         PopupActionMenu(expanded, { expanded = false }) {
-                            item(text = { Text("日语打轴设置") }, onClick = openJapaneseSettings)
                             item(text = { Text("定位所选词") }, onClick = { controller.seekToCursor() },
                                 enabled = state.available && state.cursor != null && !state.busy)
                             item(text = { Text("跳过本句") }, onClick = { controller.skipLine() },

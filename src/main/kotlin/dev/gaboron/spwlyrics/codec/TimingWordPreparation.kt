@@ -24,16 +24,17 @@ internal object TimingWordPreparation {
 
     fun prepare(base: EditableLyrics, mode: TimingSplit, onlyUntimed: Boolean = false): TimingTextChange {
         var prepared = 0
+        val songIsJapanese = mode == TimingSplit.PRONUNCIATION && TimingPronunciation.likelyJapanese(base.lines)
         val raw = TtmlEditCodec.apply(base, emptyMap()) { _, targets ->
             base.lines.filter { it.text.isNotBlank() && (!onlyUntimed || it.words.isEmpty()) }.forEach { line ->
-                if (splitLine(targets.getValue(line.id), line, mode)) prepared++
+                if (splitLine(targets.getValue(line.id), line, mode, TimingPronunciation.isJapanese(line, songIsJapanese))) prepared++
             }
         }
         return if (prepared == 0) TimingTextChange(base.raw, "歌词已符合所选分词方式，或含有需保留的标记。")
         else TimingTextChange(raw, "已重新分词 $prepared 行。")
     }
 
-    private fun splitLine(element: Element, line: EditableLyricLine, mode: TimingSplit): Boolean {
+    private fun splitLine(element: Element, line: EditableLyricLine, mode: TimingSplit, japanese: Boolean): Boolean {
         val children = (0 until element.childNodes.length).map { element.childNodes.item(it) }
         val elements = children.filterIsInstance<Element>()
         val wordsByChild = line.words.groupBy {
@@ -61,14 +62,14 @@ internal object TimingWordPreparation {
                 child is Element && word != null && child.isSimpleTimingSpan(word) ->
                     batch += child to TimingTextPiece(word.text, word.timeRange())
                 else -> {
-                    if (replaceBatch(element, child, batch, mode, batchStart, nextStarts[index], line.words.isNotEmpty())) changed = true
+                    if (replaceBatch(element, child, batch, mode, japanese, batchStart, nextStarts[index], line.words.isNotEmpty())) changed = true
                     batch.clear()
                 }
             }
             words.lastOrNull()?.let { previousEnd = LyricEditTime.parse(it.end) ?: previousEnd }
             if (batch.isEmpty()) batchStart = previousEnd
         }
-        return replaceBatch(element, null, batch, mode, batchStart, end, line.words.isNotEmpty()) || changed
+        return replaceBatch(element, null, batch, mode, japanese, batchStart, end, line.words.isNotEmpty()) || changed
     }
 
     private fun Element.isSimpleTimingSpan(word: EditableLyricWord): Boolean =
@@ -81,13 +82,13 @@ internal object TimingWordPreparation {
         return begin..maxOf(begin, checkNotNull(LyricEditTime.parse(end)))
     }
 
-    private fun replaceBatch(element: Element, anchor: Node?, batch: List<Pair<Node, TimingTextPiece>>, mode: TimingSplit,
+    private fun replaceBatch(element: Element, anchor: Node?, batch: List<Pair<Node, TimingTextPiece>>, mode: TimingSplit, japanese: Boolean,
         start: Long, end: Long, hasWordTimes: Boolean): Boolean {
         if (batch.isEmpty()) return false
         val before = batch.map { it.second }
         val text = before.joinToString("") { it.text }
         if (text.isBlank()) return false
-        val parts = tokens(text, mode)
+        val parts = tokens(text, mode, japanese)
         check(parts.joinToString("") == text) { "分词结果与歌词正文不一致。" }
         val after = TimingWordRanges.project(before, parts, start, maxOf(start, end), hasWordTimes)
         if (after == before) return false
@@ -104,18 +105,15 @@ internal object TimingWordPreparation {
         return true
     }
 
-    fun tokens(text: String, mode: TimingSplit): List<String> {
+    fun tokens(text: String, mode: TimingSplit, japanese: Boolean = TimingPronunciation.containsKana(text)): List<String> {
         val result = mutableListOf<String>()
-        val japanese = if (mode == TimingSplit.JAPANESE_READING) JapaneseTiming.pieces(text) else emptyList()
-        val pattern = if (mode == TimingSplit.WHITESPACE || mode == TimingSplit.JAPANESE_READING) whitespace else units
-        val parts = if (japanese.isNotEmpty()) japanese.asSequence().map(JapaneseTiming.Piece::text)
-        else pattern.findAll(text).flatMap { match ->
-            val value = match.value
-            when {
-                mode == TimingSplit.CJK && cjkRun.matches(value) -> cjkCharacter.findAll(value).map { it.value }.toList()
-                mode == TimingSplit.ENGLISH_SYLLABLES && latinWord.matches(value) -> EnglishSyllables.split(value)
-                else -> listOf(value)
-            }.asSequence()
+        val parts = when (mode) {
+            TimingSplit.PRONUNCIATION -> TimingPronunciation.pieces(text, japanese).asSequence().map(TimingPronunciation.Piece::text)
+            TimingSplit.WHITESPACE -> whitespace.findAll(text).map(MatchResult::value)
+            TimingSplit.CJK -> units.findAll(text).flatMap { match ->
+                if (cjkRun.matches(match.value)) cjkCharacter.findAll(match.value).map(MatchResult::value)
+                else sequenceOf(match.value)
+            }
         }
         for (value in parts) {
             if (punctuation.matches(value)) {

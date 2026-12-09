@@ -2,7 +2,7 @@ package dev.gaboron.spwlyrics.regression
 
 import dev.gaboron.spwlyrics.application.TimingPlayback
 import dev.gaboron.spwlyrics.application.TimingPlaybackSnapshot
-import dev.gaboron.spwlyrics.codec.JapaneseTiming
+import dev.gaboron.spwlyrics.codec.TimingPronunciation
 import dev.gaboron.spwlyrics.codec.MetadataLyricsImport
 import dev.gaboron.spwlyrics.codec.LyricEditTime
 import dev.gaboron.spwlyrics.codec.MetadataLyricsExport
@@ -15,7 +15,6 @@ import dev.gaboron.spwlyrics.domain.AudioMetadata
 import dev.gaboron.spwlyrics.domain.EditableLyrics
 import dev.gaboron.spwlyrics.domain.TimingCursor
 import dev.gaboron.spwlyrics.domain.TimingCommand
-import dev.gaboron.spwlyrics.domain.TimingJapaneseMode
 import dev.gaboron.spwlyrics.domain.TimingMark
 import dev.gaboron.spwlyrics.domain.TimingShortcut
 import dev.gaboron.spwlyrics.domain.TimingSplit
@@ -34,6 +33,7 @@ import java.awt.Canvas
 import java.awt.event.KeyEvent
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.text.Normalizer
 
 internal object TimingTextChecks {
     fun run() {
@@ -42,8 +42,8 @@ internal object TimingTextChecks {
         mixedTtmlResplitting()
         formatting()
         combinedHistory()
-        japaneseReadings()
-        japaneseCaptureAndSeekKeys()
+        pronunciationBoundaries()
+        pronunciationCaptureAndSeekKeys()
     }
 
     private fun tokenization() {
@@ -51,24 +51,24 @@ internal object TimingTextChecks {
         val expected = mapOf(
             TimingSplit.WHITESPACE to listOf("it's", "singing,", "oh-oh-oh，你好！"),
             TimingSplit.CJK to listOf("it's", "singing,", "oh-", "oh-", "oh，", "你", "好！"),
-            TimingSplit.ENGLISH_SYLLABLES to listOf("it's", "sing", "ing,", "oh-", "oh-", "oh，", "你好！"),
+            TimingSplit.PRONUNCIATION to listOf("it's", "sing", "ing,", "oh-", "oh-", "oh，", "你", "好！"),
         )
         for ((mode, words) in expected) {
             val tokens = TimingWordPreparation.tokens(mixed, mode)
             check(tokens.joinToString("") == mixed)
             check(tokens.filter(String::isNotBlank) == words) { "$mode produced $tokens" }
         }
-        check(TimingWordPreparation.tokens("it’s OK !", TimingSplit.ENGLISH_SYLLABLES) == listOf("it’s", " ", "OK !"))
+        check(TimingWordPreparation.tokens("it’s OK !", TimingSplit.PRONUNCIATION) == listOf("it’s", " ", "OK !"))
         check(TimingWordPreparation.tokens("Привет你好", TimingSplit.CJK) == listOf("Привет", "你", "好"))
         val spoken = "Beautiful banana chocolate ocean rhythm poem listening queue through real"
-        check(TimingWordPreparation.tokens(spoken, TimingSplit.ENGLISH_SYLLABLES).filter(String::isNotBlank) ==
+        check(TimingWordPreparation.tokens(spoken, TimingSplit.PRONUNCIATION).filter(String::isNotBlank) ==
             listOf("Beau", "ti", "ful", "ba", "na", "na", "choco", "late", "o", "cean", "rhy", "thm", "po", "em",
                 "lis", "ten", "ing", "queue", "through", "real"))
         val source = TtmlEditCodec.openRaw(ttml("""
             <p begin="1s" end="4s">singing<br/>Oh-oh-oh<span ttm:role="x-translation">translated</span></p>
             <p begin="4s" end="7s"><span begin="5s" end="6s">beautiful</span></p>
         """))
-        val prepared = TtmlEditCodec.openRaw(TimingWordPreparation.prepare(source, TimingSplit.ENGLISH_SYLLABLES).raw)
+        val prepared = TtmlEditCodec.openRaw(TimingWordPreparation.prepare(source, TimingSplit.PRONUNCIATION).raw)
         check(prepared.lines[0].words.map { it.text } == listOf("sing", "ing", "Oh-", "oh-", "oh"))
         check(prepared.lines[0].text == "singing\nOh-oh-oh")
         check(prepared.lines[0].translation == "translated")
@@ -83,7 +83,7 @@ internal object TimingTextChecks {
         """.trimIndent()
         val base = TtmlEditCodec.open(checkNotNull(MetadataLyricsImport.preview(raw)))
         val original = base.lines.single()
-        val english = TtmlEditCodec.openRaw(TimingWordPreparation.prepare(base, TimingSplit.ENGLISH_SYLLABLES).raw)
+        val english = TtmlEditCodec.openRaw(TimingWordPreparation.prepare(base, TimingSplit.PRONUNCIATION).raw)
         val row = english.lines.single()
         check(row.words.map { it.text } == listOf("I'm", "com", "ing", "home", "I'm", "mov", "ing", "on")) {
             "Timed enhanced LRC produced ${row.words.map { it.text }}"
@@ -143,7 +143,7 @@ internal object TimingTextChecks {
     private fun combinedHistory() {
         val raw = "[00:01.000]hello\n[00:04.000]singing,oh"
         withTiming(raw) { editor, timing, _ ->
-            EventQueue.invokeAndWait { timing.prepare(TimingSplit.ENGLISH_SYLLABLES) }
+            EventQueue.invokeAndWait { timing.prepare(TimingSplit.PRONUNCIATION) }
             awaitEditor { !editor.state.busy && timing.state.canUndo }
             EventQueue.invokeAndWait { timing.prepare(TimingSplit.WHITESPACE) }
             awaitEditor { !editor.state.busy && timing.state.lines[0].words.map { it.text } == listOf("hello") }
@@ -175,7 +175,7 @@ internal object TimingTextChecks {
         }
     }
 
-    private fun japaneseReadings() {
+    private fun pronunciationBoundaries() {
         val text = "私は今日歌う。"
         val raw = ttml("""
             <p begin="1s" end="3s" xml:lang="ja-JP">$text<span ttm:role="x-translation">翻译</span></p>
@@ -183,38 +183,61 @@ internal object TimingTextChecks {
             <p begin="7s" end="9s"><span begin="7s" end="8s">今</span><span begin="8s" end="9s">日</span></p>
         """)
         val original = TtmlEditCodec.openRaw(raw)
-        check(JapaneseTiming.likelyJapanese(original.lines))
-        check(!JapaneseTiming.show(original.lines[1], TimingJapaneseMode.AUTO, songIsJapanese = true))
-        check(!JapaneseTiming.show(original.lines[0], TimingJapaneseMode.OFF, songIsJapanese = true))
-        val pieces = JapaneseTiming.pieces(text)
-        check(pieces.mapNotNull { it.romaji } == listOf("watashi", "wa", "kyou", "utau"))
+        check(TimingPronunciation.likelyJapanese(original.lines))
+        check(!TimingPronunciation.isJapanese(original.lines[1], songIsJapanese = true))
+        val pieces = TimingPronunciation.pieces(text)
+        check(pieces.mapNotNull { it.reading } == listOf("watashi", "wa", "kyou", "uta", "u"))
         check(pieces.all { text.startsWith(it.text, it.start) })
-        val prepared = TtmlEditCodec.openRaw(TimingWordPreparation.prepare(original, TimingSplit.JAPANESE_READING, onlyUntimed = true).raw)
+        val prepared = TtmlEditCodec.openRaw(TimingWordPreparation.prepare(original, TimingSplit.PRONUNCIATION, onlyUntimed = true).raw)
         val first = prepared.lines.first()
-        check(first.words.map { it.text } == listOf("私", "は", "今日", "歌う。"))
+        check(first.words.map { it.text } == listOf("私", "は", "今日", "歌", "う。"))
         check(first.text == text && first.translation == "翻译" && first.romanization.isEmpty())
+        check(prepared.lines[1].words.map { it.text } == listOf("你", "好"))
         check(prepared.lines.last() == original.lines.last())
         val alignment = checkNotNull(TimingWordAlignment.from(first))
-        check(JapaneseTiming.wordReadings(alignment.ranges, pieces) == listOf("watashi", "wa", "kyou", "utau"))
+        check(TimingPronunciation.wordReadings(alignment.ranges, pieces) == listOf("watashi", "wa", "kyou", "uta", "u"))
         val ambiguous = checkNotNull(TimingWordAlignment.from(prepared.lines.last()))
-        check(JapaneseTiming.wordReadings(ambiguous.ranges, JapaneseTiming.pieces("今日")) == listOf(null, null))
-        val verb = JapaneseTiming.pieces("食べる")
-        check(JapaneseTiming.wordReadings(listOf(0..0, 1..2), verb) == listOf("ta", "beru"))
+        check(TimingPronunciation.wordReadings(ambiguous.ranges, TimingPronunciation.pieces("今日", useJapanese = true)) == listOf(null, null))
+        val verb = TimingPronunciation.pieces("食べる")
+        check(TimingPronunciation.wordReadings(listOf(0..0, 1..2), verb) == listOf("ta", "be ru"))
         val repeated = TtmlEditCodec.openRaw(ttml("""<p begin="1s" end="3s">夢 <span begin="2s" end="3s">夢</span></p>"""))
         val repeatedAlignment = checkNotNull(TimingWordAlignment.from(repeated.lines.single()))
         check(repeatedAlignment.ranges == listOf(2..2) && repeatedAlignment.gaps.first() == "夢 ")
+
+        val mixed = "歌ってbeautiful사랑해"
+        val mixedPieces = TimingPronunciation.pieces(mixed)
+        check(mixedPieces.map { it.text } == listOf("歌", "って", "beau", "ti", "ful", "사", "랑", "해")) { mixedPieces }
+        check(mixedPieces.map { it.reading } == listOf("uta", "tte", null, null, null, "sa", "rang", "hae"))
+        check(mixedPieces.all { mixed.startsWith(it.text, it.start) })
+        val korean = TimingPronunciation.pieces("한국어 같이 국물")
+        check(korean.mapNotNull { it.reading } == listOf("han", "gu", "geo", "ga", "chi", "gung", "mul"))
+        val decomposed = Normalizer.normalize("사랑해", Normalizer.Form.NFD)
+        val decomposedPieces = TimingPronunciation.pieces(decomposed)
+        check(decomposedPieces.joinToString("") { it.text } == decomposed)
+        check(decomposedPieces.map { it.reading } == listOf("sa", "rang", "hae"))
+        val kana = TimingPronunciation.pieces("きょう コーヒー")
+        check(kana.filter { it.reading != null }.map { it.text to it.reading } ==
+            listOf("きょ" to "kyo", "う" to "u", "コー" to "koo", "ヒー" to "hii"))
+        val unknownHan = TimingPronunciation.pieces("龘靐", useJapanese = true)
+        check(unknownHan.map { it.text to it.reading } == listOf("龘" to null, "靐" to null))
+        val partialHan = TimingPronunciation.pieces("今日龘靐", useJapanese = true)
+        check(partialHan.first().text == "今日" && partialHan.first().reading == "kyou")
+        check(partialHan.drop(1).map { it.text } == listOf("龘靐"))
+        val supplementary = TimingPronunciation.pieces("𠮷𡈽", useJapanese = true)
+        check(supplementary.map { it.text } == listOf("𠮷", "𡈽"))
     }
 
-    private fun japaneseCaptureAndSeekKeys() {
-        withTiming("[00:01.000]夢を歌う\n[00:04.000]君がいる") { editor, timing, playback ->
+    private fun pronunciationCaptureAndSeekKeys() {
+        withTiming("[00:01.000]夢を歌う\n[00:04.000]사랑해") { editor, timing, playback ->
             EventQueue.invokeAndWait {
                 timing.poll()
                 val row = timing.state.lines.first()
-                timing.prepareJapaneseAt(row, row.text.indexOf("歌"))
+                timing.preparePronunciationAt(row, row.text.lastIndexOf("う"))
             }
             awaitEditor { !editor.state.busy && timing.state.canUndo }
             EventQueue.invokeAndWait {
                 val (first, second) = timing.state.lines
+                check(second.words.map { it.text } == listOf("사", "랑", "해"))
                 check(timing.state.cursor == TimingCursor(first.id, first.words.lastIndex))
                 timing.click(TimingMark.CONNECT)
                 check(timing.state.cursor == TimingCursor(second.id, 0))

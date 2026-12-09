@@ -16,7 +16,7 @@ import dev.gaboron.spwlyrics.domain.TimingCommand
 import dev.gaboron.spwlyrics.integration.workspace.*
 import kotlinx.coroutines.isActive
 
-private enum class TimingToolView { LYRICS, SETTINGS, CALIBRATION, JAPANESE }
+private enum class TimingToolView { LYRICS, SETTINGS, CALIBRATION }
 
 @Composable
 internal fun TimingPanel(controller: LyricsTimingController, controlsModifier: Modifier = Modifier) {
@@ -51,7 +51,6 @@ internal fun TimingPanel(controller: LyricsTimingController, controlsModifier: M
                     ItemDivider()
                     TimingCaptureControls(controller, keyboardActive, { focusRequest++ },
                         { tool = TimingToolView.SETTINGS },
-                        { tool = TimingToolView.JAPANESE },
                         follow, { follow = !follow }, spectrum, { spectrum = !spectrum })
                 }
             }
@@ -60,7 +59,6 @@ internal fun TimingPanel(controller: LyricsTimingController, controlsModifier: M
                     TimingToolView.SETTINGS -> TimingSettingsPage(controller,
                         { tool = TimingToolView.CALIBRATION }, { tool = TimingToolView.LYRICS })
                     TimingToolView.CALIBRATION -> TimingCalibrationPanel(controller) { controller.calibration.stop(); tool = TimingToolView.SETTINGS }
-                    TimingToolView.JAPANESE -> TimingJapaneseSettings(controller) { tool = TimingToolView.LYRICS }
                     TimingToolView.LYRICS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         TimingWordGrid(controller, playing, follow, { focusRequest++ }, Modifier.weight(1f).fillMaxWidth()
                             .focusRequester(focus).onFocusChanged { keyboardActive = it.hasFocus; if (!it.hasFocus) keyboard.clear() }

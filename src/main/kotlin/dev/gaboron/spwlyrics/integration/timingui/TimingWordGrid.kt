@@ -19,14 +19,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.*
 import dev.gaboron.spwlyrics.application.PlayingTimingWords
-import dev.gaboron.spwlyrics.codec.JapaneseTiming
+import dev.gaboron.spwlyrics.codec.TimingPronunciation
 
 @Composable
 internal fun TimingWordGrid(controller: LyricsTimingController, playing: PlayingTimingWords, follow: Boolean,
     focus: () -> Unit, modifier: Modifier, list: LazyListState = rememberLazyListState()) {
     val state = controller.state
-    val japaneseMode = controller.controls.japaneseMode
-    val songIsJapanese = remember(state.lines) { JapaneseTiming.likelyJapanese(state.lines) }
+    val showPronunciation = controller.controls.showPronunciation
+    val songIsJapanese = remember(state.lines) { TimingPronunciation.likelyJapanese(state.lines) }
     val target = if (follow && playing.follow != null) playing.follow else state.cursor
     val height = list.layoutInfo.viewportSize.height
     LaunchedEffect(target?.lineId, height) {
@@ -51,9 +51,10 @@ internal fun TimingWordGrid(controller: LyricsTimingController, playing: Playing
                     Row(Modifier.fillMaxWidth().background(fill).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text((row + 1).toString(), Modifier.width(40.dp).padding(start = 12.dp),
                             style = SaltTheme.textStyles.sub, color = SaltTheme.colors.subText)
-                        TimingWordRow(line, state, target, playing, JapaneseTiming.show(line, japaneseMode, songIsJapanese),
+                        val useJapanese = TimingPronunciation.isJapanese(line, songIsJapanese)
+                        TimingWordRow(line, state, target, playing, showPronunciation, useJapanese,
                             { controller.choose(it); focus() },
-                            { controller.prepareJapaneseAt(line, it); focus() }, Modifier.weight(1f))
+                            { controller.preparePronunciationAt(line, it); focus() }, Modifier.weight(1f))
                         Column(Modifier.width(108.dp).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             TimingTimeLabel(line.start, start = true)

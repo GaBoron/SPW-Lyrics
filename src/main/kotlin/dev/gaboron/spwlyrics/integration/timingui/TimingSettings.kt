@@ -28,40 +28,6 @@ internal fun TimingSettingsPage(controller: LyricsTimingController,
     }
 }
 
-@OptIn(UnstableSaltUiApi::class)
-@Composable
-internal fun TimingJapaneseSettings(controller: LyricsTimingController, close: () -> Unit) {
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    var error by remember { mutableStateOf<String?>(null) }
-    val controls = controller.controls
-    Column(Modifier.fillMaxSize().focusRequester(focus).focusGroup().focusable(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        JustifiedRow(startContent = { Text("日语打轴设置") }, endContent = { DesktopButton("关闭设置", close) },
-            verticalAlignment = Alignment.CenterVertically)
-        LyricsScroll(Modifier.weight(1f).fillMaxWidth()) {
-            RoundedColumn(paddingValues = PaddingValues(0.dp)) {
-                TimingChoiceItem("日语罗马音", TimingJapaneseMode.entries, controls.japaneseMode, TimingJapaneseMode::label,
-                    { mode ->
-                        error = runCatching { controller.changeControls(controls.copy(japaneseMode = mode)) }
-                            .exceptionOrNull()?.message
-                    }, enabled = true)
-                ItemTip("自动识别带日语语言标记或假名的歌词。全汉字的日语歌词可手动启用罗马音。")
-                ItemDivider()
-                ItemContainer {
-                    JustifiedRow(startContent = { Text("按日语读音重新分词") }, endContent = {
-                        DesktopButton("重新分词", {
-                            controller.prepare(TimingSplit.JAPANESE_READING)
-                            close()
-                        }, enabled = controller.state.lines.isNotEmpty() && !controller.state.busy && !controller.state.preparing)
-                    }, verticalAlignment = Alignment.CenterVertically)
-                }
-                ItemTip("点击罗马音可选中对应原文。已有逐字轴时，重新分词会按新边界估算时间，可撤销。")
-                error?.let { ItemContainer { LyricsStatus(it, error = true) } }
-            }
-        }
-    }
-}
-
 /** Salt item groups keep advanced options out of the transport and capture bars. */
 @Composable
 @OptIn(UnstableSaltUiApi::class)
@@ -70,6 +36,20 @@ internal fun TimingSettings(controller: LyricsTimingController, openCalibration:
         TimingInputLatencySettings(controller, openCalibration)
         TimingCaptureSettings(controller)
         TimingControlSettings(controller)
+        TimingPronunciationSettings(controller)
+    }
+}
+
+@OptIn(UnstableSaltUiApi::class)
+@Composable
+private fun TimingPronunciationSettings(controller: LyricsTimingController) {
+    var error by remember { mutableStateOf<String?>(null) }
+    RoundedColumn(paddingValues = PaddingValues(0.dp)) {
+        ItemSwitcher(controller.controls.showPronunciation, { show ->
+            error = runCatching { controller.changeControls(controller.controls.copy(showPronunciation = show)) }
+                .exceptionOrNull()?.message
+        }, "显示读音", sub = "在日语和韩语原文下显示自动生成的罗马字读音。")
+        error?.let { ItemContainer { LyricsStatus(it, error = true) } }
     }
 }
 

@@ -26,7 +26,7 @@ import dev.gaboron.spwlyrics.codec.LyricEditTime
 import dev.gaboron.spwlyrics.integration.composeui.desktopControlMotion
 
 @Composable
-internal fun TimingWordCell(text: String, start: String?, end: String?, romaji: String?, showSubtitle: Boolean,
+internal fun TimingWordCell(text: String, start: String?, end: String?, reading: String?, showSubtitle: Boolean,
     selected: Boolean, playing: Boolean, enabled: Boolean,
     choose: () -> Unit, modifier: Modifier = Modifier) {
     val selection by animateFloatAsState(if (selected) .27f else 0f, tween(if (selected) 20 else 90), label = "selected word")
@@ -45,7 +45,7 @@ internal fun TimingWordCell(text: String, start: String?, end: String?, romaji: 
         Text(text, fontSize = 22.sp, fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(vertical = 2.dp))
         if (showSubtitle) Box(Modifier.heightIn(min = 16.dp), contentAlignment = Alignment.Center) {
-            if (romaji != null) Text(romaji, style = SaltTheme.textStyles.sub.copy(fontSize = 12.sp),
+            if (reading != null) Text(reading, style = SaltTheme.textStyles.sub.copy(fontSize = 12.sp),
                 color = SaltTheme.colors.subText, maxLines = 1)
         }
         if (end != null) TimingTimeLabel(end, start = false)

@@ -12,7 +12,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.Text
 import dev.gaboron.spwlyrics.application.PlayingTimingWords
-import dev.gaboron.spwlyrics.codec.JapaneseTiming
+import dev.gaboron.spwlyrics.codec.TimingPronunciation
 import dev.gaboron.spwlyrics.codec.TimingWordAlignment
 import dev.gaboron.spwlyrics.domain.*
 import dev.gaboron.spwlyrics.integration.workspace.LyricsStatus
@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
 /** Center only the requested word, clamping naturally at either end of the row. */
 @Composable
 internal fun TimingWordRow(line: EditableLyricLine, state: TimingEditorState, target: TimingCursor?,
-    playing: PlayingTimingWords, showRomaji: Boolean, choose: (TimingCursor) -> Unit,
+    playing: PlayingTimingWords, showPronunciation: Boolean, useJapanese: Boolean, choose: (TimingCursor) -> Unit,
     prepareAt: (Int) -> Unit, modifier: Modifier) {
     val scroll = rememberScrollState()
     val bounds = remember(line.id) { mutableStateMapOf<Int, Pair<Int, Int>>() }
@@ -32,12 +32,14 @@ internal fun TimingWordRow(line: EditableLyricLine, state: TimingEditorState, ta
     val location = bounds[word]
     val wordTextRanges = line.words.map { it.text to it.textRange }
     val alignment = remember(line.text, wordTextRanges) { TimingWordAlignment.from(line) }
-    var pieces by remember(line.text, showRomaji) { mutableStateOf(emptyList<JapaneseTiming.Piece>()) }
-    LaunchedEffect(line.text, showRomaji) {
-        if (showRomaji) pieces = withContext(Dispatchers.Default) { JapaneseTiming.pieces(line.text) }
+    var pieces by remember(line.text, showPronunciation, useJapanese) { mutableStateOf(emptyList<TimingPronunciation.Piece>()) }
+    LaunchedEffect(line.text, showPronunciation, useJapanese) {
+        if (showPronunciation && TimingPronunciation.canShow(line.text, useJapanese)) {
+            pieces = withContext(Dispatchers.Default) { TimingPronunciation.pieces(line.text, useJapanese) }
+        }
     }
     val readings = remember(pieces, alignment) {
-        if (pieces.isEmpty() || alignment == null) emptyList() else JapaneseTiming.wordReadings(alignment.ranges, pieces)
+        if (pieces.isEmpty() || alignment == null) emptyList() else TimingPronunciation.wordReadings(alignment.ranges, pieces)
     }
     val showSubtitle = readings.any { it != null }
     LaunchedEffect(word, location, width, scroll.maxValue) {
@@ -49,11 +51,11 @@ internal fun TimingWordRow(line: EditableLyricLine, state: TimingEditorState, ta
     Row(modifier.onSizeChanged { width = it.width }.horizontalScroll(scroll).padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
         if (line.words.isEmpty()) {
-            if (pieces.any { it.romaji != null }) {
+            if (pieces.any { it.reading != null }) {
                 for (piece in pieces) {
-                    val romaji = piece.romaji
-                    if (romaji == null) UntimedText(piece.text)
-                    else TimingWordCell(piece.text, null, null, romaji, showSubtitle = true, selected = false, playing = false,
+                    val reading = piece.reading
+                    if (reading == null) UntimedText(piece.text)
+                    else TimingWordCell(piece.text, null, null, reading, showSubtitle = true, selected = false, playing = false,
                         enabled = !state.busy && !state.preparing, choose = { prepareAt(piece.start) })
                 }
             } else Column(Modifier.padding(12.dp)) {
