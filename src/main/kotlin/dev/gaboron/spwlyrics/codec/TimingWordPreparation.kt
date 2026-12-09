@@ -22,10 +22,10 @@ internal object TimingWordPreparation {
     private val units = Regex("(?U)${latinWord.pattern}|(?:$CJK)++|(?:$OTHER_LETTER)++|\\d+|\\s+|\\X")
     private val punctuation = Regex("\\p{P}+")
 
-    fun prepare(base: EditableLyrics, mode: TimingSplit): TimingTextChange {
+    fun prepare(base: EditableLyrics, mode: TimingSplit, onlyUntimed: Boolean = false): TimingTextChange {
         var prepared = 0
         val raw = TtmlEditCodec.apply(base, emptyMap()) { _, targets ->
-            base.lines.filter { it.text.isNotBlank() }.forEach { line ->
+            base.lines.filter { it.text.isNotBlank() && (!onlyUntimed || it.words.isEmpty()) }.forEach { line ->
                 if (splitLine(targets.getValue(line.id), line, mode)) prepared++
             }
         }
@@ -106,8 +106,10 @@ internal object TimingWordPreparation {
 
     fun tokens(text: String, mode: TimingSplit): List<String> {
         val result = mutableListOf<String>()
-        val pattern = if (mode == TimingSplit.WHITESPACE) whitespace else units
-        val parts = pattern.findAll(text).flatMap { match ->
+        val japanese = if (mode == TimingSplit.JAPANESE_READING) JapaneseTiming.pieces(text) else emptyList()
+        val pattern = if (mode == TimingSplit.WHITESPACE || mode == TimingSplit.JAPANESE_READING) whitespace else units
+        val parts = if (japanese.isNotEmpty()) japanese.asSequence().map(JapaneseTiming.Piece::text)
+        else pattern.findAll(text).flatMap { match ->
             val value = match.value
             when {
                 mode == TimingSplit.CJK && cjkRun.matches(value) -> cjkCharacter.findAll(value).map { it.value }.toList()

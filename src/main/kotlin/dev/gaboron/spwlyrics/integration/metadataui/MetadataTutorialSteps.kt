@@ -52,7 +52,7 @@ internal enum class MetadataTutorialStep(
         "进入“打轴”后，让 SPW 播放正在编辑的文件。需要时先在“分词”中选空格、CJK 字符或英文音节，再点一个词或“启用键盘”。\n\nF 记词首，G 结束当前词并开始下一词，H 只记词尾；Space 播放 / 暂停，A / D 换词，W / S 换句。录入仍只修改草稿。",
         MetadataTutorialTarget.TIMING_CONTROLS, MetadataLyricsView.TIMING),
     TIMING_TOOLS("用辅助工具细调时间",
-        "“文本格式”可调整句首大小写和标点。工具栏的弯箭头可撤销和重做打轴、分词和文本格式操作，也可按 Ctrl+Z / Ctrl+Y。“更多”中可定位所选词或跳过本句。\n\n“打轴设置”可调整判定方式、补偿并校准输入延迟。打开本地歌曲后，可在“频谱”上拖动词块或边缘调整时间。",
+        "“文本格式”可调整句首大小写和标点。工具栏的弯箭头可撤销和重做。“更多”可打开日语打轴设置、定位所选词或跳过本句。\n\n“打轴设置”可修改快捷键、快进快退步长和时间判定方式，也可校准输入延迟。打开本地歌曲后，可在“频谱”上拖动词块或边缘调整时间。",
         MetadataTutorialTarget.TIMING_CONTROLS, MetadataLyricsView.TIMING),
     FORMAT("先选择歌词写入格式",
         "这是“写入格式”菜单。点击它展开选项，再点 TTML、LRC、增强 LRC 或 SPL。下次编辑会记住上次选择。\n\nTTML 可保留完整逐字和扩展信息；LRC 会把逐字时间降为逐行，其他格式也有各自限制。若有信息损失，保存前会先列出供你确认。",

@@ -10,6 +10,7 @@ SPW Lyrics 自有内容采用 [MIT 许可证](LICENSE)。下列代码、依赖�
 | [OpenCC4J](https://github.com/houbb/opencc4j) 与其依赖 [Heaven](https://github.com/houbb/heaven)、[NLP Common](https://central.sonatype.com/artifact/com.github.houbb/nlp-common/0.0.5) | 1.14.0、0.13.0、0.0.5 | `opencc4j-1.14.0.jar`、`heaven-0.13.0.jar`、`nlp-common-0.0.5.jar` | Apache-2.0 |
 | [API Guardian](https://github.com/apiguardian-team/apiguardian) | 1.0.0 | `apiguardian-api-1.0.0.jar` | Apache-2.0 |
 | [Jaudiotagger](https://bitbucket.org/ijabz/jaudiotagger/src/v3.0.1/)（Paul Taylor / JThink） | 3.0.1 | `jaudiotagger-3.0.1.jar` | [LGPL-2.1-or-later](licenses/LGPL-2.1.txt) |
+| [Kuromoji](https://github.com/atilika/kuromoji/tree/0.9.0)（Atilika Inc. 及贡献者） | 0.9.0 | `kuromoji-core-0.9.0.jar`、`kuromoji-ipadic-0.9.0.jar` | Apache-2.0。内置 MeCab IPADIC 词典的数据声明保存在 IPADIC JAR 的 [`META-INF/NOTICE.md`](https://github.com/atilika/kuromoji/blob/0.9.0/kuromoji-ipadic/NOTICE.md) |
 
 [Apache License 2.0 原文](licenses/Apache-2.0.txt)和 [kotlinx.serialization 的 NOTICE](licenses/kotlinx-serialization-NOTICE.txt)随包提供。各依赖 JAR 保留上游已包含的声明。OpenCC4J 的字典包含 [OpenCC](https://github.com/BYVoid/OpenCC) 的原始数据，适用同一 Apache 许可证。
 

@@ -23,11 +23,11 @@ import androidx.compose.ui.unit.sp
 import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.Text
 import dev.gaboron.spwlyrics.codec.LyricEditTime
-import dev.gaboron.spwlyrics.domain.EditableLyricWord
 import dev.gaboron.spwlyrics.integration.composeui.desktopControlMotion
 
 @Composable
-internal fun TimingWordCell(word: EditableLyricWord, selected: Boolean, playing: Boolean, enabled: Boolean,
+internal fun TimingWordCell(text: String, start: String?, end: String?, romaji: String?, showSubtitle: Boolean,
+    selected: Boolean, playing: Boolean, enabled: Boolean,
     choose: () -> Unit, modifier: Modifier = Modifier) {
     val selection by animateFloatAsState(if (selected) .27f else 0f, tween(if (selected) 20 else 90), label = "selected word")
     val activity by animateFloatAsState(if (playing) .11f else 0f, tween(if (playing) 20 else 90), label = "playing word")
@@ -41,10 +41,14 @@ internal fun TimingWordCell(word: EditableLyricWord, selected: Boolean, playing:
         .semantics { stateDescription = when { selected && playing -> "已选中，正在播放"; selected -> "已选中"; playing -> "正在播放"; else -> "未选中" } }
         .padding(horizontal = 8.dp, vertical = 7.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        TimingTimeLabel(word.start, start = true)
-        Text(word.text, fontSize = 22.sp, fontWeight = FontWeight.Medium,
+        if (start != null) TimingTimeLabel(start, start = true)
+        Text(text, fontSize = 22.sp, fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(vertical = 2.dp))
-        TimingTimeLabel(word.end, start = false)
+        if (showSubtitle) Box(Modifier.heightIn(min = 16.dp), contentAlignment = Alignment.Center) {
+            if (romaji != null) Text(romaji, style = SaltTheme.textStyles.sub.copy(fontSize = 12.sp),
+                color = SaltTheme.colors.subText, maxLines = 1)
+        }
+        if (end != null) TimingTimeLabel(end, start = false)
     }
 }
 

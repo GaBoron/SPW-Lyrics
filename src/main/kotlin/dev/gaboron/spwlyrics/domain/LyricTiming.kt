@@ -4,7 +4,7 @@ internal data class TimingCursor(val lineId: Int, val word: Int)
 internal enum class TimingMark { START, CONNECT, END }
 internal enum class TimingJudge(val label: String) { DOWN("按下时刻"), UP("松开时刻"), MIDDLE("按下与松开的中点") }
 internal enum class TimingSplit(val label: String) {
-    WHITESPACE("空格分词"), CJK("CJK字符拆分"), ENGLISH_SYLLABLES("英文音节拆分")
+    WHITESPACE("空格分词"), CJK("CJK字符拆分"), ENGLISH_SYLLABLES("英文音节拆分"), JAPANESE_READING("日语读音分词")
 }
 
 internal enum class TimingTextFormat(val label: String) {

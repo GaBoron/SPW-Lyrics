@@ -36,6 +36,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("com.github.houbb:opencc4j:1.14.0")
     implementation("net.jthink:jaudiotagger:3.0.1")
+    implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
     // Share Compose, Skiko and Salt UI types and theme state with the host.
     compileOnly("org.jetbrains.compose.desktop:desktop:1.13.0-rc01")
     compileOnly("io.github.moriafly:salt-ui:3.1.0-alpha02")

@@ -6,6 +6,7 @@ import dev.gaboron.spwlyrics.codec.LyricEditTime
 import dev.gaboron.spwlyrics.codec.TimingTextChange
 import dev.gaboron.spwlyrics.codec.TimingTextFormatting
 import dev.gaboron.spwlyrics.codec.TimingWordPreparation
+import dev.gaboron.spwlyrics.codec.TimingWordAlignment
 import dev.gaboron.spwlyrics.domain.*
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorController
 import dev.gaboron.spwlyrics.integration.metadataui.TimingDraft
@@ -20,6 +21,8 @@ import java.util.ArrayDeque
 internal class LyricsTimingController(private val editor: MetadataEditorController, private val transport: TimingPlayback,
     calibrationStore: TimingCalibrationStore = MemoryTimingCalibrationStore(),
     decoder: TimingAudioDecoder? = null, createBeatAudio: () -> CalibrationBeatAudio = ::JavaSoundCalibrationAudio,
+    initialControls: TimingControls = TimingControls(),
+    private val saveControls: (TimingControls) -> Boolean = { true },
 ) : AutoCloseable {
     val calibration = TimingCalibrationController(calibrationStore, createBeatAudio)
     val spectrum = TimingSpectrumController(decoder ?: object : TimingAudioDecoder {
@@ -30,6 +33,7 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
     val audioPath get() = editor.state.loaded?.path
     var state by mutableStateOf(TimingEditorState()); private set
     var playback by mutableStateOf<TimingPlaybackSnapshot?>(null); private set
+    var controls by mutableStateOf(initialControls); private set
     var selectionRevision by mutableIntStateOf(0); private set
     private var loaded: Any? = null
     private var base: EditableLyrics? = null
@@ -51,7 +55,7 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
             playback = transport.read(path)
             if (originalRate == null) originalRate = playback?.rate
             state = state.copy(available = true, error = if (!state.available) false else state.error,
-                message = if (!state.available) "已连接宿主。F 词首 · G 连续轴 · H 词尾；可用空格播放/暂停。" else state.message)
+                message = if (!state.available) "已连接宿主，可以开始打轴。" else state.message)
         } catch (error: Exception) {
             playback = null
             pressing.clear()
@@ -184,7 +188,13 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
 
     fun format(format: TimingTextFormat) = changeText { TimingTextFormatting.format(it, format) }
 
-    private fun changeText(transform: (EditableLyrics) -> TimingTextChange) = perform {
+    fun prepareJapaneseAt(line: EditableLyricLine, offset: Int) {
+        syncDraft()
+        if (state.lines.none { it.id == line.id && it.text == line.text && it.words.isEmpty() }) return
+        changeText(anchor = line.id to offset) { TimingWordPreparation.prepare(it, TimingSplit.JAPANESE_READING, onlyUntimed = true) }
+    }
+
+    private fun changeText(anchor: Pair<Int, Int>? = null, transform: (EditableLyrics) -> TimingTextChange) = perform {
         syncDraft()
         if (state.busy || state.preparing) return@perform
         pressing.clear()
@@ -192,12 +202,20 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
         editor.transformTimingText(transform) { before, after ->
             adoptDraft()
             val cursors = LyricTiming.cursors(state.lines, state.skipped)
+            val requested = anchor?.let { (id, offset) ->
+                val line = state.lines.firstOrNull { it.id == id }
+                val word = line?.let(TimingWordAlignment::from)?.ranges?.indexOfFirst { it != null && offset in it }
+                word?.takeIf { it >= 0 }?.let { TimingCursor(id, it) }
+            }
             val next = when {
+                requested != null -> TimingProgress(requested)
                 previous.cursor in cursors -> previous
                 else -> TimingProgress(cursors.firstOrNull { it.lineId == editor.state.selectedLineId } ?: cursors.firstOrNull())
             }
             rememberEdit(Edit(previous, next) { redoing -> restoreDraft(if (redoing) after else before) })
-            state = state.copy(progress = next, error = false)
+            state = state.copy(progress = next, skipped = if (requested != null) state.skipped - requested.lineId else state.skipped,
+                error = false)
+            if (requested != null) editor.selectLine(requested.lineId)
             selectionRevision++
             syncDraft()
         }
@@ -226,7 +244,7 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
         val next = TimingProgress(cursor)
         rememberEdit(Edit(previous, next) { redoing -> apply(mapOf(before.id to if (redoing) after else before)) })
         pressing.clear()
-        state = state.copy(progress = next, error = false, message = "已调整区间，可用 Ctrl+Z 撤销。")
+        state = state.copy(progress = next, error = false, message = "已调整区间，可用 ${controls.shortcut(TimingCommand.UNDO).label} 撤销。")
         editor.selectLine(cursor.lineId)
         selectionRevision++
         syncDraft()
@@ -252,7 +270,17 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
     }
 
     fun playPause() = perform { val sample = read(); val path = editor.state.loaded!!.path; if (sample.playing) transport.pause(path) else transport.play(path); cancelPress() }
-    fun seek(deltaMs: Long) = perform { val sample = read(); transport.seek(editor.state.loaded!!.path, (sample.positionMs + deltaMs).coerceAtLeast(0)); cancelPress() }
+    fun seekStep(forward: Boolean) = perform {
+        val sample = read()
+        seekTo(controls.seekTarget(sample.positionMs, sample.durationMs, forward))
+    }
+
+    fun changeControls(value: TimingControls) {
+        if (controls == value) return
+        check(saveControls(value)) { "无法保存打轴设置，请检查插件数据目录。" }
+        cancelPress()
+        controls = value
+    }
     fun seekToCursor() = perform {
         val cursor = state.cursor ?: return@perform
         val word = state.lines.first { it.id == cursor.lineId }.words[cursor.word]

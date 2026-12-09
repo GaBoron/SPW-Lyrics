@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.*
 import dev.gaboron.spwlyrics.codec.LyricEditTime
+import dev.gaboron.spwlyrics.domain.TimingCommand
 import dev.gaboron.spwlyrics.domain.TimingCursor
 import dev.gaboron.spwlyrics.application.PlayingTimingWords
 import dev.gaboron.spwlyrics.integration.composeui.DesktopButton
@@ -74,7 +75,7 @@ internal fun TimingSpectrumPanel(timing: LyricsTimingController, followPlayback:
                 enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
                 LyricsTransition(controller.error) { error -> error?.let { LyricsStatus(it, true) } }
             }
-            LyricsStatus("滚轮横移 · 拖动字块平移，边缘调整词首尾 · Ctrl+Z 撤销")
+            LyricsStatus("滚轮横移 · 拖动字块平移，边缘调整词首尾 · ${timing.controls.shortcut(TimingCommand.UNDO).label} 撤销")
         }
     }
 }

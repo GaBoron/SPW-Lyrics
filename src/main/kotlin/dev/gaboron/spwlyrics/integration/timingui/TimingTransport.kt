@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.*
 import dev.gaboron.spwlyrics.codec.LyricEditTime
+import dev.gaboron.spwlyrics.domain.TimingCommand
 import dev.gaboron.spwlyrics.integration.composeui.DesktopButton
 import dev.gaboron.spwlyrics.integration.workspace.LyricsLayoutTransition
 import dev.gaboron.spwlyrics.integration.workspace.LyricsMenu
@@ -15,18 +16,20 @@ import java.util.Locale
 
 @OptIn(UnstableSaltUiApi::class)
 @Composable
-internal fun TimingTransport(controller: LyricsTimingController) {
+internal fun TimingTransport(controller: LyricsTimingController, focus: () -> Unit) {
     val snapshot = controller.playback
     val enabled = controller.state.available && !controller.state.busy
+    val controls = controller.controls
     ItemContainer {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             LyricsLayoutTransition(maxWidth >= 680.dp, Modifier.fillMaxWidth()) { wide ->
                 val commands: @Composable () -> Unit = {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        DesktopButton(if (snapshot?.playing == true) "暂停 Space" else "播放 Space", controller::playPause,
-                            Modifier.width(104.dp), enabled = enabled, primary = true)
-                        DesktopButton("−1 秒", { controller.seek(-1000) }, enabled = enabled)
-                        DesktopButton("+1 秒", { controller.seek(1000) }, enabled = enabled)
+                        val play = if (snapshot?.playing == true) "暂停" else "播放"
+                        DesktopButton("$play ${controls.shortcut(TimingCommand.PLAY_PAUSE).label}", { controller.playPause(); focus() },
+                            enabled = enabled, primary = true)
+                        DesktopButton("−${controls.stepLabel}", { controller.seekStep(forward = false); focus() }, enabled = enabled)
+                        DesktopButton("+${controls.stepLabel}", { controller.seekStep(forward = true); focus() }, enabled = enabled)
                     }
                 }
                 val position: @Composable () -> Unit = {

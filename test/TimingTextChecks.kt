@@ -2,17 +2,22 @@ package dev.gaboron.spwlyrics.regression
 
 import dev.gaboron.spwlyrics.application.TimingPlayback
 import dev.gaboron.spwlyrics.application.TimingPlaybackSnapshot
+import dev.gaboron.spwlyrics.codec.JapaneseTiming
 import dev.gaboron.spwlyrics.codec.MetadataLyricsImport
 import dev.gaboron.spwlyrics.codec.LyricEditTime
 import dev.gaboron.spwlyrics.codec.MetadataLyricsExport
 import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.codec.TimingTextFormatting
+import dev.gaboron.spwlyrics.codec.TimingWordAlignment
 import dev.gaboron.spwlyrics.codec.TimingWordPreparation
 import dev.gaboron.spwlyrics.codec.TtmlEditCodec
 import dev.gaboron.spwlyrics.domain.AudioMetadata
 import dev.gaboron.spwlyrics.domain.EditableLyrics
 import dev.gaboron.spwlyrics.domain.TimingCursor
+import dev.gaboron.spwlyrics.domain.TimingCommand
+import dev.gaboron.spwlyrics.domain.TimingJapaneseMode
 import dev.gaboron.spwlyrics.domain.TimingMark
+import dev.gaboron.spwlyrics.domain.TimingShortcut
 import dev.gaboron.spwlyrics.domain.TimingSplit
 import dev.gaboron.spwlyrics.domain.TimingTextFormat
 import dev.gaboron.spwlyrics.domain.TrackQuery
@@ -20,10 +25,13 @@ import dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorController
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorOperations
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorState
 import dev.gaboron.spwlyrics.integration.timingui.LyricsTimingController
+import dev.gaboron.spwlyrics.integration.timingui.TimingKeyboard
 import dev.gaboron.spwlyrics.storage.AudioFileRevision
 import dev.gaboron.spwlyrics.storage.AudioMetadataSnapshot
 import dev.gaboron.spwlyrics.storage.AudioMetadataStore
 import java.awt.EventQueue
+import java.awt.Canvas
+import java.awt.event.KeyEvent
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 
@@ -34,6 +42,8 @@ internal object TimingTextChecks {
         mixedTtmlResplitting()
         formatting()
         combinedHistory()
+        japaneseReadings()
+        japaneseCaptureAndSeekKeys()
     }
 
     private fun tokenization() {
@@ -132,32 +142,7 @@ internal object TimingTextChecks {
 
     private fun combinedHistory() {
         val raw = "[00:01.000]hello\n[00:04.000]singing,oh"
-        val preview = checkNotNull(MetadataLyricsImport.preview(raw))
-        val draft = AudioMetadata(lyrics = raw)
-        val path = Path.of("timing-test.mp3")
-        val loaded = AudioMetadataSnapshot(path, AudioFileRevision(0, FileTime.fromMillis(0), null), draft)
-        val editor = MetadataEditorController(object : AudioMetadataStore {
-            override fun read(path: Path) = error("No file reads")
-            override fun save(original: AudioMetadataSnapshot, edited: AudioMetadata) = error("No file writes")
-        }, object : MetadataEditorOperations {
-            override fun currentAudioPath() = null
-            override fun chooseAudioFile() = null
-            override fun chooseLyricsFile() = null
-            override fun chooseCoverFile() = null
-            override fun afterSave(snapshot: AudioMetadataSnapshot, lyricsChanged: Boolean) = Unit
-            override fun openSearch(query: TrackQuery) = Unit
-        }, initialState = MetadataEditorState(loaded = loaded, draft = draft, preview = preview,
-            structured = TtmlEditCodec.open(preview)))
-        val timing = LyricsTimingController(editor, object : TimingPlayback {
-            override fun read(expectedPath: Path) = TimingPlaybackSnapshot("test", path.toString(), 1100, 9000, false, 1f)
-            override fun pauseForCalibration() = Unit
-            override fun play(expectedPath: Path) = Unit
-            override fun pause(expectedPath: Path) = Unit
-            override fun seek(expectedPath: Path, positionMs: Long) = Unit
-            override fun rate(expectedPath: Path, value: Float) = Unit
-            override fun restoreRate(value: Float) = Unit
-        })
-        try {
+        withTiming(raw) { editor, timing, _ ->
             EventQueue.invokeAndWait { timing.prepare(TimingSplit.ENGLISH_SYLLABLES) }
             awaitEditor { !editor.state.busy && timing.state.canUndo }
             EventQueue.invokeAndWait { timing.prepare(TimingSplit.WHITESPACE) }
@@ -187,9 +172,116 @@ internal object TimingTextChecks {
                 check(timing.state.lines[0].text == "Hello" && timing.state.lines[0].words[0].start == recorded)
                 check(!timing.state.canRedo)
             }
+        }
+    }
+
+    private fun japaneseReadings() {
+        val text = "私は今日歌う。"
+        val raw = ttml("""
+            <p begin="1s" end="3s" xml:lang="ja-JP">$text<span ttm:role="x-translation">翻译</span></p>
+            <p begin="4s" end="6s" xml:lang="zh">你好</p>
+            <p begin="7s" end="9s"><span begin="7s" end="8s">今</span><span begin="8s" end="9s">日</span></p>
+        """)
+        val original = TtmlEditCodec.openRaw(raw)
+        check(JapaneseTiming.likelyJapanese(original.lines))
+        check(!JapaneseTiming.show(original.lines[1], TimingJapaneseMode.AUTO, songIsJapanese = true))
+        check(!JapaneseTiming.show(original.lines[0], TimingJapaneseMode.OFF, songIsJapanese = true))
+        val pieces = JapaneseTiming.pieces(text)
+        check(pieces.mapNotNull { it.romaji } == listOf("watashi", "wa", "kyou", "utau"))
+        check(pieces.all { text.startsWith(it.text, it.start) })
+        val prepared = TtmlEditCodec.openRaw(TimingWordPreparation.prepare(original, TimingSplit.JAPANESE_READING, onlyUntimed = true).raw)
+        val first = prepared.lines.first()
+        check(first.words.map { it.text } == listOf("私", "は", "今日", "歌う。"))
+        check(first.text == text && first.translation == "翻译" && first.romanization.isEmpty())
+        check(prepared.lines.last() == original.lines.last())
+        val alignment = checkNotNull(TimingWordAlignment.from(first))
+        check(JapaneseTiming.wordReadings(alignment.ranges, pieces) == listOf("watashi", "wa", "kyou", "utau"))
+        val ambiguous = checkNotNull(TimingWordAlignment.from(prepared.lines.last()))
+        check(JapaneseTiming.wordReadings(ambiguous.ranges, JapaneseTiming.pieces("今日")) == listOf(null, null))
+        val verb = JapaneseTiming.pieces("食べる")
+        check(JapaneseTiming.wordReadings(listOf(0..0, 1..2), verb) == listOf("ta", "beru"))
+        val repeated = TtmlEditCodec.openRaw(ttml("""<p begin="1s" end="3s">夢 <span begin="2s" end="3s">夢</span></p>"""))
+        val repeatedAlignment = checkNotNull(TimingWordAlignment.from(repeated.lines.single()))
+        check(repeatedAlignment.ranges == listOf(2..2) && repeatedAlignment.gaps.first() == "夢 ")
+    }
+
+    private fun japaneseCaptureAndSeekKeys() {
+        withTiming("[00:01.000]夢を歌う\n[00:04.000]君がいる") { editor, timing, playback ->
+            EventQueue.invokeAndWait {
+                timing.poll()
+                val row = timing.state.lines.first()
+                timing.prepareJapaneseAt(row, row.text.indexOf("歌"))
+            }
+            awaitEditor { !editor.state.busy && timing.state.canUndo }
+            EventQueue.invokeAndWait {
+                val (first, second) = timing.state.lines
+                check(timing.state.cursor == TimingCursor(first.id, first.words.lastIndex))
+                timing.click(TimingMark.CONNECT)
+                check(timing.state.cursor == TimingCursor(second.id, 0))
+                check(timing.state.lines[1].words.first().start == LyricEditTime.format(playback.position))
+
+                val keyboard = TimingKeyboard(timing)
+                val component = Canvas()
+                fun send(id: Int, code: Int, modifiers: Int = 0) =
+                    keyboard.event(KeyEvent(component, id, 0, modifiers, code, KeyEvent.CHAR_UNDEFINED))
+
+                val controls = timing.controls.copy(stepMs = 250)
+                check(runCatching { controls.bind(TimingCommand.FORWARD, controls.shortcut(TimingCommand.REWIND)) }.isFailure)
+                timing.changeControls(controls.bind(TimingCommand.FORWARD, TimingShortcut(KeyEvent.VK_K, ctrl = true)))
+                check(!send(KeyEvent.KEY_PRESSED, KeyEvent.VK_RIGHT))
+                check(send(KeyEvent.KEY_PRESSED, KeyEvent.VK_LEFT))
+                check(send(KeyEvent.KEY_PRESSED, KeyEvent.VK_LEFT))
+                check(send(KeyEvent.KEY_RELEASED, KeyEvent.VK_LEFT))
+                check(playback.seeks == listOf(850L))
+                check(send(KeyEvent.KEY_PRESSED, KeyEvent.VK_K, KeyEvent.CTRL_DOWN_MASK))
+                check(send(KeyEvent.KEY_RELEASED, KeyEvent.VK_K))
+                check(playback.seeks == listOf(850L, 1100L))
+                playback.position = 8900L
+                timing.seekStep(forward = true)
+                check(playback.seeks.last() == 9000L)
+            }
+        }
+    }
+
+    private fun withTiming(raw: String, run: (MetadataEditorController, LyricsTimingController, TestPlayback) -> Unit) {
+        val preview = checkNotNull(MetadataLyricsImport.preview(raw))
+        val draft = AudioMetadata(lyrics = raw)
+        val path = Path.of("timing-test.mp3")
+        val loaded = AudioMetadataSnapshot(path, AudioFileRevision(0, FileTime.fromMillis(0), null), draft)
+        val editor = MetadataEditorController(object : AudioMetadataStore {
+            override fun read(path: Path) = error("No file reads")
+            override fun save(original: AudioMetadataSnapshot, edited: AudioMetadata) = error("No file writes")
+        }, object : MetadataEditorOperations {
+            override fun currentAudioPath() = null
+            override fun chooseAudioFile() = null
+            override fun chooseLyricsFile() = null
+            override fun chooseCoverFile() = null
+            override fun afterSave(snapshot: AudioMetadataSnapshot, lyricsChanged: Boolean) = Unit
+            override fun openSearch(query: TrackQuery) = Unit
+        }, initialState = MetadataEditorState(loaded = loaded, draft = draft, preview = preview,
+            structured = TtmlEditCodec.open(preview)))
+        val playback = TestPlayback()
+        val timing = LyricsTimingController(editor, playback)
+        try {
+            run(editor, timing, playback)
         } finally {
             EventQueue.invokeAndWait { timing.close(); editor.close() }
         }
+    }
+
+    private class TestPlayback : TimingPlayback {
+        var position = 1100L
+        val seeks = mutableListOf<Long>()
+        override fun read(expectedPath: Path) = TimingPlaybackSnapshot("test", expectedPath.toString(), position, 9000, false, 1f)
+        override fun pauseForCalibration() = Unit
+        override fun play(expectedPath: Path) = Unit
+        override fun pause(expectedPath: Path) = Unit
+        override fun seek(expectedPath: Path, positionMs: Long) {
+            position = positionMs
+            seeks += positionMs
+        }
+        override fun rate(expectedPath: Path, value: Float) = Unit
+        override fun restoreRate(value: Float) = Unit
     }
 
     private fun awaitEditor(condition: () -> Boolean) {

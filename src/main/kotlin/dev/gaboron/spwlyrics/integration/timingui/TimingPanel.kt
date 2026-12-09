@@ -12,10 +12,11 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.*
 import dev.gaboron.spwlyrics.application.TimingPlaybackIndex
+import dev.gaboron.spwlyrics.domain.TimingCommand
 import dev.gaboron.spwlyrics.integration.workspace.*
 import kotlinx.coroutines.isActive
 
-private enum class TimingToolView { LYRICS, SETTINGS, CALIBRATION }
+private enum class TimingToolView { LYRICS, SETTINGS, CALIBRATION, JAPANESE }
 
 @Composable
 internal fun TimingPanel(controller: LyricsTimingController, controlsModifier: Modifier = Modifier) {
@@ -27,6 +28,7 @@ internal fun TimingPanel(controller: LyricsTimingController, controlsModifier: M
     var tool by remember { mutableStateOf(TimingToolView.LYRICS) }
     var spectrum by rememberSaveable { mutableStateOf(false) }
     var follow by rememberSaveable { mutableStateOf(false) }
+    TimingKeyDispatch(keyboardActive && tool == TimingToolView.LYRICS, keyboard::clear, keyboard::event)
     val list = rememberLazyListState()
     LaunchedEffect(controller.selectionRevision) { follow = false }
     // Wait until pointer/button focus and navigation composition settle before enabling shortcuts.
@@ -41,14 +43,15 @@ internal fun TimingPanel(controller: LyricsTimingController, controlsModifier: M
         Column(Modifier.fillMaxSize().onPreviewKeyEvent {
             if (it.type == KeyEventType.KeyDown && it.key == Key.Escape && tool != TimingToolView.LYRICS) {
                 controller.calibration.stop(); tool = TimingToolView.LYRICS; true
-            } else if (keyboardActive && tool == TimingToolView.LYRICS) keyboard.event(it) else false
+            } else false
         }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             AnimatedVisibility(tool == TimingToolView.LYRICS, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
                 RoundedColumn(modifier = controlsModifier, paddingValues = PaddingValues(0.dp)) {
-                    TimingTransport(controller)
+                    TimingTransport(controller) { focusRequest++ }
                     ItemDivider()
                     TimingCaptureControls(controller, keyboardActive, { focusRequest++ },
                         { tool = TimingToolView.SETTINGS },
+                        { tool = TimingToolView.JAPANESE },
                         follow, { follow = !follow }, spectrum, { spectrum = !spectrum })
                 }
             }
@@ -57,6 +60,7 @@ internal fun TimingPanel(controller: LyricsTimingController, controlsModifier: M
                     TimingToolView.SETTINGS -> TimingSettingsPage(controller,
                         { tool = TimingToolView.CALIBRATION }, { tool = TimingToolView.LYRICS })
                     TimingToolView.CALIBRATION -> TimingCalibrationPanel(controller) { controller.calibration.stop(); tool = TimingToolView.SETTINGS }
+                    TimingToolView.JAPANESE -> TimingJapaneseSettings(controller) { tool = TimingToolView.LYRICS }
                     TimingToolView.LYRICS -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         TimingWordGrid(controller, playing, follow, { focusRequest++ }, Modifier.weight(1f).fillMaxWidth()
                             .focusRequester(focus).onFocusChanged { keyboardActive = it.hasFocus; if (!it.hasFocus) keyboard.clear() }
@@ -68,8 +72,9 @@ internal fun TimingPanel(controller: LyricsTimingController, controlsModifier: M
                 }
             }
             AnimatedVisibility(tool == TimingToolView.LYRICS, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                LyricsStatus(if (state.error) state.message else if (!state.available) state.message
-                    else "F 词首　G 连续轴　H 词尾　|　空格播放 / 暂停　|　其余操作与快捷键见打轴设置", state.error)
+                LyricsStatus(if (state.error || !state.available) state.message else
+                    listOf(TimingCommand.START, TimingCommand.CONNECT, TimingCommand.END, TimingCommand.PLAY_PAUSE)
+                        .joinToString("　") { "${controller.controls.shortcut(it).label} ${it.label}" }, state.error)
             }
         }
     }

@@ -30,17 +30,33 @@ internal object TtmlEditCodec {
                 else words(child)
             } }
             words(element)
-            val text = element.lyricText()
+            val wordElements = wordNodes.toHashSet()
+            val wordOffsets = mutableMapOf<Element, Int>()
+            val rawText = element.lyricText(trim = false) { child, offset ->
+                if (child in wordElements) wordOffsets[child] = offset
+            }
+            val text = rawText.trim()
+            val leadingSpace = rawText.length - rawText.trimStart().length
             val start = element.time("begin") ?: wordNodes.firstOrNull()?.time("begin")
             val end = element.endTime() ?: wordNodes.lastOrNull()?.endTime()
+            val ancestors = generateSequence(element as Node?) { it.parentNode }.filterIsInstance<Element>()
             rows += EditableLyricLine(rows.size, element.path(), LyricEditTime.format(start), LyricEditTime.format(end),
-                text, generateSequence(element as Node?) { it.parentNode }.filterIsInstance<Element>()
-                    .map { it.attribute("agent") }.firstOrNull(String::isNotBlank).orEmpty(),
+                text, ancestors.map { it.attribute("agent") }.firstOrNull(String::isNotBlank).orEmpty(),
                 element.role() in backgrounds,
                 secondary.read(element, translations),
                 secondary.read(element, romanizations),
-                wordNodes.map { word -> EditableLyricWord(word.path(), LyricEditTime.format(word.time("begin")),
-                    LyricEditTime.format(word.endTime()), word.lyricText(trim = false), word.elements().isNotEmpty()) })
+                wordNodes.map { word ->
+                    val wordText = word.lyricText(trim = false)
+                    val visible = wordText.trim()
+                    val offset = wordOffsets[word]?.let { it - leadingSpace + wordText.length - wordText.trimStart().length }
+                    val range = offset?.takeIf { visible.isNotEmpty() && text.startsWith(visible, it) }
+                        ?.let { it until it + visible.length }
+                    EditableLyricWord(word.path(), LyricEditTime.format(word.time("begin")),
+                        LyricEditTime.format(word.endTime()), wordText, word.elements().isNotEmpty(), range)
+                },
+                language = ancestors.firstNotNullOfOrNull {
+                    it.getAttributeNS(XMLConstants.XML_NS_URI, "lang").takeIf(String::isNotBlank)
+                })
         }
         val paragraphs = xml.getElementsByTagNameNS("*", "p")
         for (i in 0 until paragraphs.length) {
@@ -135,9 +151,10 @@ internal object TtmlEditCodec {
     private fun Element.attribute(name: String) = (0 until attributes.length).map { attributes.item(it) }.firstOrNull { it.localName == name || it.nodeName == name }?.nodeValue.orEmpty()
     private fun Element.role() = attribute("role")
     private fun Element.elements() = (0 until childNodes.length).mapNotNull { childNodes.item(it) as? Element }
-    private fun Element.lyricText(trim: Boolean = true): String = buildString {
+    private fun Element.lyricText(trim: Boolean = true, onElement: ((Element, Int) -> Unit)? = null): String = buildString {
         fun walk(node: Node) {
             if (node is Element && node !== this@lyricText && node.role() in translations + romanizations + backgrounds + setOf("x-rt", "x-rt-before", "x-rt-after")) return
+            if (node is Element) onElement?.invoke(node, length)
             if (node.nodeType == Node.TEXT_NODE || node.nodeType == Node.CDATA_SECTION_NODE) append(node.nodeValue)
             else if (node is Element && node.localName == "br") append('\n')
             else for (i in 0 until node.childNodes.length) walk(node.childNodes.item(i))

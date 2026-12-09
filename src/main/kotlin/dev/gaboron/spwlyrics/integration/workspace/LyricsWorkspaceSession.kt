@@ -15,6 +15,7 @@ import dev.gaboron.spwlyrics.integration.manualui.ManualTutorialStep
 import dev.gaboron.spwlyrics.integration.batchui.BatchTutorialStep
 import dev.gaboron.spwlyrics.integration.tutorialui.*
 import dev.gaboron.spwlyrics.storage.FileAudioMetadataStore
+import dev.gaboron.spwlyrics.storage.LyricsUiStateStore
 import dev.gaboron.spwlyrics.application.TimingPlayback
 import dev.gaboron.spwlyrics.application.TimingAudioDecoder
 import dev.gaboron.spwlyrics.storage.TimingCalibrationStore
@@ -34,6 +35,7 @@ internal class LyricsWorkspaceSession(
     timingPlayback: TimingPlayback,
     calibrationStore: TimingCalibrationStore,
     timingAudio: TimingAudioDecoder,
+    uiState: LyricsUiStateStore,
 ) : AutoCloseable {
     val manual = ManualSearchController(manualOperations)
     val metadata = MetadataEditorController(FileAudioMetadataStore(), metadataOperations)
@@ -48,7 +50,8 @@ internal class LyricsWorkspaceSession(
         if (batch.state.keys.isEmpty()) batch.load()
     }
     val batchMetadata = MetadataEditorController(FileAudioMetadataStore(), metadataOperations, lyricsWritingEnabled = false)
-    val timing = LyricsTimingController(metadata, timingPlayback, calibrationStore, timingAudio)
+    val timing = LyricsTimingController(metadata, timingPlayback, calibrationStore, timingAudio,
+        initialControls = uiState.timingControls(), saveControls = uiState::rememberTimingControls)
     var page by mutableStateOf(LyricsToolPage.SEARCH)
         private set
     var lyricsView by mutableStateOf(MetadataLyricsView.STRUCTURED)

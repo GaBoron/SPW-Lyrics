@@ -295,7 +295,7 @@ private class PluginRuntimeSession : AutoCloseable {
         }
         workspace = performance.measure(Operation.WORKSPACE) {
             LyricsWorkspace({ LyricsWorkspaceSession(manualOperations, metadataOperations, tutorialPreferences, batch, describeBatchFailure,
-                timingTransport, calibration, SpwTimingAudioDecoder(ffmpeg, performance)) }, ::toastWarning) {
+                timingTransport, calibration, SpwTimingAudioDecoder(ffmpeg, performance), uiState) }, ::toastWarning) {
                 val selected = output.currentSelection()
                 selected?.document?.lrcRedSourceUrl()?.takeIf {
                     !closed && runCatching { isCurrentPlaybackOutput(selected.query) }.getOrDefault(false)
