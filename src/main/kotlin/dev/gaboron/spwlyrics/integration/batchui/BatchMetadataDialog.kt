@@ -1,27 +1,38 @@
 package dev.gaboron.spwlyrics.integration.batchui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.Text
-import dev.gaboron.spwlyrics.integration.composeui.DesktopDialog
 import dev.gaboron.spwlyrics.application.BatchMetadataOptions
+import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.domain.AudioMetadataField
+import dev.gaboron.spwlyrics.domain.LyricsPart
 import dev.gaboron.spwlyrics.integration.composeui.DesktopButton
 import dev.gaboron.spwlyrics.integration.composeui.DesktopCheck
+import dev.gaboron.spwlyrics.integration.composeui.DesktopDialog
+import dev.gaboron.spwlyrics.integration.metadataui.MetadataFormatPicker
+import dev.gaboron.spwlyrics.integration.tutorialui.tutorialTarget
 import dev.gaboron.spwlyrics.integration.workspace.LyricsMenu
 import dev.gaboron.spwlyrics.integration.workspace.LyricsStatus
-import dev.gaboron.spwlyrics.integration.tutorialui.tutorialTarget
 
 @Composable
 internal fun BatchMetadataDialog(count: Int, dismiss: () -> Unit, start: (BatchMetadataOptions) -> Unit) {
-    DesktopDialog(dismiss) { BatchMetadataOptionsContent(count, dismiss, start) }
+    DesktopDialog(dismiss) {
+        Box(Modifier.verticalScroll(rememberScrollState())) {
+            BatchMetadataOptionsContent(count, dismiss, start)
+        }
+    }
 }
 
 @Composable
 internal fun BatchMetadataOptionsContent(count: Int, dismiss: () -> Unit, start: (BatchMetadataOptions) -> Unit) {
     var options by remember { mutableStateOf(BatchMetadataOptions()) }
+    val missingParts = options.lyrics && options.lyricsParts.isEmpty()
     Column(Modifier.widthIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.tutorialTarget(BatchTutorialTarget.OPTIONS), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("向 $count 首歌曲写入哪些数据？")
@@ -35,14 +46,42 @@ internal fun BatchMetadataOptionsContent(count: Int, dismiss: () -> Unit, start:
                 }, true, field.label)
             }
             DesktopCheck(options.cover, { options = options.copy(cover = !options.cover) }, true, "封面")
-            DesktopCheck(options.lyrics, { options = options.copy(lyrics = !options.lyrics) }, true, "内嵌歌词（TTML）")
+            DesktopCheck(options.lyrics, { options = options.copy(lyrics = !options.lyrics) }, true, "内嵌歌词")
+        }
+        if (options.lyrics) {
+            BatchLyricsOptions(options) { options = it }
         }
         LyricsStatus(if (options.fillMissing) "只补充歌曲中为空的数据，保留已有内容。来源未提供的字段不会清空。"
             else "仅覆盖勾选的数据，其他标签保留。来源未提供的字段不会清空。")
         LyricsStatus("自动匹配不可靠的歌曲会跳过；保留已有的单曲手动选择。写入后需重新扫描曲库。")
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             DesktopButton("取消", dismiss)
-            DesktopButton("开始写入", { start(options) }, enabled = options.hasSelection, primary = true)
+            DesktopButton("开始写入", { start(options) }, enabled = options.hasSelection && !missingParts, primary = true)
+        }
+    }
+}
+
+@Composable
+private fun BatchLyricsOptions(options: BatchMetadataOptions, update: (BatchMetadataOptions) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MetadataFormatPicker(options.lyricsFormat, { update(options.copy(lyricsFormat = it)) }, enabled = true)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((part, label) in listOf(LyricsPart.ORIGINAL to "原文", LyricsPart.ROMANIZATION to "音译", LyricsPart.TRANSLATION to "翻译")) {
+                val checked = part in options.lyricsParts
+                DesktopCheck(checked, {
+                    val parts = if (checked) options.lyricsParts - part else options.lyricsParts + part
+                    update(options.copy(lyricsParts = parts))
+                }, true, label)
+            }
+        }
+        when {
+            options.lyricsParts.isEmpty() -> LyricsStatus("请至少选择一项歌词内容。", error = true)
+            options.lyricsFormat == MetadataLyricsFormat.LRC ->
+                LyricsStatus("LRC 会把逐字时间转为逐行时间，省略行结束时间和注音标记，并将对唱、背景人声保存为普通歌词行。")
+            options.lyricsFormat != MetadataLyricsFormat.TTML ->
+                LyricsStatus("${options.lyricsFormat.label} 会将对唱、背景人声保存为普通歌词行，省略注音标记，逐字停顿可能改变。")
+            LyricsPart.ORIGINAL !in options.lyricsParts ->
+                LyricsStatus("未勾选原文时，音译和翻译使用原行时间，原有逐字时间和注音标记不会保留。")
         }
     }
 }

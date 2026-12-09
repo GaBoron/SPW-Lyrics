@@ -67,8 +67,10 @@ internal class LyricsBatchProcessor(
         writeMetadata: BatchMetadataOptions? = null,
     ): LyricsBatchSnapshot = synchronized(lock) {
         if (state == LyricsBatchState.RUNNING || state == LyricsBatchState.PAUSED) return snapshotLocked()
-        if (!retryFailed) metadataOptions = writeMetadata
-        require(metadataOptions?.hasSelection != false) { "请先选择要写入的数据。" }
+        val options = if (retryFailed) metadataOptions else writeMetadata
+        require(options?.hasSelection != false) { "请先选择要写入的数据。" }
+        require(options == null || !options.lyrics || options.lyricsParts.isNotEmpty()) { "请至少选择一项歌词内容。" }
+        metadataOptions = options
         if (retryFailed && items.isNotEmpty()) {
             items = items.map { item ->
                 if (item.state == LyricsBatchItemState.FAILED) item.copy(
@@ -92,7 +94,6 @@ internal class LyricsBatchProcessor(
         remainingWorkers = AtomicInteger(PARALLEL_TRACKS)
         val sharedResolutions = ConcurrentHashMap<String, CompletableFuture<ResolvedLyrics?>>()
         val expectedGeneration = generation
-        val options = metadataOptions
         repeat(PARALLEL_TRACKS) { workers.execute { process(expectedGeneration, sharedResolutions, options) } }
         snapshotLocked()
     }

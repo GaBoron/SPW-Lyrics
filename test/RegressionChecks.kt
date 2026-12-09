@@ -19,7 +19,8 @@ object RegressionChecks {
         LyricsCreditChecks.run()
         TimingTextChecks.run()
         AnalysisProcessChecks.run()
-        println("Replacement policy, background retry, lyric clock, manual selection, Soda Music, lyric credits, timing text and audio cancellation checks passed")
+        BatchMetadataChecks.run()
+        println("Replacement policy, background retry, lyric clock, manual selection, Soda Music, lyric credits, timing text, audio cancellation and batch metadata checks passed")
     }
 
     private fun replacementPolicy() {
