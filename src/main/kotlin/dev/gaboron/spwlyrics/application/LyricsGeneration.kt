@@ -1,0 +1,135 @@
+package dev.gaboron.spwlyrics.application
+
+import dev.gaboron.spwlyrics.codec.MetadataLyricsExport
+import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
+import dev.gaboron.spwlyrics.codec.MetadataLyricsImport
+import dev.gaboron.spwlyrics.codec.alignedTtml
+import dev.gaboron.spwlyrics.domain.LyricsDocument
+import dev.gaboron.spwlyrics.domain.LyricsFormat
+import dev.gaboron.spwlyrics.domain.TrackQuery
+import dev.gaboron.spwlyrics.storage.GenerationFiles
+import dev.gaboron.spwlyrics.storage.GenerationRevision
+import dev.gaboron.spwlyrics.storage.replaceGenerationFile
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+internal data class GenerationDraft(
+    val revision: GenerationRevision,
+    val sourceName: String,
+    val source: LyricsDocument,
+    val result: LyricsDocument? = null,
+)
+
+internal class GenerationSkipped(message: String) : IllegalStateException(message)
+
+/** Generate drafts without touching the library; only an explicit save may change lyrics. */
+internal class LyricsGeneration(
+    private val root: Path,
+    private val cachedDocument: (TrackQuery) -> LyricsDocument? = { null },
+    private val files: GenerationFiles = GenerationFiles(root),
+) {
+    private val drafts = root.resolve("草稿")
+
+    fun draftKeys(): Set<String> = if (Files.notExists(drafts)) emptySet() else Files.list(drafts).use { paths ->
+        paths.map { it.fileName.toString() }.filter { it.endsWith(".json") }.map { it.removeSuffix(".json") }.toList().toSet()
+    }
+
+    fun canRestore(audio: Path) = files.canRestore(audio)
+
+    fun open(track: TrackQuery, audio: Path, loadDraft: Boolean = true): GenerationDraft {
+        val revision = files.revision(audio)
+        val path = draftPath(track)
+        if (loadDraft && Files.isRegularFile(path)) {
+            val draft = Json.decodeFromString<GenerationDraft>(Files.readString(path))
+            if (draft.revision == revision) return draft
+        }
+        for (extension in GenerationFiles.extensions) {
+            if (revision.sidecars[extension] == null) continue
+            val file = files.sidecar(audio, extension)
+            val source = readSidecar(file, extension) ?: continue
+            return GenerationDraft(revision, file.fileName.toString(), source)
+        }
+        val embedded = runCatching { files.embedded(audio) }
+        val source = embedded.getOrNull()?.takeIf { it.isNotBlank() }?.let(MetadataLyricsImport::preview)
+        if (source != null) return GenerationDraft(revision, "内嵌歌词", source)
+        val cached = cachedDocument(track)
+        if (cached != null) return GenerationDraft(revision, "本地缓存", cached)
+        embedded.getOrThrow()
+        throw GenerationSkipped("未找到逐行歌词，请先在手动搜索中选择歌词，或放入同名 TTML、SPL、LRC 文件。")
+    }
+
+    private fun readSidecar(file: Path, extension: String): LyricsDocument? {
+        val raw = try {
+            MetadataLyricsImport.read(file)
+        } catch (error: IllegalArgumentException) {
+            if (extension != "lrc" || error.cause !is CharacterCodingException) throw error
+            // A legacy mainland LRC may be GBK. Never retry malformed TTML or a syntax error as another charset.
+            val bytes = Files.newInputStream(file).use { it.readNBytes(4_000_001) }
+            if (bytes.size > 4_000_000 || bytes.firstOrNull()?.toInt() in listOf(-1, -2)) throw error
+            Charset.forName("GB18030").newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        }
+        return MetadataLyricsImport.preview(raw)
+    }
+
+    fun generate(track: TrackQuery, audio: Path, align: (LyricsDocument) -> LyricsDocument): GenerationDraft {
+        val draft = open(track, audio, loadDraft = false)
+        val source = draft.source
+        if (source.isInstrumental) throw GenerationSkipped("已跳过纯音乐。")
+        val leads = source.lines.filter { !it.sourceCredit && !it.background && it.text.isNotBlank() }
+        if (leads.isEmpty() || leads.any { it.startMs == null }) throw GenerationSkipped("缺少可用的逐行时间，请先补全行时间。")
+        if (leads.all { it.words.isNotEmpty() }) throw GenerationSkipped("已有完整的逐字时间。")
+        // MetadataTimedLyricsReader applied [offset:] when parsing. Never emit it a second time.
+        val aligned = align(source).copy(rawTtml = null, metadata = source.metadata - "offset")
+        check(aligned.lines.size == source.lines.size && aligned.lines.indices.all { index ->
+            val previous = source.lines[index]
+            val next = aligned.lines[index]
+            previous.copy(startMs = next.startMs, endMs = next.endMs, words = next.words) == next &&
+                (!(previous.sourceCredit || previous.background || previous.words.isNotEmpty()) || previous == next)
+        }) { "生成结果改变了原歌词的文本、声部或已有逐字时间。" }
+        check(aligned.lines.indices.any { source.lines[it].words.isEmpty() && aligned.lines[it].words.isNotEmpty() }) {
+            "引擎没有获得新的逐字时间。"
+        }
+        val ttml = if (source.rawTtml == null) MetadataLyricsExport.encode(aligned, MetadataLyricsFormat.TTML)
+            else alignedTtml(source, aligned)
+        check(MetadataLyricsImport.preview(ttml)?.lines?.any { it.words.isNotEmpty() } == true) { "TTML 逐字时间校验失败。" }
+        check(files.revision(audio) == draft.revision) { "生成期间歌曲或歌词已改变，请重新生成。" }
+        return draft.copy(result = aligned.copy(format = LyricsFormat.TTML, rawTtml = ttml))
+    }
+
+    fun remember(track: TrackQuery, draft: GenerationDraft) {
+        replaceGenerationFile(draftPath(track), Json.encodeToString(draft).toByteArray())
+    }
+
+    fun save(track: TrackQuery, audio: Path, draft: GenerationDraft, format: MetadataLyricsFormat, embedded: Boolean): GenerationDraft {
+        val result = checkNotNull(draft.result) { "尚未生成逐字歌词。" }
+        val extension = extension(format)
+        val text = if (format == MetadataLyricsFormat.TTML) checkNotNull(result.rawTtml)
+            else MetadataLyricsExport.encode(result, format)
+        val target = if (embedded) GenerationFiles.EMBEDDED else extension
+        val saved = draft.copy(revision = files.save(audio, draft.revision, target, text))
+        remember(track, saved)
+        return saved
+    }
+
+    fun restore(track: TrackQuery, audio: Path) {
+        files.restore(audio)
+        Files.deleteIfExists(draftPath(track))
+    }
+
+    private fun draftPath(track: TrackQuery) = drafts.resolve(track.key + ".json")
+
+    companion object {
+        fun extension(format: MetadataLyricsFormat): String = when (format) {
+            MetadataLyricsFormat.TTML -> "ttml"
+            MetadataLyricsFormat.SPL -> "spl"
+            MetadataLyricsFormat.ENHANCED_LRC -> "lrc"
+            MetadataLyricsFormat.LRC -> error("普通 LRC 不保留逐字时间，请选择增强 LRC。")
+        }
+    }
+}
