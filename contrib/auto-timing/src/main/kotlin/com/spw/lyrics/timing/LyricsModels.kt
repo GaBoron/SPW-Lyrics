@@ -179,7 +179,8 @@ internal data class BatchTrackItem(
     val savedMessage: String? = null,
     val conflictMessage: String? = null,
     val conflictSidecarPath: String? = null,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val deferredFormat: LyricsExportFormat? = null
 ) {
     fun confidenceBucket(): ConfidenceBucket = when {
         status == BatchItemStatus.FAILED || status == BatchItemStatus.CANCELLED || overallConfidence < 60f ->

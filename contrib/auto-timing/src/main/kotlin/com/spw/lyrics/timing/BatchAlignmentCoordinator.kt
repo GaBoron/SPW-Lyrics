@@ -241,6 +241,7 @@ internal class BatchAlignmentCoordinator(
                     item.copy(
                         status = BatchItemStatus.QUEUED,
                         stageText = "排队重试",
+                        deferredFormat = null,
                         progressPct = 0,
                         errorMessage = null,
                         updatedAtMs = System.currentTimeMillis()
@@ -285,12 +286,19 @@ internal class BatchAlignmentCoordinator(
         exportOption: ExportFormatOption,
         retrievalOrder: List<LyricsOrigin>,
         batchId: String? = null
+    ): Result<SaveOutcome> = saveDraft(trackKey, retrievalOrder, batchId, exportOption::resolveFormat)
+
+    private fun saveDraft(
+        trackKey: String,
+        retrievalOrder: List<LyricsOrigin>,
+        batchId: String? = null,
+        resolveFormat: (LyricsOrigin?) -> LyricsExportFormat
     ): Result<SaveOutcome> = runCatching {
         val draft = draftStore.load(trackKey) ?: error("未找到该曲目的已对齐草稿")
         val item = currentSnapshot().items.firstOrNull { it.trackKey == trackKey }
         val resolvedBatchId = batchId?.takeIf { it.isNotBlank() }
             ?: "save-${System.currentTimeMillis()}"
-        val format = exportOption.resolveFormat(item?.effectiveOrigin ?: draft.effectiveOrigin)
+        val format = resolveFormat(item?.effectiveOrigin ?: draft.effectiveOrigin)
         val shifted = shiftDocumentTimestamps(draft.document, draft.userOffsetMs)
         val outcome = saveService.saveAlignedTrack(
             audioPath = Path.of(draft.audioPath),
@@ -304,6 +312,7 @@ internal class BatchAlignmentCoordinator(
             if (outcome.deferred) {
                 prev.copy(
                     status = BatchItemStatus.DEFERRED_SAVE,
+                    deferredFormat = format,
                     savedMessage = outcome.message,
                     errorMessage = null,
                     updatedAtMs = System.currentTimeMillis()
@@ -311,6 +320,7 @@ internal class BatchAlignmentCoordinator(
             } else {
                 prev.copy(
                     status = BatchItemStatus.SAVED,
+                    deferredFormat = null,
                     savedMessage = outcome.message,
                     errorMessage = null,
                     conflictMessage = outcome.conflict?.message,
@@ -358,17 +368,14 @@ internal class BatchAlignmentCoordinator(
         }
     }
 
-    fun tryFlushDeferredCommits(
-        exportOption: ExportFormatOption,
-        retrievalOrder: List<LyricsOrigin>
-    ): Int {
+    fun tryFlushDeferredCommits(retrievalOrder: List<LyricsOrigin>): Int {
         val deferredItems = currentSnapshot().items.filter { it.status == BatchItemStatus.DEFERRED_SAVE }
         if (deferredItems.isEmpty()) return 0
 
         var committed = 0
         for (item in deferredItems) {
-            val res = saveSingleDraft(item.trackKey, exportOption, retrievalOrder)
-            val outcome = res.getOrNull() ?: continue
+            val format = item.deferredFormat ?: continue
+            val outcome = saveDraft(item.trackKey, retrievalOrder) { format }.getOrNull() ?: continue
             if (!outcome.deferred) {
                 committed++
             }
@@ -411,6 +418,7 @@ internal class BatchAlignmentCoordinator(
                     item.copy(
                         status = BatchItemStatus.DRAFT_READY,
                         stageText = "已回滚原始歌词",
+                        deferredFormat = null,
                         savedMessage = null,
                         conflictMessage = null,
                         conflictSidecarPath = null,
@@ -576,6 +584,7 @@ internal class BatchAlignmentCoordinator(
                                 updateItem(nextItem.trackKey, runToken) {
                                     it.copy(
                                         status = if (out.deferred) BatchItemStatus.DEFERRED_SAVE else BatchItemStatus.SAVED,
+                                        deferredFormat = format.takeIf { out.deferred },
                                         stageText = if (out.deferred) "待切歌提交" else "已自动保存",
                                         progressPct = 100,
                                         overallConfidence = alignedDoc.overallConfidence,

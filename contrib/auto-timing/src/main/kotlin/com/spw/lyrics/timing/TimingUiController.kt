@@ -1012,7 +1012,7 @@ internal class TimingUiController(
     fun flushDeferredCommitsNow() {
         ioExecutor.execute {
             if (isDisposed()) return@execute
-            val count = batchCoordinator.tryFlushDeferredCommits(exportFormatOption, retrievalOrder)
+            val count = batchCoordinator.tryFlushDeferredCommits(retrievalOrder)
             Snapshot.withMutableSnapshot {
                 statusBanner = if (count > 0) "已补提交 $count 首待切歌内嵌歌词" else "仍有文件被播放占用，请切歌或暂停后自动重试"
             }
@@ -1050,7 +1050,7 @@ internal class TimingUiController(
         ioExecutor.execute {
             if (isDisposed()) return@execute
             Thread.sleep(350L) // 给 BASS 一点释放旧文件句柄的时间
-            batchCoordinator.tryFlushDeferredCommits(exportFormatOption, retrievalOrder)
+            batchCoordinator.tryFlushDeferredCommits(retrievalOrder)
         }
     }
 

@@ -38,11 +38,16 @@ internal class BatchJobStore(
                     val rawStatus = itemObj.optString("status", BatchItemStatus.QUEUED.name)
                     val parsedStatus = BatchItemStatus.entries.firstOrNull { it.name == rawStatus }
                         ?: BatchItemStatus.QUEUED
-                    // 崩溃/重启恢复：上次正在 RUNNING 的任务自动回退为 QUEUED 继续跑
-                    val normalizedStatus = if (parsedStatus == BatchItemStatus.RUNNING) {
-                        BatchItemStatus.QUEUED
-                    } else {
-                        parsedStatus
+                    // 只有内嵌写入会因播放占用而延期。旧队列未记录格式时，保留草稿让用户重新确认。
+                    val deferredFormat = if (parsedStatus == BatchItemStatus.DEFERRED_SAVE) {
+                        val name = itemObj.optString("deferredFormat")
+                        LyricsExportFormat.entries.firstOrNull { it.isEmbedded && it.name == name }
+                    } else null
+                    val missingFormat = parsedStatus == BatchItemStatus.DEFERRED_SAVE && deferredFormat == null
+                    val normalizedStatus = when {
+                        parsedStatus == BatchItemStatus.RUNNING -> BatchItemStatus.QUEUED
+                        missingFormat -> BatchItemStatus.DRAFT_READY
+                        else -> parsedStatus
                     }
                     val originName = itemObj.optString("effectiveOrigin", "")
                         .takeIf { it.isNotBlank() && it != "null" }
@@ -56,13 +61,19 @@ internal class BatchJobStore(
                         artist = itemObj.optString("artist", ""),
                         effectiveOrigin = origin,
                         status = normalizedStatus,
-                        stageText = if (normalizedStatus == BatchItemStatus.QUEUED) "等待续跑" else itemObj.optString("stageText", ""),
+                        deferredFormat = deferredFormat,
+                        stageText = when {
+                            normalizedStatus == BatchItemStatus.QUEUED -> "等待续跑"
+                            missingFormat -> "草稿待复核"
+                            else -> itemObj.optString("stageText", "")
+                        },
                         progressPct = if (normalizedStatus == BatchItemStatus.QUEUED) 0 else itemObj.optInt("progressPct", 0),
                         overallConfidence = itemObj.optDouble("overallConfidence", 0.0).toFloat(),
                         engineInfo = itemObj.optString("engineInfo", ""),
                         userOffsetMs = itemObj.optLong("userOffsetMs", 0L),
-                        errorMessage = itemObj.optString("errorMessage", "").takeIf { it.isNotBlank() && it != "null" },
-                        savedMessage = itemObj.optString("savedMessage", "").takeIf { it.isNotBlank() && it != "null" },
+                        errorMessage = if (missingFormat) "原保存格式未知，请重新选择格式并保存"
+                            else itemObj.optString("errorMessage", "").takeIf { it.isNotBlank() && it != "null" },
+                        savedMessage = itemObj.optString("savedMessage", "").takeIf { !missingFormat && it.isNotBlank() && it != "null" },
                         conflictMessage = itemObj.optString("conflictMessage", "").takeIf { it.isNotBlank() && it != "null" },
                         conflictSidecarPath = itemObj.optString("conflictSidecarPath", "").takeIf { it.isNotBlank() && it != "null" },
                         updatedAtMs = itemObj.optLong("updatedAtMs", 0L)
@@ -96,6 +107,7 @@ internal class BatchJobStore(
                         .put("artist", item.artist)
                         .put("effectiveOrigin", item.effectiveOrigin?.name ?: JSONObject.NULL)
                         .put("status", item.status.name)
+                        .put("deferredFormat", item.deferredFormat?.name)
                         .put("stageText", item.stageText)
                         .put("progressPct", item.progressPct)
                         .put("overallConfidence", item.overallConfidence.toDouble())

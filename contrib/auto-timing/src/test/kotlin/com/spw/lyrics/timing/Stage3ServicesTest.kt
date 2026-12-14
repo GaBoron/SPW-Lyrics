@@ -347,9 +347,9 @@ class Stage3ServicesTest {
             assertNotNull(nudged)
             assertEquals(50L, nudged.userOffsetMs)
 
-            // Bulk save high-confidence drafts into EMBEDDED_SPL: song1 saves, song2 defers due to playback lock
+            // The original choice must survive a restart, independent of the global SPL preference.
             val msg = coordinator.saveAllHighConfidenceDrafts(
-                ExportFormatOption.EMBEDDED_SPL,
+                ExportFormatOption.EMBEDDED_TTML,
                 listOf(LyricsOrigin.SPL, LyricsOrigin.LRC, LyricsOrigin.EMBEDDED)
             )
             assertTrue(msg.contains("成功 1 首"))
@@ -359,15 +359,23 @@ class Stage3ServicesTest {
             assertEquals(BatchItemStatus.SAVED, afterSave.items.first { it.trackKey == key1 }.status)
             assertEquals(BatchItemStatus.DEFERRED_SAVE, afterSave.items.first { it.trackKey == key2 }.status)
 
-            // Unlock song2 and flush deferred commits
-            song2Unlocked = true
-            val flushed = coordinator.tryFlushDeferredCommits(
-                ExportFormatOption.EMBEDDED_SPL,
-                listOf(LyricsOrigin.SPL, LyricsOrigin.LRC, LyricsOrigin.EMBEDDED)
+            coordinator.dispose()
+            coordinator = BatchAlignmentCoordinator(
+                saveService = saveService,
+                draftStore = DraftStore(dir.resolve("drafts")),
+                jobStore = BatchJobStore(dir.resolve("batch_jobs.json"))
             )
-            assertEquals(1, flushed)
-            assertEquals(BatchItemStatus.SAVED, coordinator.currentSnapshot().items.first { it.trackKey == key2 }.status)
-            assertTrue(embeddedMap[audio2.toString()]?.contains("逐") == true)
+            coordinator.initFromDisk()
+            val order = listOf(LyricsOrigin.SPL, LyricsOrigin.LRC, LyricsOrigin.EMBEDDED)
+            assertEquals(0, coordinator.tryFlushDeferredCommits(order))
+            assertEquals(LyricsExportFormat.EMBEDDED_TTML, coordinator.currentSnapshot().items.last().deferredFormat)
+            song2Unlocked = true
+            assertEquals(1, coordinator.tryFlushDeferredCommits(order))
+            val saved = coordinator.currentSnapshot().items.first { it.trackKey == key2 }
+            assertEquals(BatchItemStatus.SAVED, saved.status)
+            assertNull(saved.deferredFormat)
+            assertTrue(embeddedMap[audio2.toString()]?.contains("<tt ") == true)
+            assertFalse(Files.exists(dir.resolve("song2.spl")))
         } finally {
             releaseFirstPoll.countDown()
             releaseResumedPoll.countDown()
@@ -376,6 +384,23 @@ class Stage3ServicesTest {
             runCatching { server.close() }
             stubThread.join(1000)
         }
+    }
+
+    @Test
+    fun `legacy deferred saves require confirmation rather than guessing an output format`() {
+        val dir = testScratchDir("legacy-deferred")
+        val store = BatchJobStore(dir.resolve("jobs.json"))
+        val item = BatchTrackItem(
+            trackKey = "song", audioPath = dir.resolve("song.flac").toString(),
+            trackId = "1", title = "Song", artist = "Artist", effectiveOrigin = LyricsOrigin.LRC,
+            status = BatchItemStatus.DEFERRED_SAVE, savedMessage = "待切歌提交"
+        )
+        store.save("batch", false, listOf(item)).getOrThrow()
+        val recovered = store.load().items.single()
+        assertEquals(BatchItemStatus.DRAFT_READY, recovered.status)
+        assertNull(recovered.deferredFormat)
+        assertNull(recovered.savedMessage)
+        assertTrue(recovered.errorMessage?.contains("格式") == true)
     }
 
     @Test
