@@ -72,6 +72,20 @@ internal class MetadataEditorController(
 
     fun openPath(path: Path) = requestDiscard { run({ store.read(path) }, ::loaded) }
 
+    /** Open a generated TTML as an ordinary, unsaved timing draft. Never import unrelated metadata. */
+    fun importGenerated(path: Path, ttml: String, opening: () -> Unit, ready: () -> Unit) {
+        if (!lyricsWritingEnabled || state.onlineImport != null) return
+        requestDiscard {
+            opening()
+            run({ store.read(path) }, { snapshot ->
+                loaded(snapshot, MetadataLyricsFormat.TTML)
+                lyrics(ttml)
+                state = state.copy(status = "自动生成的歌词已导入草稿，校对后可写入歌曲文件。")
+                ready()
+            })
+        }
+    }
+
     fun clear() {
         if (closed || state.busy) return
         previewTask?.cancel(false)

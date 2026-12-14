@@ -13,7 +13,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.dp
 
-internal enum class DesktopGlyph { Search, Refresh, Chevron, Dropdown, Check, Library, Lyrics, Back, Exit, Edit, Drag, Undo, Redo }
+internal enum class DesktopGlyph { Search, Refresh, Chevron, Dropdown, Check, Library, Lyrics, Back, Exit, Edit, Drag, Undo, Redo, Waveform }
 
 @Composable
 internal fun DesktopIcon(glyph: DesktopGlyph, color: Color, modifier: Modifier = Modifier.size(15.dp)) {
@@ -60,6 +60,10 @@ internal fun DesktopIcon(glyph: DesktopGlyph, color: Color, modifier: Modifier =
             DesktopGlyph.Refresh -> {
                 drawArc(color, 45f, 285f, false, point(4f, 4f), androidx.compose.ui.geometry.Size(size.width * 16/24, size.height * 16/24), style = Stroke(stroke))
                 line(20f, 3f, 20f, 9f); line(20f, 9f, 14f, 9f)
+            }
+            DesktopGlyph.Waveform -> {
+                line(4f, 10f, 4f, 14f); line(8f, 6f, 8f, 18f); line(12f, 3f, 12f, 21f)
+                line(16f, 8f, 16f, 16f); line(20f, 10f, 20f, 14f)
             }
             DesktopGlyph.Library -> {
                 line(4f, 5f, 4f, 20f); line(9f, 5f, 9f, 20f); line(14f, 5f, 18f, 20f); line(3f, 20f, 21f, 20f)

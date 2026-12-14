@@ -5,6 +5,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import dev.gaboron.spwlyrics.application.LyricsBatchProcessor
 import dev.gaboron.spwlyrics.integration.batchui.BatchProcessingController
+import dev.gaboron.spwlyrics.integration.generationui.GenerationController
 import dev.gaboron.spwlyrics.integration.manualui.ManualSearchController
 import dev.gaboron.spwlyrics.integration.manualui.ManualSearchOperations
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorController
@@ -20,12 +21,13 @@ import dev.gaboron.spwlyrics.application.TimingPlayback
 import dev.gaboron.spwlyrics.application.TimingAudioDecoder
 import dev.gaboron.spwlyrics.storage.TimingCalibrationStore
 import dev.gaboron.spwlyrics.integration.timingui.LyricsTimingController
+import java.nio.file.Path
 
 internal enum class LyricsToolPage(val title: String) {
-    SEARCH("手动搜索"), METADATA("元数据编辑"), BATCH("批量管理")
+    SEARCH("手动搜索"), METADATA("元数据编辑"), BATCH("批量管理"), GENERATION("自动生成歌词")
 }
 
-/** Controllers belong to a session, never to a tab or a composition. All access is on the EDT. */
+/** All controllers outlive individual tabs and compositions. All access is on the EDT. */
 internal class LyricsWorkspaceSession(
     manualOperations: ManualSearchOperations,
     metadataOperations: MetadataEditorOperations,
@@ -36,6 +38,8 @@ internal class LyricsWorkspaceSession(
     calibrationStore: TimingCalibrationStore,
     timingAudio: TimingAudioDecoder,
     uiState: LyricsUiStateStore,
+    // Generation outlives this page so closing the workspace never drops a running queue.
+    val generation: GenerationController,
 ) : AutoCloseable {
     val manual = ManualSearchController(manualOperations)
     val metadata = MetadataEditorController(FileAudioMetadataStore(), metadataOperations)
@@ -71,6 +75,7 @@ internal class LyricsWorkspaceSession(
         if (!initialized.add(value)) return
         when (value) {
             LyricsToolPage.SEARCH -> Unit
+            LyricsToolPage.GENERATION -> if (!generation.state.busy && !generation.state.paused) generation.load()
             LyricsToolPage.BATCH -> if (!batchTutorial.active) batch.load()
             LyricsToolPage.METADATA -> if (!metadataTutorial.active && metadata.state.loaded == null && !metadata.state.busy) metadata.current()
         }
@@ -89,6 +94,18 @@ internal class LyricsWorkspaceSession(
     fun selectLyricsView(value: MetadataLyricsView) {
         if (timingFocused && value != MetadataLyricsView.TIMING) timing.leave()
         lyricsView = value
+    }
+
+    fun editGeneratedLyrics() {
+        val state = generation.state
+        val track = state.selected ?: return
+        val ttml = state.result?.rawTtml ?: return
+        metadata.importGenerated(Path.of(track.path), ttml, opening = {
+            select(LyricsToolPage.METADATA, initialize = false)
+            selectLyricsView(MetadataLyricsView.STRUCTURED)
+        }, ready = {
+            if (page == LyricsToolPage.METADATA) selectLyricsView(MetadataLyricsView.TIMING)
+        })
     }
 
     fun requestClose(close: () -> Unit) {
