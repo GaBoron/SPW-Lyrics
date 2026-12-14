@@ -7,6 +7,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.time.Instant
 
 internal data class BackupActionRecord(
     val batchId: String,
@@ -43,7 +44,6 @@ internal class LyricsBackupService(
     private val baseDir: Path = TimingLog.dataDir().resolve("backups"),
     private val embeddedReader: (Path) -> String? = SpwLyricsTagBridge::readEmbeddedLyrics,
     private val embeddedWriter: (Path, String) -> Result<String> = SpwLyricsTagBridge::writeEmbeddedLyricsSafe,
-    private val sidecarWriter: (Path, String) -> Result<Path> = SpwLyricsTagBridge::writeSidecarFileAtomic,
     private val reloader: (Path) -> Unit = { path -> SpwLyricsReloadBridge.reloadIfCurrentlyPlaying(path) }
 ) {
     private val manifestLock = Any()
@@ -208,7 +208,7 @@ internal class LyricsBackupService(
                 if (existedBefore && backupFile != null) {
                     val candidate = batchDir.resolve(backupFile)
                     if (Files.isRegularFile(candidate)) {
-                        val content = runCatching { Files.readString(candidate, StandardCharsets.UTF_8) }.getOrNull()
+                        val content = runCatching { TextCharsetDetector.readFile(candidate).text }.getOrNull()
                         if (content != null) {
                             val cls = LyricsClassifier.classify(content)
                             isLineSynced = cls.category == LyricsCategory.LINE_SYNCED
@@ -277,7 +277,7 @@ internal class LyricsBackupService(
                     ?: continue
                 val candidatePath = batchDir.resolve(backupFile)
                 if (!Files.isRegularFile(candidatePath)) continue
-                val text = runCatching { Files.readString(candidatePath, StandardCharsets.UTF_8) }.getOrNull()
+                val text = runCatching { TextCharsetDetector.readFile(candidatePath).text }.getOrNull()
                     ?: continue
                 val cls = LyricsClassifier.classify(text)
                 if (cls.category == LyricsCategory.LINE_SYNCED) {
@@ -368,54 +368,38 @@ internal class LyricsBackupService(
     ): Result<String> = runCatching {
         val targetKey = PathRules.normalizePathKey(audioPath.toString())
         require(targetKey.isNotEmpty()) { "无效曲目路径" }
-        val oldestFirst = listBatches().sortedBy { it.createdAtMs }
-
-        var chosenBatchId: String? = null
-        var chosenBatchDir: Path? = null
-        var chosenItem: JSONObject? = null
-        var foundLineSynced = false
-
-        for (batch in oldestFirst) {
+        // 同一批次可能跨多次写入，按各目标实际备份时间选择原件；旧清单只有批次时间。
+        data class Snapshot(val at: Instant, val directory: Path, val item: JSONObject)
+        val originals = linkedMapOf<Pair<String, String>, Snapshot>()
+        for (batch in listBatches().sortedBy { it.createdAtMs }) {
             val batchDir = baseDir.resolve(batch.batchId)
-            val manifestPath = batchDir.resolve("manifest.json")
-            if (!Files.isRegularFile(manifestPath)) continue
-            val doc = VersionedJsonDocument(manifestPath, maximumVersion = 1)
+            val doc = VersionedJsonDocument(batchDir.resolve("manifest.json"), maximumVersion = 1)
             val loaded = doc.load() as? JsonLoadResult.Loaded ?: continue
             val items = loaded.value.optJSONArray("items") ?: continue
             for (i in 0 until items.length()) {
                 val item = items.optJSONObject(i) ?: continue
                 if (PathRules.normalizePathKey(item.optString("audioPath")) != targetKey) continue
-                val existedBefore = item.optBoolean("existedBefore", false)
-                val backupFile = item.optString("backupFile", "").takeIf { it.isNotBlank() && it != "null" }
-                var isLineSynced = false
-                if (existedBefore && backupFile != null) {
-                    val p = batchDir.resolve(backupFile)
-                    if (Files.isRegularFile(p)) {
-                        val content = runCatching { Files.readString(p, StandardCharsets.UTF_8) }.getOrNull()
-                        if (content != null) {
-                            isLineSynced = LyricsClassifier.classify(content).category == LyricsCategory.LINE_SYNCED
-                        }
-                    }
+                val key = PathRules.normalizePathKey(item.getString("targetPath")) to item.getString("targetType")
+                val at = if (item.has("capturedAt")) {
+                    Instant.parse(item.getString("capturedAt"))
+                } else {
+                    Instant.ofEpochMilli(batch.createdAtMs)
                 }
-                if (chosenItem == null || (!foundLineSynced && isLineSynced)) {
-                    chosenBatchId = batch.batchId
-                    chosenBatchDir = batchDir
-                    chosenItem = item
-                    if (isLineSynced) {
-                        foundLineSynced = true
-                        break
-                    }
-                }
+                val previous = originals[key]
+                if (previous == null || at < previous.at) originals[key] = Snapshot(at, batchDir, item)
             }
-            if (foundLineSynced) break
         }
+        check(originals.isNotEmpty()) { "未找到该曲目的写前备份记录" }
 
-        val item = chosenItem ?: error("未找到该曲目的写前备份记录")
-        val batchDir = chosenBatchDir!!
-        restoreSingleManifestItem(batchDir, item, recycleNewSidecar).getOrThrow()
+        // 先还原原有歌词，避免原件缺失或被占用时先移走唯一可用的外挂。
+        val ordered = originals.values.sortedByDescending { it.item.getBoolean("existedBefore") }
+        for (snapshot in ordered) {
+            restoreSingleManifestItem(snapshot.directory, snapshot.item, recycleNewSidecar).getOrThrow()
+        }
         runCatching { reloader(audioPath) }
         val name = audioPath.fileName?.toString() ?: audioPath.toString()
-        "已将《$name》还原为原始歌词（来源批次 $chosenBatchId）"
+        val sources = ordered.map { it.directory.fileName }.distinct().joinToString("、")
+        "已将《$name》还原为原始歌词（共 ${ordered.size} 项，来源批次 $sources）"
     }
 
     fun listBatchTrackKeys(batchId: String): Set<String> {
@@ -458,24 +442,38 @@ internal class LyricsBackupService(
         val existedBefore = item.getBoolean("existedBefore")
         val backupFile = item.optString("backupFile", "").takeIf { it.isNotBlank() && it != "null" }
 
-        if (targetType == "embedded") {
-            val content = if (existedBefore && backupFile != null) {
-                val backupPath = batchDir.resolve(backupFile)
-                require(Files.isRegularFile(backupPath)) { "备份文件缺失：$backupFile" }
-                Files.readString(backupPath, StandardCharsets.UTF_8)
-            } else {
-                ""
+        val original = if (existedBefore) {
+            requireNotNull(backupFile) { "备份清单缺少原件：$targetPath" }
+            batchDir.resolve(backupFile).also {
+                require(Files.isRegularFile(it)) { "备份文件缺失：$backupFile" }
             }
-            embeddedWriter(audioPath, content).getOrThrow()
-        } else {
-            if (existedBefore && backupFile != null) {
-                val backupPath = batchDir.resolve(backupFile)
-                require(Files.isRegularFile(backupPath)) { "备份文件缺失：$backupFile" }
-                val original = Files.readString(backupPath, StandardCharsets.UTF_8)
-                sidecarWriter(targetPath, original).getOrThrow()
-            } else if (Files.exists(targetPath)) {
-                recycleNewSidecar(targetPath)
+        } else null
+
+        when (targetType) {
+            "embedded" -> {
+                val content = original?.let { Files.readString(it, StandardCharsets.UTF_8) }.orEmpty()
+                embeddedWriter(audioPath, content).getOrThrow()
             }
+            "sidecar" -> {
+                if (original != null) {
+                    restoreSidecarAtomic(original, targetPath)
+                } else if (Files.exists(targetPath)) {
+                    recycleNewSidecar(targetPath)
+                }
+            }
+            else -> error("未知备份类型：$targetType")
+        }
+    }
+
+    /** 写前备份是原始字节；在目标所在目录暂存，保留原编码、BOM 和换行。 */
+    private fun restoreSidecarAtomic(original: Path, target: Path) {
+        val parent = Files.createDirectories(target.toAbsolutePath().parent)
+        val temp = Files.createTempFile(parent, ".lyrics-", ".tmp")
+        try {
+            Files.copy(original, temp, StandardCopyOption.REPLACE_EXISTING)
+            Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temp)
         }
     }
 
@@ -517,6 +515,7 @@ internal class LyricsBackupService(
         val items = existing?.optJSONArray("items") ?: JSONArray()
         items.put(
             JSONObject()
+                .put("capturedAt", Instant.now().toString())
                 .put("audioPath", record.audioPath)
                 .put("formatLabel", record.formatLabel)
                 .put("targetType", record.targetType)

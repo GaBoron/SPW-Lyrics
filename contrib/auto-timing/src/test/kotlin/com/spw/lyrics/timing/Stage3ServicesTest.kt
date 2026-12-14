@@ -113,10 +113,6 @@ class Stage3ServicesTest {
                 embeddedStore[p.toString()] = txt
                 Result.success("已写入内嵌")
             },
-            sidecarWriter = { p, txt ->
-                Files.writeString(p, txt, StandardCharsets.UTF_8)
-                Result.success(p)
-            },
             reloader = {}
         )
 
@@ -264,7 +260,6 @@ class Stage3ServicesTest {
             baseDir = dir.resolve("backups"),
             embeddedReader = { p -> embeddedMap[p.toString()] },
             embeddedWriter = { p, txt -> embeddedMap[p.toString()] = txt; Result.success("写入内嵌") },
-            sidecarWriter = { p, txt -> Files.writeString(p, txt, StandardCharsets.UTF_8); Result.success(p) },
             reloader = {}
         )
         val saveService = LyricsSaveService(
