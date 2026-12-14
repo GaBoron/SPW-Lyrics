@@ -1,5 +1,5 @@
 // From the repository root:
-// ./gradlew -I gradle/generate-english-syllables.gradle.kts generateEnglishSyllables
+// ./gradlew -I gradle/english-syllables.gradle.kts generateEnglishSyllables
 // This is an explicit maintenance task; builds consume the checked-in offline dictionary.
 import java.net.URI
 import java.nio.charset.Charset
