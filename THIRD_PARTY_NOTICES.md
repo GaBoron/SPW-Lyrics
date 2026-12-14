@@ -12,8 +12,8 @@ SPW Lyrics 自有内容采用 [MIT 许可证](LICENSE)。下列代码、依赖�
 | [Jaudiotagger](https://bitbucket.org/ijabz/jaudiotagger/src/v3.0.1/)（Paul Taylor / JThink） | 3.0.1 | `jaudiotagger-3.0.1.jar` | [LGPL-2.1-or-later](licenses/LGPL-2.1.txt) |
 | [Kuromoji](https://github.com/atilika/kuromoji/tree/0.9.0)（Atilika Inc. 及贡献者） | 0.9.0 | `kuromoji-core-0.9.0.jar`、`kuromoji-ipadic-0.9.0.jar` | Apache-2.0。内置 MeCab IPADIC 词典的数据声明保存在 IPADIC JAR 的 [`META-INF/NOTICE.md`](https://github.com/atilika/kuromoji/blob/0.9.0/kuromoji-ipadic/NOTICE.md) |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime/tree/v1.24.3) | 1.24.3 / [DirectML 1.24.4](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/1.24.4) | `onnxruntime-1.24.3-desktop.jar` 包含 JVM 接口、Linux x64 原生库和 Windows x64 的 DirectML 版运行库 | [MIT](licenses/auto-generation/onnxruntime-MIT.txt)，JAR 内保留 `ThirdPartyNotices.txt` 和 `META-INF/directml/` 下的声明 |
-| [JTransforms](https://github.com/wendykierp/JTransforms) 与 [JLargeArrays](https://gitlab.com/ICM-VisLab/JLargeArrays) | 3.1、1.5 | `JTransforms-3.1.jar`、`JLargeArrays-1.5.jar` | BSD-2-Clause（[JTransforms](licenses/auto-generation/JTransforms-BSD.txt)、[JLargeArrays](licenses/auto-generation/JLargeArrays-BSD.txt)） |
-| [Apache Commons Math](https://commons.apache.org/proper/commons-math/) | 3.5 | `commons-math3-3.5.jar` | Apache-2.0 |
+| [JTransforms](https://github.com/wendykierp/JTransforms) 与 [JLargeArrays](https://gitlab.com/ICM-VisLab/JLargeArrays) | 3.1、1.5 | `JTransforms-3.1.jar`（仅一维单精度 FFT 和工具类）、`JLargeArrays-1.5.jar` | BSD-2-Clause（[JTransforms](licenses/auto-generation/JTransforms-BSD.txt)、[JLargeArrays](licenses/auto-generation/JLargeArrays-BSD.txt)） |
+| [Apache Commons Math](https://commons.apache.org/proper/commons-math/) | 3.5 | `commons-math3-3.5.jar`（仅工具类、异常及相关资源） | Apache-2.0 |
 
 [Apache License 2.0 原文](licenses/Apache-2.0.txt)和 [kotlinx.serialization 的 NOTICE](licenses/kotlinx-serialization-NOTICE.txt)随包提供。各依赖 JAR 保留上游已包含的声明。OpenCC4J 的字典包含 [OpenCC](https://github.com/BYVoid/OpenCC) 的原始数据，适用同一 Apache 许可证。
 

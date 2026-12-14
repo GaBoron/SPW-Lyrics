@@ -4,6 +4,7 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtException
 import ai.onnxruntime.OrtHardwareDevice
+import ai.onnxruntime.OrtProvider
 import ai.onnxruntime.OrtSession
 import java.nio.FloatBuffer
 import java.nio.file.Path
@@ -14,19 +15,35 @@ import kotlin.math.sqrt
 /** An invocation owns its native session. Only the ONNX environment is process-wide. */
 internal class AcousticSession(private val path: Path, private val job: GenerationJob) : AutoCloseable {
     private val environment = OrtEnvironment.getEnvironment().apply { setTelemetry(false) }
-    private var provider = if (!job.preferGpu) null else try {
+    private var fallback = "未找到 DirectML 显卡"
+    private val devices = if (!job.preferGpu) emptyList() else try {
+        if (System.getProperty("os.name").startsWith("Windows") &&
+            OrtProvider.DIRECT_ML !in OrtEnvironment.getAvailableProviders()
+        ) {
+            // A hot plugin update cannot unload a CPU-only runtime already bound by Windows.
+            fallback = "ONNX ${environment.version} 未加载 DirectML，请完全退出并重启 SPW"
+        }
         environment.epDevices.filter {
             it.epName == "DmlExecutionProvider" && it.device.type == OrtHardwareDevice.OrtHardwareDeviceType.GPU
-        }.minByOrNull { it.device.metadata["DxgiHighPerformanceIndex"]?.toIntOrNull() ?: Int.MAX_VALUE }
-    } catch (_: OrtException) {
-        null
-    }
-    private var model = try {
-        open()
+        }.sortedBy { it.device.metadata["DxgiHighPerformanceIndex"]?.toIntOrNull() ?: Int.MAX_VALUE }
     } catch (error: OrtException) {
-        if (provider == null) throw error
-        provider = null
-        open()
+        fallback = "GPU 枚举失败 · ${error.code}"
+        emptyList()
+    }
+    private var deviceIndex = 0
+    private val provider get() = devices.getOrNull(deviceIndex)
+    private var model = openNext()
+
+    private fun openNext(): Model {
+        while (true) {
+            try {
+                return open()
+            } catch (error: OrtException) {
+                if (provider == null) throw error
+                fallback = "GPU 初始化失败 · ${error.code}"
+                deviceIndex++
+            }
+        }
     }
 
     // ONNX Runtime requires SessionOptions (including provider state) to outlive its session.
@@ -56,7 +73,7 @@ internal class AcousticSession(private val path: Path, private val job: Generati
             }
             val device = when {
                 gpu != null -> "GPU · DirectML · ${gpu.device.metadata["Description"] ?: gpu.device.vendor}"
-                job.preferGpu -> "CPU（GPU 不可用）"
+                job.preferGpu -> "CPU（$fallback）"
                 else -> "CPU"
             }
             val session = environment.createSession(path.toAbsolutePath().toString(), options)
@@ -71,20 +88,25 @@ internal class AcousticSession(private val path: Path, private val job: Generati
     fun <T> predict(samples: FloatBuffer, shape: LongArray, read: (OnnxTensor) -> T): T {
         job.checkActive()
         return OnnxTensor.createTensor(environment, samples, shape).use { tensor ->
-            val result = try {
-                run(tensor)
+            runWithFallback(tensor).use {
+                job.checkActive()
+                read(it[0] as OnnxTensor)
+            }
+        }
+    }
+
+    private fun runWithFallback(tensor: OnnxTensor): OrtSession.Result {
+        while (true) {
+            try {
+                return run(tensor)
             } catch (error: OrtException) {
                 job.checkActive()
                 if (provider == null) throw error
-                provider = null
+                fallback = "GPU 推理失败 · ${error.code}"
+                deviceIndex++
                 val previous = model
-                model = open()
+                model = openNext()
                 previous.close()
-                run(tensor)
-            }
-            result.use {
-                job.checkActive()
-                read(it[0] as OnnxTensor)
             }
         }
     }

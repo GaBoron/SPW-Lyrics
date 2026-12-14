@@ -8,7 +8,6 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 import java.util.HexFormat
-import javax.net.ssl.HttpsURLConnection
 
 /** Pin both revision and digest. Inference has no downloader and cannot silently switch models. */
 internal enum class GenerationModel(
@@ -39,10 +38,12 @@ internal enum class GenerationModel(
         return Files.isRegularFile(file, NOFOLLOW_LINKS) && Files.size(file) == size
     }
 
-    fun verify(directory: Path, job: GenerationJob): Boolean {
-        if (!installedAt(directory)) return false
+    fun verify(directory: Path, job: GenerationJob): Boolean =
+        installedAt(directory) && verifyFile(directory.resolve(nameOnDisk), job)
+
+    private fun verifyFile(file: Path, job: GenerationJob): Boolean {
         val digest = MessageDigest.getInstance("SHA-256")
-        Files.newInputStream(directory.resolve(nameOnDisk)).buffered().use { input ->
+        Files.newInputStream(file).buffered().use { input ->
             val buffer = ByteArray(128 * 1024)
             while (true) {
                 job.checkActive()
@@ -76,48 +77,14 @@ internal enum class GenerationModel(
     private fun download(directory: Path, job: GenerationJob, host: String, progress: (String) -> Unit) {
         val destination = directory.resolve(nameOnDisk)
         val pending = Files.createTempFile(directory, "model-", ".pending")
-        val connection = URI("https://$host/$source").toURL().openConnection() as HttpsURLConnection
-        connection.connectTimeout = 20_000
-        connection.readTimeout = 45_000
         try {
-            job.withCancellation(connection::disconnect) {
-                progress("正在连接 $host · $label…")
-                check(connection.responseCode == 200) { "$label 下载失败（HTTP ${connection.responseCode}）。" }
-                val digest = MessageDigest.getInstance("SHA-256")
-                var received = 0L
-                var lastBytes = 0L
-                var lastTick = System.nanoTime()
-                connection.inputStream.use { input ->
-                    Files.newOutputStream(pending).use { output ->
-                        val buffer = ByteArray(128 * 1024)
-                        while (true) {
-                            job.checkActive()
-                            val count = input.read(buffer)
-                            if (count == -1) break
-                            received += count
-                            check(received <= size) { "$label 大小异常。" }
-                            digest.update(buffer, 0, count)
-                            output.write(buffer, 0, count)
-                            val now = System.nanoTime()
-                            val elapsed = now - lastTick
-                            if (elapsed >= 250_000_000 || received == size) {
-                                val rate = (received - lastBytes) * 1e9 / elapsed.coerceAtLeast(1)
-                                progress("$host · $label · ${received * 100 / size}% · " +
-                                    "${byteSize(received)} / ${byteSize(size)} · ${byteSize(rate.toLong())}/s")
-                                lastTick = now
-                                lastBytes = received
-                            }
-                        }
-                    }
-                }
-                check(received == size && HexFormat.of().formatHex(digest.digest()) == sha256) {
-                    "$label 校验失败，请重新准备。"
-                }
-                job.checkActive()
-                Files.move(pending, destination, ATOMIC_MOVE, REPLACE_EXISTING)
-            }
+            ModelDownload(URI("https://$host/$source").toURL(), this, job, progress).save(pending)
+            job.checkActive()
+            progress("正在校验 $label…")
+            check(Files.size(pending) == size && verifyFile(pending, job)) { "$label 校验失败，请重新准备。" }
+            job.checkActive()
+            Files.move(pending, destination, ATOMIC_MOVE, REPLACE_EXISTING)
         } finally {
-            connection.disconnect()
             Files.deleteIfExists(pending)
         }
     }

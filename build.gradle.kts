@@ -55,11 +55,37 @@ val desktopOnnx = tasks.register<Jar>("desktopOnnx") {
     }
 }
 
+// Vocal separation only uses a one-dimensional float FFT. Preserve upstream metadata
+// and licenses while excluding the unrelated transform and numerical packages.
+fun slimRuntime(name: String, coordinate: String, vararg patterns: String) {
+    val distribution = configurations.create("${name}Distribution") {
+        isCanBeConsumed = false
+        isTransitive = false
+    }
+    dependencies.add(distribution.name, coordinate)
+    val archive = tasks.register<Jar>("desktop$name") {
+        val (_, module, revision) = coordinate.split(':')
+        archiveFileName.set("$module-$revision.jar")
+        destinationDirectory.set(layout.buildDirectory.dir("inference"))
+        from(distribution.elements.map { zipTree(it.single().asFile) }) {
+            includeEmptyDirs = false
+            include("META-INF/**", *patterns)
+        }
+    }
+    dependencies.add("implementation", files(archive))
+}
+
+slimRuntime("Fft", "com.github.wendykierp:JTransforms:3.1",
+    "org/jtransforms/fft/FloatFFT_1D*.class", "org/jtransforms/utils/**")
+slimRuntime("FastMath", "org.apache.commons:commons-math3:3.5",
+    "org/apache/commons/math3/util/**", "org/apache/commons/math3/exception/**",
+    "assets/org/apache/commons/math3/exception/**")
+
 dependencies {
     directMlDistribution("nuget:microsoft.ml.onnxruntime.directml:$directMlVersion@nupkg")
     onnxDistribution("com.microsoft.onnxruntime:onnxruntime:$onnxVersion")
     implementation(files(desktopOnnx))
-    implementation("com.github.wendykierp:JTransforms:3.1")
+    implementation("pl.edu.icm:JLargeArrays:1.5") { isTransitive = false }
     compileOnly(kotlin("stdlib"))
     compileOnly("com.github.Moriafly.spw-workshop-api:spw-workshop-api:0.1.0-dev24") {
         isTransitive = false
