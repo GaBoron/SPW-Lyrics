@@ -45,12 +45,26 @@ internal class BatchAlignmentCoordinator(
         Thread(r, "spw-lt-batch").apply { isDaemon = true }
     }
     private val stateLock = Any()
+    private val persistLock = Any()
 
     private var disposed = false
     private var initializedFromDisk = false
     private var activeRunCancel: AtomicBoolean? = null
     private var snapshot = BatchCoordinatorSnapshot()
     private val sourceOverrides = LinkedHashMap<String, String>()
+
+    // 在 stateLock 内撤销旧任务的写权限，不等待阻塞中的 HTTP 请求返回。
+    private fun stopRunLocked() {
+        activeRunCancel?.set(true)
+        activeRunCancel = null
+        snapshot = snapshot.copy(
+            isRunning = false,
+            activeTrackKey = null,
+            activeStageText = "",
+            activeProgressPct = 0,
+            modelDownload = ModelDownloadStatus()
+        )
+    }
 
     fun currentSnapshot(): BatchCoordinatorSnapshot = synchronized(stateLock) { snapshot }
 
@@ -77,7 +91,7 @@ internal class BatchAlignmentCoordinator(
             snapshot = snapshot.copy(autoSaveHighConfidence = enabled)
             updated = snapshot
         }
-        if (persist) persistSnapshot(updated)
+        if (persist) persistCurrent()
         onSnapshotChanged(updated)
     }
 
@@ -93,13 +107,11 @@ internal class BatchAlignmentCoordinator(
         val writableTracks = tracks.filter { it.isLocalWritable }
         if (writableTracks.isEmpty()) return
 
-        val cancelPrev: AtomicBoolean?
         val updated: BatchCoordinatorSnapshot
         val now = System.currentTimeMillis()
         synchronized(stateLock) {
             if (disposed) return
-            cancelPrev = activeRunCancel
-            activeRunCancel = null
+            stopRunLocked()
 
             sourceTextOverrideByTrackKey.forEach { (k, v) ->
                 if (v.isNotBlank()) sourceOverrides[k] = v
@@ -109,7 +121,9 @@ internal class BatchAlignmentCoordinator(
                 ?: "batch-$now"
             val itemMap = LinkedHashMap<String, BatchTrackItem>(snapshot.items.size + writableTracks.size)
             for (existing in snapshot.items) {
-                itemMap[existing.trackKey] = existing
+                itemMap[existing.trackKey] = if (existing.status == BatchItemStatus.RUNNING) {
+                    existing.copy(status = BatchItemStatus.QUEUED, stageText = "排队中", progressPct = 0)
+                } else existing
             }
             for (tr in writableTracks) {
                 val key = PathRules.normalizePathKey(tr.track.rawPath)
@@ -135,8 +149,7 @@ internal class BatchAlignmentCoordinator(
             )
             updated = snapshot
         }
-        cancelPrev?.set(true)
-        persistSnapshot(updated)
+        persistCurrent()
         onSnapshotChanged(updated)
         launchWorkerLoop(settingsProvider, exportOptionProvider, retrievalOrderProvider, ensureWorkerReady)
     }
@@ -162,10 +175,9 @@ internal class BatchAlignmentCoordinator(
     }
 
     fun pause() {
-        val token: AtomicBoolean?
         val updated: BatchCoordinatorSnapshot
         synchronized(stateLock) {
-            token = activeRunCancel
+            stopRunLocked()
             val pausedItems = snapshot.items.map { item ->
                 if (item.status == BatchItemStatus.RUNNING) {
                     item.copy(status = BatchItemStatus.QUEUED, stageText = "已暂停，等待继续", progressPct = 0)
@@ -173,26 +185,17 @@ internal class BatchAlignmentCoordinator(
                     item
                 }
             }
-            snapshot = snapshot.copy(
-                items = pausedItems,
-                isRunning = false,
-                isPaused = true,
-                activeTrackKey = null,
-                activeStageText = "",
-                activeProgressPct = 0
-            )
+            snapshot = snapshot.copy(items = pausedItems, isPaused = true)
             updated = snapshot
         }
-        token?.set(true)
-        persistSnapshot(updated)
+        persistCurrent()
         onSnapshotChanged(updated)
     }
 
     fun cancelAll() {
-        val token: AtomicBoolean?
         val updated: BatchCoordinatorSnapshot
         synchronized(stateLock) {
-            token = activeRunCancel
+            stopRunLocked()
             val nextItems = snapshot.items.map { item ->
                 if (item.status == BatchItemStatus.QUEUED || item.status == BatchItemStatus.RUNNING) {
                     item.copy(status = BatchItemStatus.CANCELLED, stageText = "已取消", progressPct = 0)
@@ -200,26 +203,17 @@ internal class BatchAlignmentCoordinator(
                     item
                 }
             }
-            snapshot = snapshot.copy(
-                items = nextItems,
-                isRunning = false,
-                isPaused = false,
-                activeTrackKey = null,
-                activeStageText = "",
-                activeProgressPct = 0
-            )
+            snapshot = snapshot.copy(items = nextItems, isPaused = false)
             updated = snapshot
         }
-        token?.set(true)
-        persistSnapshot(updated)
+        persistCurrent()
         onSnapshotChanged(updated)
     }
 
     fun clearAll() {
-        val token: AtomicBoolean?
         val updated: BatchCoordinatorSnapshot
         synchronized(stateLock) {
-            token = activeRunCancel
+            stopRunLocked()
             sourceOverrides.clear()
             snapshot = BatchCoordinatorSnapshot(
                 batchId = "",
@@ -227,8 +221,7 @@ internal class BatchAlignmentCoordinator(
             )
             updated = snapshot
         }
-        token?.set(true)
-        persistSnapshot(updated)
+        persistCurrent()
         onSnapshotChanged(updated)
     }
 
@@ -260,7 +253,7 @@ internal class BatchAlignmentCoordinator(
             updated = snapshot
             isRunningNow = snapshot.isRunning
         }
-        persistSnapshot(updated)
+        persistCurrent()
         onSnapshotChanged(updated)
         if (!isRunningNow) {
             launchWorkerLoop(settingsProvider, exportOptionProvider, retrievalOrderProvider, ensureWorkerReady)
@@ -430,7 +423,7 @@ internal class BatchAlignmentCoordinator(
             snapshot = snapshot.copy(items = next)
             emitted = snapshot
         }
-        persistSnapshot(emitted)
+        persistCurrent()
         onSnapshotChanged(emitted)
     }
 
@@ -442,7 +435,7 @@ internal class BatchAlignmentCoordinator(
     ) {
         val runToken = AtomicBoolean(false)
         synchronized(stateLock) {
-            if (disposed || snapshot.isRunning) return
+            if (disposed || snapshot.isRunning || snapshot.isPaused || !snapshot.hasResumableWork) return
             activeRunCancel = runToken
             snapshot = snapshot.copy(isRunning = true, isPaused = false)
         }
@@ -450,22 +443,22 @@ internal class BatchAlignmentCoordinator(
 
         executor.execute {
             try {
-                while (!runToken.get() && !isDisposed()) {
+                while (!runToken.get()) {
                     val nextItem = synchronized(stateLock) {
                         snapshot.items.firstOrNull { it.status == BatchItemStatus.QUEUED }
                     } ?: break
 
                     val health = workerClient.checkHealth()
+                    if (runToken.get()) break
                     if (!health.online) {
-                        updateActiveProgress(nextItem.trackKey, "唤醒对齐引擎", 0)
+                        updateActiveProgress(runToken, nextItem.trackKey, "唤醒对齐引擎", 0)
                         val started = ensureWorkerReady { hint ->
-                            if (!runToken.get() && !isDisposed()) {
-                                updateActiveProgress(nextItem.trackKey, hint, 0)
-                            }
+                            updateActiveProgress(runToken, nextItem.trackKey, hint, 0)
                         }
+                        if (runToken.get()) break
                         if (started.isFailure) {
                             val errMsg = started.exceptionOrNull()?.message ?: "引擎启动失败"
-                            updateItem(nextItem.trackKey) {
+                            updateItem(nextItem.trackKey, runToken) {
                                 it.copy(
                                     status = BatchItemStatus.FAILED,
                                     stageText = "引擎启动失败",
@@ -479,10 +472,10 @@ internal class BatchAlignmentCoordinator(
                         }
                     }
 
-                    updateItem(nextItem.trackKey) {
+                    updateItem(nextItem.trackKey, runToken) {
                         it.copy(status = BatchItemStatus.RUNNING, stageText = "读取源歌词", progressPct = 2)
                     }
-                    updateActiveProgress(nextItem.trackKey, "读取源歌词", 2)
+                    updateActiveProgress(runToken, nextItem.trackKey, "读取源歌词", 2)
 
                     val overrideText = synchronized(stateLock) { sourceOverrides[nextItem.trackKey] }
                     val sourceText = overrideText ?: runCatching {
@@ -490,7 +483,7 @@ internal class BatchAlignmentCoordinator(
                     }.getOrNull()
 
                     if (sourceText.isNullOrBlank()) {
-                        updateItem(nextItem.trackKey) {
+                        updateItem(nextItem.trackKey, runToken) {
                             it.copy(
                                 status = BatchItemStatus.FAILED,
                                 stageText = "无可用源歌词",
@@ -504,7 +497,7 @@ internal class BatchAlignmentCoordinator(
 
                     val parsed = LyricsClassifier.parseLineSyncedToIr(sourceText)
                     if (parsed.lines.isEmpty()) {
-                        updateItem(nextItem.trackKey) {
+                        updateItem(nextItem.trackKey, runToken) {
                             it.copy(
                                 status = BatchItemStatus.FAILED,
                                 stageText = "格式无效",
@@ -517,6 +510,7 @@ internal class BatchAlignmentCoordinator(
                     }
 
                     val settings = settingsProvider()
+                    if (runToken.get()) break
                     val alignedRes = workerClient.alignBlocking(
                         audioPath = nextItem.audioPath,
                         document = parsed,
@@ -525,31 +519,21 @@ internal class BatchAlignmentCoordinator(
                         modelVariant = settings.modelVariant,
                         cancelFlag = runToken,
                         onProgress = { prog ->
-                            if (!runToken.get() && !isDisposed()) {
+                            if (!runToken.get()) {
                                 val label = prog.stageDisplayName()
-                                updateActiveProgress(nextItem.trackKey, label, prog.progress, prog.modelDownload)
-                                updateItem(nextItem.trackKey) {
+                                updateActiveProgress(runToken, nextItem.trackKey, label, prog.progress, prog.modelDownload)
+                                updateItem(nextItem.trackKey, runToken) {
                                     it.copy(stageText = label, progressPct = prog.progress)
                                 }
                             }
                         }
                     )
 
-                    if (runToken.get() || isDisposed()) {
-                        updateItem(nextItem.trackKey) {
-                            val paused = currentSnapshot().isPaused
-                            it.copy(
-                                status = if (paused) BatchItemStatus.QUEUED else BatchItemStatus.CANCELLED,
-                                stageText = if (paused) "已暂停" else "已取消",
-                                progressPct = 0
-                            )
-                        }
-                        persistCurrent()
-                        break
-                    }
+                    // pause/cancelAll 已在撤销 token 时完成排队或取消，不能再改动后继批次。
+                    if (runToken.get()) break
 
                     val alignedDoc = alignedRes.getOrElse { err ->
-                        updateItem(nextItem.trackKey) {
+                        updateItem(nextItem.trackKey, runToken) {
                             it.copy(
                                 status = BatchItemStatus.FAILED,
                                 stageText = "对齐失败",
@@ -571,12 +555,15 @@ internal class BatchAlignmentCoordinator(
                         document = alignedDoc,
                         userOffsetMs = 0L
                     )
+                    if (runToken.get()) break
                     draftStore.save(draft)
+                    if (runToken.get()) break
 
                     val snapNow = currentSnapshot()
                     val shouldAutoSave = snapNow.autoSaveHighConfidence && alignedDoc.overallConfidence >= 85f
                     if (shouldAutoSave) {
                         val format = exportOptionProvider().resolveFormat(nextItem.effectiveOrigin)
+                        if (runToken.get()) break
                         val saveRes = saveService.saveAlignedTrack(
                             audioPath = Path.of(nextItem.audioPath),
                             alignedDoc = alignedDoc,
@@ -586,7 +573,7 @@ internal class BatchAlignmentCoordinator(
                         )
                         saveRes.fold(
                             onSuccess = { out ->
-                                updateItem(nextItem.trackKey) {
+                                updateItem(nextItem.trackKey, runToken) {
                                     it.copy(
                                         status = if (out.deferred) BatchItemStatus.DEFERRED_SAVE else BatchItemStatus.SAVED,
                                         stageText = if (out.deferred) "待切歌提交" else "已自动保存",
@@ -600,10 +587,10 @@ internal class BatchAlignmentCoordinator(
                                         updatedAtMs = System.currentTimeMillis()
                                     )
                                 }
-                                if (!out.deferred) onTrackSaved(nextItem.trackKey)
+                                if (!out.deferred && !runToken.get()) onTrackSaved(nextItem.trackKey)
                             },
                             onFailure = { err ->
-                                updateItem(nextItem.trackKey) {
+                                updateItem(nextItem.trackKey, runToken) {
                                     it.copy(
                                         status = BatchItemStatus.DRAFT_READY,
                                         stageText = "草稿就绪（保存失败）",
@@ -617,7 +604,7 @@ internal class BatchAlignmentCoordinator(
                             }
                         )
                     } else {
-                        updateItem(nextItem.trackKey) {
+                        updateItem(nextItem.trackKey, runToken) {
                             it.copy(
                                 status = BatchItemStatus.DRAFT_READY,
                                 stageText = "草稿待复核",
@@ -632,20 +619,15 @@ internal class BatchAlignmentCoordinator(
                     persistCurrent()
                 }
             } finally {
-                val finishedSnap: BatchCoordinatorSnapshot
-                synchronized(stateLock) {
-                    if (activeRunCancel === runToken) activeRunCancel = null
-                    snapshot = snapshot.copy(
-                        isRunning = false,
-                        activeTrackKey = null,
-                        activeStageText = "",
-                        activeProgressPct = 0,
-                        modelDownload = ModelDownloadStatus()
-                    )
-                    finishedSnap = snapshot
+                val ownsRun = synchronized(stateLock) {
+                    val current = activeRunCancel === runToken
+                    if (current) stopRunLocked()
+                    current
                 }
-                persistSnapshot(finishedSnap)
-                onSnapshotChanged(finishedSnap)
+                if (ownsRun) {
+                    persistCurrent()
+                    onSnapshotChanged(currentSnapshot())
+                }
             }
         }
     }
@@ -674,6 +656,7 @@ internal class BatchAlignmentCoordinator(
     }
 
     private fun updateActiveProgress(
+        runToken: AtomicBoolean,
         trackKey: String,
         stageText: String,
         pct: Int,
@@ -681,7 +664,7 @@ internal class BatchAlignmentCoordinator(
     ) {
         val emitted: BatchCoordinatorSnapshot
         synchronized(stateLock) {
-            if (disposed) return
+            if (disposed || activeRunCancel !== runToken) return
             snapshot = snapshot.copy(
                 activeTrackKey = trackKey,
                 activeStageText = stageText,
@@ -693,10 +676,14 @@ internal class BatchAlignmentCoordinator(
         onSnapshotChanged(emitted)
     }
 
-    private fun updateItem(trackKey: String, transform: (BatchTrackItem) -> BatchTrackItem) {
+    private fun updateItem(
+        trackKey: String,
+        runToken: AtomicBoolean? = null,
+        transform: (BatchTrackItem) -> BatchTrackItem
+    ) {
         val emitted: BatchCoordinatorSnapshot
         synchronized(stateLock) {
-            if (disposed) return
+            if (disposed || (runToken != null && activeRunCancel !== runToken)) return
             val next = snapshot.items.map { if (it.trackKey == trackKey) transform(it) else it }
             snapshot = snapshot.copy(items = next)
             emitted = snapshot
@@ -704,33 +691,26 @@ internal class BatchAlignmentCoordinator(
         onSnapshotChanged(emitted)
     }
 
+    // 按写入顺序读取最新快照，避免旧循环在暂停或续跑后覆盖磁盘队列。
     private fun persistCurrent() {
-        persistSnapshot(currentSnapshot())
+        synchronized(persistLock) {
+            val snap = currentSnapshot()
+            jobStore.save(snap.batchId, snap.autoSaveHighConfidence, snap.items)
+                .onFailure { TimingLog.warn("保存批处理队列进度失败", it) }
+        }
     }
-
-    private fun persistSnapshot(snap: BatchCoordinatorSnapshot) {
-        jobStore.save(snap.batchId, snap.autoSaveHighConfidence, snap.items)
-            .onFailure { TimingLog.warn("保存批处理队列进度失败", it) }
-    }
-
-    private fun isDisposed(): Boolean = synchronized(stateLock) { disposed }
 
     fun dispose() {
-        val token: AtomicBoolean?
-        val toPersist: BatchCoordinatorSnapshot
         synchronized(stateLock) {
             if (disposed) return
             disposed = true
-            token = activeRunCancel
-            activeRunCancel = null
+            stopRunLocked()
             val normalized = snapshot.items.map {
                 if (it.status == BatchItemStatus.RUNNING) it.copy(status = BatchItemStatus.QUEUED, stageText = "等待续跑") else it
             }
             snapshot = snapshot.copy(items = normalized, isRunning = false)
-            toPersist = snapshot
         }
-        token?.set(true)
-        persistSnapshot(toPersist)
+        persistCurrent()
         executor.shutdownNow()
         runCatching { executor.awaitTermination(1, TimeUnit.SECONDS) }
     }

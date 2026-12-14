@@ -189,7 +189,7 @@ class Stage3ServicesTest {
     }
 
     @Test
-    fun `batch coordinator executes queue, pauses or saves drafts, and flushes deferred commit`() {
+    fun `pause and immediate resume during polling keeps both tracks and flushes the deferred commit`() {
         val dir = testScratchDir("batch-coord")
         val audio1 = dir.resolve("song1.flac")
         val audio2 = dir.resolve("song2.flac")
@@ -214,6 +214,10 @@ class Stage3ServicesTest {
         )
 
         val running = AtomicBoolean(true)
+        val firstPoll = CountDownLatch(1)
+        val releaseFirstPoll = CountDownLatch(1)
+        val resumedPoll = CountDownLatch(1)
+        val releaseResumedPoll = CountDownLatch(1)
         val stubThread = Thread {
             var taskSeq = 0
             while (running.get()) {
@@ -238,8 +242,16 @@ class Stage3ServicesTest {
                             taskSeq++
                             """{"taskId":"t$taskSeq","status":"queued","stage":"queued","progress":0}"""
                         }
-                        requestLine.startsWith("GET /tasks/") ->
+                        requestLine.startsWith("GET /tasks/") -> {
+                            if (taskSeq == 1) {
+                                firstPoll.countDown()
+                                releaseFirstPoll.await(5, TimeUnit.SECONDS)
+                            } else if (taskSeq == 2) {
+                                resumedPoll.countDown()
+                                releaseResumedPoll.await(5, TimeUnit.SECONDS)
+                            }
                             """{"taskId":"t","status":"done","stage":"done","progress":100,"overallConfidence":93.0,"engineInfo":"Stub (CPU)","document":{"headers":{},"lines":[{"startMs":1000,"endMs":1800,"cells":[{"startMs":1000,"endMs":1400,"text":"逐"},{"startMs":1400,"endMs":1800,"text":"字"}],"translations":[],"romanizations":[],"confidence":93.0,"isMetadataLine":false}],"overallConfidence":93.0,"engineInfo":"Stub (CPU)"}}"""
+                        }
                         else -> """{"error":"not found"}"""
                     }
                     val bytes = body.toByteArray(StandardCharsets.UTF_8)
@@ -309,6 +321,23 @@ class Stage3ServicesTest {
                 retrievalOrderProvider = { listOf(LyricsOrigin.SPL, LyricsOrigin.LRC, LyricsOrigin.EMBEDDED) },
                 ensureWorkerReady = { Result.success(WorkerHealth(online = true, device = "CPU")) }
             )
+            // Hold the original HTTP response until the replacement run owns the queue.
+            assertTrue(firstPoll.await(5, TimeUnit.SECONDS))
+            coordinator.pause()
+            assertTrue(coordinator.currentSnapshot().items.all { it.status == BatchItemStatus.QUEUED })
+            coordinator.resume(
+                settingsProvider = { AlignmentSettings() },
+                exportOptionProvider = { ExportFormatOption.EMBEDDED_SPL },
+                retrievalOrderProvider = { listOf(LyricsOrigin.SPL, LyricsOrigin.LRC, LyricsOrigin.EMBEDDED) },
+                ensureWorkerReady = { Result.success(WorkerHealth(online = true, device = "CPU")) }
+            )
+            releaseFirstPoll.countDown()
+            assertTrue(resumedPoll.await(5, TimeUnit.SECONDS))
+            val resumed = coordinator.currentSnapshot()
+            assertTrue(resumed.isRunning)
+            assertEquals(BatchItemStatus.RUNNING, resumed.items[0].status)
+            assertEquals(BatchItemStatus.QUEUED, resumed.items[1].status)
+            releaseResumedPoll.countDown()
             assertTrue(doneLatch.await(8, TimeUnit.SECONDS))
 
             // Adjust offset on song1 draft
@@ -340,6 +369,8 @@ class Stage3ServicesTest {
             assertEquals(BatchItemStatus.SAVED, coordinator.currentSnapshot().items.first { it.trackKey == key2 }.status)
             assertTrue(embeddedMap[audio2.toString()]?.contains("逐") == true)
         } finally {
+            releaseFirstPoll.countDown()
+            releaseResumedPoll.countDown()
             coordinator.dispose()
             running.set(false)
             runCatching { server.close() }
