@@ -51,3 +51,11 @@ Jaudiotagger 以未经修改的独立 JAR 发行。可获取 [v3.0.1 源码和�
 | [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_Database/License) 与 [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive) | 曲目元数据及关联封面。 |
 
 来源使用方式和选择顺序见[使用说明](https://github.com/GaBoron/SPW-Lyrics/blob/main/docs/使用说明.md#自动加载)。
+
+## 自动生成歌词
+
+- 自动对齐功能基于 [Justmeowmeow 的贡献](https://github.com/GaBoron/SPW-Lyrics/pull/30)。随包附带 [MIT 许可与版权声明](licenses/auto-generation/Justmeowmeow-MIT.txt)。
+- [MMS 300M Forced Aligner ONNX](https://huggingface.co/onnx-community/mms-300m-1130-forced-aligner-ONNX) 的模型许可为 CC BY-NC 4.0。模型权重不随插件分发，由用户主动准备引擎时下载，许可独立于此插件。
+
+- 可选人声分离权重 [Kim Vocal 2](https://huggingface.co/Derur/UVR-models) 不随插件分发。启用前请确认模型来源和许可适用于你的用途。
+- HubertFA 的解码算法改编自 [wolfgitpr/HubertFA](https://github.com/wolfgitpr/HubertFA)，按 Apache License 2.0 分发；模型及词典须另行准备，不随插件分发。

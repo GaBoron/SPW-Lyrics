@@ -300,7 +300,7 @@ private class PluginRuntimeSession : AutoCloseable {
             root.resolve("自动生成歌词"),
             currentTrack = ::currentQuery,
             library = libraryTracks::load,
-            engine = GenerationEngine(root.resolve("自动生成歌词").resolve("引擎")),
+            engine = GenerationEngine(root.resolve("自动生成歌词").resolve("引擎"), ffmpeg = ffmpeg),
             afterSaved = { query, embedded, sidecar ->
                 if (!closed) {
                     localTtmlLyrics.invalidate(query.path)
