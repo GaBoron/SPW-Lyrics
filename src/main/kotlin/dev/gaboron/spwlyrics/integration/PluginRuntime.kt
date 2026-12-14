@@ -297,7 +297,7 @@ private class PluginRuntimeSession : AutoCloseable {
             override fun claimSponsorTutorial(kind: TutorialKind) = uiState.claimSponsorTutorial(kind.storageKey)
         }
         val generation = GenerationController(
-            root.resolve("自动生成歌词"),
+            root,
             currentTrack = ::currentQuery,
             library = libraryTracks::load,
             engine = GenerationEngine(root.resolve("自动生成歌词").resolve("引擎"), ffmpeg = ffmpeg),
