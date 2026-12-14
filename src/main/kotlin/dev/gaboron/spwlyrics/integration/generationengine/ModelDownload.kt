@@ -25,14 +25,15 @@ internal class ModelDownload(
 ) {
     fun save(path: Path) {
         progress("正在连接 ${url.host} · ${model.label}…")
-        if (model.size >= 8L * 1024 * 1024) {
+        if (model.size < 8L * 1024 * 1024) return transfer(path, 1)
+        for (parts in listOf(64, 16, 4)) {
             try {
-                transfer(path, 4)
+                transfer(path, parts)
                 return
             } catch (failure: ExecutionException) {
                 job.checkActive()
                 if (failure.cause !is IOException) throw failure
-                progress("分段下载失败，正在切换到单路下载…")
+                progress("${parts} 路下载失败，正在切换到 ${parts / 4} 路…")
             }
         }
         transfer(path, 1)
