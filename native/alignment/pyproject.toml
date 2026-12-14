@@ -1,0 +1,20 @@
+[project]
+name = "spw-lyrics-worker"
+version = "0.1.0"
+description = "Local ONNX acoustic inference for SPW Lyrics"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "numpy>=1.26,<3.0",
+    "scipy>=1.13,<2.0",
+    "onnxruntime-directml>=1.20; sys_platform == 'win32'",
+    "onnxruntime>=1.20; sys_platform != 'win32'",
+    "pypinyin>=0.53",
+    "pykakasi>=2.3",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

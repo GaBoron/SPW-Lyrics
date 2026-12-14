@@ -59,6 +59,10 @@ configurations.runtimeClasspath {
 }
 
 tasks.processResources {
+    from("native/alignment") {
+        include("requirements.txt", "src/spw_lyrics_worker/*.py")
+        into("native/alignment")
+    }
     from("LICENSE", "THIRD_PARTY_NOTICES.md")
     from("licenses") { into("licenses") }
     from("native/ffmpeg") {
