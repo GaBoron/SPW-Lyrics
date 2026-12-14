@@ -32,8 +32,13 @@ internal fun processAlignment(raw: JsonObject): JsonObject {
         val nextHit = next?.get("cells")?.jsonArray?.firstOrNull()?.jsonObject?.time("startMs")
         val limit = if (nextHit != null && nextHit > anchor + 250) nextHit
             else maxOf(line.time("startMs") + 300, next?.time("startMs") ?: (line.time("endMs") + 1_200))
-        val cap = minOf(duration, maxOf(limit, previousEnd + 100, anchor + 250))
-        val timed = words.constrain(previousEnd, cap)
+        // Existing word-timed vocals are anchors, not new alignment targets. A retry's
+        // wider window must not push generated words over an untouched neighbour.
+        val start = maxOf(previousEnd, line["lowerBoundMs"]?.jsonPrimitive?.long ?: 0L)
+        val stop = minOf(duration, line["upperBoundMs"]?.jsonPrimitive?.long ?: duration)
+        require(start in 0..stop) { "已有逐字时间与待生成行重叠，请检查原歌词。" }
+        val cap = minOf(stop, maxOf(limit, start + 100, anchor + 250))
+        val timed = words.constrain(start, cap)
         for (i in timed.indices) {
             val word = timed[i]
             val until = timed.getOrNull(i + 1)?.startMs ?: cap

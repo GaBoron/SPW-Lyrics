@@ -22,6 +22,7 @@ import kotlinx.serialization.json.long
 internal object GenerationTimingChecks {
     fun run() {
         sustainAndConfidence()
+        neighbouringVocals()
         smoothAndSnap()
         ttmlProjection()
     }
@@ -64,6 +65,18 @@ internal object GenerationTimingChecks {
         val previous = repaired[0].jsonObject.getValue("endMs").jsonPrimitive.long
         val next = repaired[1].jsonObject
         check(previous <= next.getValue("startMs").jsonPrimitive.long && previous < next.getValue("endMs").jsonPrimitive.long)
+    }
+
+    private fun neighbouringVocals() {
+        val input = Json.parseToJsonElement("""
+            {"rms":"${envelope(10..279)}","onsetRms":"${envelope(10..500)}","audioDurationMs":12000,
+             "lines":[{"startMs":0,"endMs":5500,"confidence":88,"pauseAfter":[],
+                       "lowerBoundMs":1200,"upperBoundMs":3300,
+                       "cells":[{"text":"你","startMs":900,"endMs":1600},{"text":"好","startMs":2100,"endMs":3600}]}]}
+        """).jsonObject
+        val row = processAlignment(input).getValue("lines").jsonArray.single().jsonObject
+        check(row.getValue("startMs").jsonPrimitive.long == 1200L)
+        check(row.getValue("endMs").jsonPrimitive.long == 3300L)
     }
 
     private fun smoothAndSnap() {
