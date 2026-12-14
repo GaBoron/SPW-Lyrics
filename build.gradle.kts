@@ -26,7 +26,27 @@ kotlin {
     }
 }
 
+// The upstream JAR also includes symbols and native libraries for unrelated platforms.
+// Keep the JVM binding, notices and just the two desktop targets supported by the decoder.
+val onnxVersion = "1.32.0"
+val onnxDistribution = configurations.create("onnxDistribution") { isCanBeConsumed = false }
+val desktopOnnx = tasks.register<Jar>("desktopOnnx") {
+    archiveFileName.set("onnxruntime-$onnxVersion-desktop.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("onnx"))
+    from(onnxDistribution.elements.map { zipTree(it.single().asFile) }) {
+        includeEmptyDirs = false
+        include(
+            "ai/onnxruntime/**/*.class", "ai/onnxruntime/native/win-x64/*.dll",
+            "ai/onnxruntime/native/linux-x64/*.so", "META-INF/maven/**",
+            "GIT_COMMIT_ID", "Privacy.md", "ThirdPartyNotices.txt",
+        )
+    }
+}
+
 dependencies {
+    onnxDistribution("com.microsoft.onnxruntime:onnxruntime:$onnxVersion")
+    implementation(files(desktopOnnx))
+    implementation("com.github.wendykierp:JTransforms:3.1")
     compileOnly(kotlin("stdlib"))
     compileOnly("com.github.Moriafly.spw-workshop-api:spw-workshop-api:0.1.0-dev24") {
         isTransitive = false

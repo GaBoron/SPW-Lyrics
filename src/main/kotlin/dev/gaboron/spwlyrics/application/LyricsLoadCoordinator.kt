@@ -94,6 +94,7 @@ class LyricsLoadCoordinator(
         replacementPolicy: AutomaticReplacementPolicy,
         localTtml: (() -> LyricsDocument?)? = null,
         localEmbedded: (() -> LyricsDocument?)? = null,
+        localSidecar: ((String) -> LyricsDocument?)? = null,
     ): String? {
         val expectedRevision = synchronized(selectionLock) {
             if (closed) return null
@@ -112,6 +113,7 @@ class LyricsLoadCoordinator(
             if (phase == LyricsLoadPhase.BEFORE_LOCAL) {
                 val local = when {
                     override?.embedded == true -> localEmbedded?.invoke()
+                    override?.sidecarExtension != null -> localSidecar?.invoke(override.sidecarExtension)
                     override?.candidate == null -> localTtml?.invoke()
                     else -> null
                 }
@@ -238,12 +240,18 @@ class LyricsLoadCoordinator(
         return true
     }
 
-    /** Explicit lyric writes select the saved embedded text, including LRC and an empty lyric. */
-    fun savedLyrics(query: TrackQuery) {
+    /** An explicit write selects its file rather than a higher-priority, unchanged sidecar. */
+    fun savedLyrics(query: TrackQuery, sidecarExtension: String? = null) = updateSavedLyrics(query) {
+        if (sidecarExtension == null) cache.selectSavedLyrics(query) else cache.selectSavedSidecar(query, sidecarExtension)
+    }
+
+    fun restoredLocalLyrics(query: TrackQuery) = updateSavedLyrics(query) { cache.clearSavedLyrics(query) }
+
+    private fun updateSavedLyrics(query: TrackQuery, select: () -> Unit) {
         synchronized(selectionLock) {
             if (closed) return
             // A path-only record survives a later library rescan that changes title/artist tags.
-            cache.selectSavedLyrics(query)
+            select()
             tasks.cancel(query.key)
             tasks.cancel(upgradeKey(query))
             current.get()?.takeIf { it.path == query.path }?.let { active ->

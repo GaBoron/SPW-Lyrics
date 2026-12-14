@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.gaboron.spwlyrics.integration.batchui.*
 import dev.gaboron.spwlyrics.integration.composeui.*
+import dev.gaboron.spwlyrics.integration.generationui.GenerationContent
 import dev.gaboron.spwlyrics.integration.manualui.*
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataDiscardDialog
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorContent
@@ -35,6 +36,11 @@ internal fun LyricsWorkspaceContent(session: LyricsWorkspaceSession, close: () -
                         LyricsToolPage.SEARCH -> ManualTutorialPage(session)
                         LyricsToolPage.METADATA -> MetadataTutorialPage(session)
                         LyricsToolPage.BATCH -> BatchTutorialPage(session)
+                        LyricsToolPage.GENERATION -> LyricsViewport(Modifier.fillMaxSize()) {
+                            val editor = session.metadata.state
+                            GenerationContent(session.generation, !editor.busy && editor.onlineImport == null,
+                                session::editGeneratedLyrics)
+                        }
                     }
                 }
             }
@@ -50,7 +56,8 @@ internal fun LyricsWorkspaceContent(session: LyricsWorkspaceSession, close: () -
 private fun MetadataTutorialPage(session: LyricsWorkspaceSession) {
     val state = session.metadata.state
     TutorialHost(session.metadataTutorial,
-        available = session.page == LyricsToolPage.METADATA && !state.busy && state.onlineImport == null && state.pendingWrite == null && state.pendingDiscard == null,
+        available = session.page == LyricsToolPage.METADATA && !session.timingFocused &&
+            !state.busy && !state.dirty && !state.error && state.onlineImport == null && state.pendingWrite == null && state.pendingDiscard == null,
         createDemo = ::MetadataTutorialDemo) { step, demo ->
         key(demo) {
             LyricsViewport(Modifier.fillMaxSize()) {
