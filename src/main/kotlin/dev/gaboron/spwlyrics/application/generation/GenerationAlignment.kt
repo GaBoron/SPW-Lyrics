@@ -11,6 +11,7 @@ internal data class AlignmentTarget(
     val lowerBoundMs: Long = 0,
     val upperBoundMs: Long = Long.MAX_VALUE,
     val voice: String = "",
+    val explicitEnd: Boolean = true,
 )
 
 internal data class AlignmentPreview(val index: Int, val count: Int, val text: String, val words: List<LyricWord>)

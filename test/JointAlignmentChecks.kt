@@ -3,7 +3,12 @@ package dev.gaboron.spwlyrics.regression
 import dev.gaboron.spwlyrics.application.generation.AcousticMatch
 import dev.gaboron.spwlyrics.application.generation.AlignmentPreview
 import dev.gaboron.spwlyrics.application.generation.AlignmentTarget
+import dev.gaboron.spwlyrics.application.generation.GenerationSignal
 import dev.gaboron.spwlyrics.application.generation.alignJoint
+import dev.gaboron.spwlyrics.application.generation.discountUnsupportedInteriorDrift
+import dev.gaboron.spwlyrics.application.generation.learnSongPace
+import dev.gaboron.spwlyrics.application.generation.SongCandidate
+import dev.gaboron.spwlyrics.application.generation.JointAblations
 import dev.gaboron.spwlyrics.domain.LyricWord
 import java.util.concurrent.CancellationException
 
@@ -11,6 +16,11 @@ object JointAlignmentChecks {
     fun run() {
         jointPassPreservesVoiceBoundsAndAbstains()
         cancelledBeforeInference()
+        cachedRetryKeepsModelBudget()
+        learnedPaceShrinksAndIgnoresUncertainRows()
+        inferenceBudgetLeavesRowsUnchanged()
+        refinementPreservesLegalIncumbent()
+        weakWideTieDoesNotMoveAnInteriorBoundary()
     }
 
     private fun jointPassPreservesVoiceBoundsAndAbstains() {
@@ -43,6 +53,103 @@ object JointAlignmentChecks {
         check(words[0].single().endMs > words[1].single().startMs)
         check(count.getValue("lead") == 1 && count.getValue("tail") == 1 && count.getValue("missing") in 1..2)
         check(displayed.map { it.words } == words)
+    }
+
+    private fun cachedRetryKeepsModelBudget() {
+        val line = AlignmentTarget("lead", 1_000, 1_500, 900, 1_900, "v1")
+        var modelCalls = 0
+        var decodes = 0
+        val rows = alignJoint(FloatArray(40_000), listOf(line), isolated = false, checkActive = {}, progress = {},
+            prepareWindow = { _, _, text ->
+                modelCalls++
+                val decode: dev.gaboron.spwlyrics.application.generation.AlignmentWindowDecoder = { onset, _, _, _ ->
+                    decodes++
+                    if (onset != null) emptyList()
+                    else listOf(AcousticMatch(listOf(LyricWord(1_020, 1_450, text)), listOf(false), 96.0, cost = .05))
+                }
+                decode
+            }) { _, _, _, _, _, _ -> error("Unexpected fallback inference") }
+        check(modelCalls == 1 && decodes in 2..3 && rows.single().single().startMs == 1_020L)
+    }
+
+    private fun learnedPaceShrinksAndIgnoresUncertainRows() {
+        val targets = (0..24).map { i -> AlignmentTarget("a", 1_000L * i, 1_000L * i + 250, voice = "v1") }
+        val timings = targets.mapIndexed { i, target ->
+            listOf(LyricWord(target.startMs, target.startMs + if (i < 12) 150 else 56, "a"))
+        }
+        val candidates = timings.mapIndexed { i, words ->
+            listOf(SongCandidate(AcousticMatch(words, listOf(false), 98.0, listOf("a"), .08), .92,
+                if (i < 12) .9 else .3))
+        }
+        val pace = learnSongPace(targets, candidates, timings, null)
+        check(pace.tempoAt(targets.first()) in 1.15..1.50)
+        check(pace.tempoAt(targets.first().copy(voice = "v2")) in 1.10..1.40)
+        check(learnSongPace(targets, candidates, List(targets.size) { emptyList() }, null).tempoAt(targets.first()) == 1.0)
+
+        // Each gap must have two reliable endpoints on the chosen path. A rejected
+        // alternative with a different release cannot make the next phrase reliable.
+        val sample = targets.take(10)
+        val selected = timings.take(10)
+        val silence = GenerationSignal.analyze(FloatArray(10 * 16_000), isolated = true)
+        check(learnSongPace(sample, candidates.take(10), selected, silence).pausePadAt(sample.first()) > 0)
+        val disputed = sample.indices.map { i ->
+            val hit = candidates[i].single()
+            val word = selected[i].single()
+            if (i % 2 == 0) listOf(hit) else listOf(
+                hit.copy(reliability = .3),
+                hit.copy(match = hit.match.copy(words = listOf(word.copy(endMs = word.endMs + 20)))),
+            )
+        }
+        check(learnSongPace(sample, disputed, selected, silence).pausePadAt(sample.first()) == 0L)
+    }
+
+    private fun inferenceBudgetLeavesRowsUnchanged() {
+        val lines = List(48) { i ->
+            AlignmentTarget("missing", 1_000L * i + 500, 1_000L * i + 900, voice = "v1")
+        }
+        var evidenceCalls = 0
+        val result = alignJoint(FloatArray(50 * 16_000), lines, isolated = false, checkActive = {}, progress = {},
+            ablations = JointAblations(signals = false)) { _, _, _, _, _, _ ->
+            evidenceCalls++
+            emptyList()
+        }
+        check(result.size == lines.size && result.all { it.isEmpty() })
+        check(evidenceCalls in (lines.size + 1)..(lines.size + 12))
+    }
+
+    private fun refinementPreservesLegalIncumbent() {
+        val targets = listOf(AlignmentTarget("A", 1_000, 1_500), AlignmentTarget("B", 1_600, 2_000))
+        var decodes = 0
+        val words = alignJoint(FloatArray(48_000), targets, isolated = false, checkActive = {}, progress = {},
+            ablations = JointAblations(signals = false, structure = false, rhythm = false),
+            prepareWindow = { _, start, text ->
+                fun hit(a: Long, b: Long, score: Double) =
+                    AcousticMatch(listOf(LyricWord(a, b, text)), listOf(false), score * 100, cost = 1 - score)
+                val decode: dev.gaboron.spwlyrics.application.generation.AlignmentWindowDecoder = { _, _, _, _ ->
+                    when {
+                        text == "A" -> listOf(hit(1_000, 1_500, .97))
+                        start == 0L -> emptyList()
+                        decodes++ == 0 -> listOf(hit(1_600, 2_000, .52))
+                        else -> List(5) { i -> hit(1_200 + i * 20L + decodes * 3, 1_900, .65) }
+                    }
+                }
+                decode
+            })
+        check(decodes > 1 && words.map { it.single().startMs } == listOf(1_000L, 1_600L))
+    }
+
+    private fun weakWideTieDoesNotMoveAnInteriorBoundary() {
+        fun candidate(at: Long, score: Double, window: Int, agreement: Double, keep: Boolean = false): SongCandidate {
+            val words = listOf(LyricWord(100, 200, "A"), LyricWord(at, at + 200, "B"), LyricWord(2_000, 2_200, "C"))
+            return SongCandidate(AcousticMatch(words, listOf(false, false, false), 80.0), score, .65,
+                window = window, windowAgreement = agreement, incumbent = keep)
+        }
+        val base = candidate(1_400, .617, 1, .439, true)
+        val ambiguous = candidate(300, .627, 2, .418)
+        val strong = candidate(300, .710, 2, .418)
+        val corroborated = candidate(300, .627, 2, .65)
+        val scored = discountUnsupportedInteriorDrift(listOf(base, ambiguous, strong, corroborated))
+        check(scored[1].score < base.score && scored[2] == strong && scored[3] == corroborated)
     }
 
     private fun cancelledBeforeInference() {

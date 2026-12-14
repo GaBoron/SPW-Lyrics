@@ -72,6 +72,68 @@ internal object TtmlEditCodec {
         return EditableLyrics(raw, rows, TtmlVocalParts.mainAgent(xml.documentElement))
     }
 
+    fun localAgents(base: EditableLyrics): Map<Int, String> {
+        val root = TtmlXmlDocument.parse(base.raw).documentElement
+        return base.lines.filterNot { it.background }.associate { it.id to resolve(root, it.path).attribute("agent") }
+    }
+
+    internal data class PartialAlignmentBounds(val first: Long?, val last: Long?, val paragraphEnd: Long?)
+
+    /** Partial visible word timing is still a source marker, even when it cannot be edited as a word. */
+    fun partialAlignmentBounds(base: EditableLyrics): Map<Int, PartialAlignmentBounds> {
+        val xml = TtmlXmlDocument.parse(base.raw)
+        return buildMap {
+            for (row in base.lines) {
+                if (row.background) continue
+                var seen = false
+                var previousStart = -1L
+                var previousEnd = -1L
+                var first: Long? = null
+                var last: Long? = null
+                fun scan(node: Element, container: LongRange? = null) {
+                    for (child in node.elements()) {
+                        if (child.role().lowercase() in translations + romanizations + backgrounds +
+                            setOf("x-rt", "x-rt-before", "x-rt-after")) continue
+                        var enclosed = container
+                        var closingTime: Long? = null
+                        if (child.localName == "span" && child.lyricText().isNotBlank()) {
+                            val begin = child.time("begin")
+                            val end = child.endTime()
+                            require((begin == null || end == null || begin <= end) &&
+                                (container == null || (begin == null || begin in container) && (end == null || end in container))) {
+                                "第 ${row.id + 1} 行已有 TTML 时间冲突，已保留原歌词。"
+                            }
+                            // Visit starts before children and ends afterwards: nested styles
+                            // can end before their parent, but sibling markers cannot go backwards.
+                            if (begin != null) {
+                                require(begin >= previousStart) { "第 ${row.id + 1} 行已有 TTML 时间冲突，已保留原歌词。" }
+                                previousStart = begin
+                            }
+                            closingTime = end
+                            if (begin != null && end != null) enclosed = begin..end
+                            if ((begin == null || end == null) &&
+                                listOf("begin", "end", "dur").any { child.attribute(it).isNotBlank() }) {
+                                seen = true
+                                begin?.let { first = minOf(first ?: it, it); last = maxOf(last ?: it, it) }
+                                end?.let { first = minOf(first ?: it, it); last = maxOf(last ?: it, it) }
+                            }
+                        }
+                        scan(child, enclosed)
+                        if (closingTime != null) {
+                            require(closingTime >= previousEnd && closingTime >= previousStart) {
+                                "第 ${row.id + 1} 行已有 TTML 时间冲突，已保留原歌词。"
+                            }
+                            previousEnd = closingTime
+                        }
+                    }
+                }
+                val paragraph = resolve(xml.documentElement, row.path)
+                scan(paragraph)
+                if (seen) put(row.id, PartialAlignmentBounds(first, last, paragraph.endTime()))
+            }
+        }
+    }
+
     fun apply(base: EditableLyrics, edits: Map<Int, EditableLyricLine>,
         transform: (Document, Map<Int, Element>) -> Unit = { _, _ -> }): String {
         val xml = TtmlXmlDocument.parse(base.raw)
@@ -144,7 +206,7 @@ internal object TtmlEditCodec {
     private fun Element.removeLocalAttribute(name: String) {
         (0 until attributes.length).map { attributes.item(it) }.filter { it.localName == name || it.nodeName == name }.forEach { removeAttributeNode(it as org.w3c.dom.Attr) }
     }
-    private fun Element.time(name: String) = attribute(name).takeIf(String::isNotBlank)?.let {
+    private fun Element.time(name: String) = attribute(name).replace(',', '.').takeIf(String::isNotBlank)?.let {
         LyricEditTime.parse(if (it.matches(Regex("[0-9.]+"))) "${it}s" else it)
     }
     private fun Element.endTime(): Long? = time("end") ?: time("dur")?.let { duration -> time("begin")?.plus(duration) }

@@ -4,8 +4,15 @@ import dev.gaboron.spwlyrics.codec.TimingPronunciation
 import java.text.Normalizer
 
 /** A display span and its acoustic spelling. Only the spelling is ever normalized. */
-internal data class AlignmentUnit(val text: String, val reading: String) {
-    val pauseAfter = text.any { it.isWhitespace() || it in ",.?!;:…—-~，。？！；：、～" }
+internal data class AlignmentUnit(
+    val text: String,
+    val reading: String,
+    val alternate: String? = null,
+) {
+    // Leading decoration belongs to the first display span, not to the pause following it.
+    private val suffix = text.takeLastWhile { !it.isLetterOrDigit() }
+    val phraseBreak = suffix.any { it in ",.?!;:…—-~，。？！；：、～" }
+    val pauseAfter = phraseBreak || suffix.any(Char::isWhitespace)
 }
 
 internal object AlignmentPronunciation {
@@ -33,16 +40,29 @@ internal object AlignmentPronunciation {
         val units = mutableListOf<AlignmentUnit>()
         var from = 0
         var previous: String? = null
+        var alternate: String? = null
+        val auto = language.isNullOrEmpty() || language == "auto"
         for (piece in pieces) {
             val reading = piece.reading ?: readingOf(piece.text)
-            if (reading.isEmpty()) continue
+            if (reading.isEmpty()) {
+                // An unknown letter is not punctuation and cannot inherit a neighbour's timing.
+                if (piece.text.codePoints().anyMatch { Character.isLetter(it) }) return listOf(AlignmentUnit(text, ""))
+                continue
+            }
             if (previous != null) {
-                units += AlignmentUnit(text.substring(from, piece.start), previous)
+                units += AlignmentUnit(text.substring(from, piece.start), previous, alternate)
                 from = piece.start
             }
             previous = reading
+            // Kana elsewhere in the line must not force a Mandarin span into Japanese. A local
+            // alternative competes on the tensor, retaining the original dictionary boundaries.
+            alternate = if (auto && japanese && piece.reading != null && piece.text.codePoints().allMatch {
+                    Character.UnicodeScript.of(it) == Character.UnicodeScript.HAN && it in mandarin
+                }) {
+                piece.text.codePoints().toArray().joinToString("") { mandarin.getValue(it) }.takeUnless { it == reading }
+            } else null
         }
-        if (text.isNotEmpty()) units += AlignmentUnit(text.substring(from), previous.orEmpty())
+        if (text.isNotEmpty()) units += AlignmentUnit(text.substring(from), previous.orEmpty(), alternate)
         return units
     }
 

@@ -6,9 +6,23 @@ import kotlin.math.abs
 import kotlin.math.roundToLong
 
 /** Normalized evidence and its stability. Neither is a calibrated posterior. */
-internal data class SongCandidate(val match: AcousticMatch, val score: Double, val reliability: Double)
+internal data class SongCandidate(
+    val match: AcousticMatch,
+    val score: Double,
+    val reliability: Double,
+    val window: Int = 0,
+    val windowAgreement: Double? = null,
+    val incumbent: Boolean = false,
+)
 
-private fun SongCandidate.validFor(line: AlignmentTarget, duration: Long): Boolean {
+/** Reserve one beam slot for a previously feasible path during local refinement. */
+internal fun <T> List<T>.takePreserving(limit: Int, preserve: (T) -> Boolean): List<T> {
+    if (size <= limit) return this
+    val reserved = indexOfFirst(preserve)
+    return if (reserved < limit) take(limit) else take(limit - 1) + this[reserved]
+}
+
+internal fun SongCandidate.validFor(line: AlignmentTarget, duration: Long): Boolean {
     if (score !in 0.0..1.0 || reliability !in 0.0..1.0 || match.words.isEmpty()) return false
     var cursor = 0L
     var offset = 0
@@ -26,6 +40,7 @@ internal class SongTimeMap private constructor(
     private val times: LongArray,
     private val offsets: DoubleArray,
     private val duration: Long,
+    val useTimePriors: Boolean = true,
 ) {
     fun map(ms: Long): Long {
         val index = times.binarySearch(ms)
@@ -48,8 +63,10 @@ internal class SongTimeMap private constructor(
             candidates: List<List<SongCandidate>>,
             duration: Long,
             fallbackOffset: Long = 0,
+            useTimePriors: Boolean = true,
         ): SongTimeMap {
             require(targets.size == candidates.size && duration > 0)
+            if (!useTimePriors) return SongTimeMap(longArrayOf(0), doubleArrayOf(0.0), duration, false)
             // Simultaneous parts and near-duplicate decodes get one vote per source time.
             val observations = sortedMapOf<Long, MutableList<Double>>()
             for ((i, line) in targets.withIndex()) {
@@ -59,26 +76,32 @@ internal class SongTimeMap private constructor(
                 }
                 val best = row.maxByOrNull { it.score } ?: continue
                 if (best.reliability < 0.70 || best.score < 0.60) continue
+                // Single-window evidence is legitimate. A competing window which actually
+                // disagrees must not teach the time prior, even if one decode is confident.
+                if (best.windowAgreement != null && best.windowAgreement !in 0.65..1.0) continue
                 val start = best.match.words.first().startMs
                 if (row.any { best.score - it.score < 0.04 && abs(it.match.words.first().startMs - start) > 250 }) continue
                 observations.getOrPut(line.startMs) { mutableListOf() } += start.toDouble() - line.startMs
             }
-            if (observations.size < 3) return SongTimeMap(longArrayOf(0), doubleArrayOf(fallbackOffset.toDouble()), duration)
-            val x = observations.keys.toLongArray()
-            val y = observations.values.map { it.median() }
-            if (x.size < 5) return SongTimeMap(longArrayOf(x.first()), doubleArrayOf(y.median()), duration)
-
-            // Local Theil–Sen slopes around each knot use evidence from both sides. One bad
-            // timestamp cannot steer the fit; use a constant global shift on sparse songs.
-            val width = minOf(x.size, 7)
-            val fitted = DoubleArray(x.size) { i ->
-                val first = (i - width / 2).coerceIn(0, x.size - width)
-                val window = first until first + width
-                val slopes = mutableListOf<Double>()
-                for (a in window) for (b in a + 1..window.last) slopes += (y[b] - y[a]) / (x[b] - x[a])
-                val slope = slopes.median().coerceIn(-0.2, 0.2)
-                window.map { y[it] + slope * (x[i] - x[it]) }.median()
+            fun constant(shift: Double) = SongTimeMap(longArrayOf(0), doubleArrayOf(shift), duration)
+            val votes = observations.mapNotNull { (time, shifts) ->
+                val centre = shifts.median()
+                // A duet may report two incompatible onsets. Do not learn their midpoint.
+                val close = shifts.filter { abs(it - centre) <= 120 }
+                if (close.size * 2 <= shifts.size) null else Anchor(time, close.median())
             }
+            if (votes.size < 3) return constant(fallbackOffset.toDouble())
+
+            // D03/F07: remove local residual outliers before refitting, not just after
+            // interpolation. The robust scale grows with natural variation in this song.
+            val anchors = votes.filterIndexed { i, vote ->
+                val local = fitAt(votes, i)
+                abs(vote.shift - local.shift) <= maxOf(180.0, 3.5 * 1.4826 * local.mad)
+            }
+            if (anchors.size < 2) return constant(fallbackOffset.toDouble())
+            if (anchors.size < 5) return constant(anchors.map { it.shift }.median())
+            val x = LongArray(anchors.size) { anchors[it].time }
+            val fitted = DoubleArray(x.size) { fitAt(anchors, it).shift }
             // Enforce a monotone map across changes of local neighbourhood. Average
             // the two directional fits to avoid privileging the start or the end.
             val reverse = fitted.copyOf()
@@ -93,6 +116,27 @@ internal class SongTimeMap private constructor(
             return SongTimeMap(x, DoubleArray(x.size) { (fitted[it] + reverse[it]) / 2 }, duration)
         }
 
+        private data class Anchor(val time: Long, val shift: Double)
+        private data class Estimate(val shift: Double, val mad: Double)
+
+        // D04/D05/D07: local Theil–Sen slope and intercept from neighbours on both
+        // sides. Fewer than five distinct times support an offset, not a speed estimate.
+        private fun fitAt(anchors: List<Anchor>, i: Int): Estimate {
+            val width = minOf(anchors.size, 7)
+            val first = (i - width / 2).coerceIn(0, anchors.size - width)
+            val window = anchors.subList(first, first + width)
+            val slope = if (width < 5) 0.0 else {
+                val slopes = mutableListOf<Double>()
+                for (a in window.indices) for (b in a + 1..window.lastIndex) {
+                    slopes += (window[b].shift - window[a].shift) / (window[b].time - window[a].time)
+                }
+                slopes.median().coerceIn(-0.2, 0.2)
+            }
+            val projections = window.map { it.shift + slope * (anchors[i].time - it.time) }
+            val centre = projections.median()
+            return Estimate(centre, projections.map { abs(it - centre) }.median())
+        }
+
         private fun List<Double>.median(): Double {
             val ordered = sorted()
             return (ordered[(size - 1) / 2] + ordered[size / 2]) / 2
@@ -100,14 +144,16 @@ internal class SongTimeMap private constructor(
     }
 }
 
-private class Phrase(
+internal class Phrase(
     val index: Int,
     val candidate: SongCandidate,
     val expectedStart: Long,
     val expectedEnd: Long,
     line: AlignmentTarget,
     duration: Long,
+    private val useTimePriors: Boolean = true,
 ) {
+    private val explicitEnd = line.explicitEnd
     val start = candidate.match.words.first().startMs
     val end = candidate.match.words.last().endMs
     val length = end - start
@@ -119,23 +165,29 @@ private class Phrase(
 
     // Relative to abstaining (zero). A bounded time prior may break a near tie,
     // never veto a clearly superior acoustic match. Early release is normal.
-    val reward: Double
-        get() {
-            val drift = (abs(start - expectedStart) - 100).coerceAtLeast(0)
-            val overrun = (end - expectedEnd - 200).coerceAtLeast(0)
-            val penalty = minOf(1.0, (drift + 0.5 * overrun) / 900)
-            return candidate.score - 0.30 - (0.18 - 0.10 * candidate.reliability) * penalty
-        }
+    val reward: Double = if (!useTimePriors) candidate.score - 0.30 else {
+        val drift = (abs(start - expectedStart) - 100).coerceAtLeast(0)
+        val overrun = (end - expectedEnd - 200).coerceAtLeast(0)
+        // D02: next-line and fallback times are ceilings, not observed releases.
+        val early = if (explicitEnd) (expectedEnd - end - 250).coerceAtLeast(0) else 0L
+        val penalty = minOf(1.0, (drift + 0.5 * overrun + 0.25 * early) / 900)
+        candidate.score - 0.30 - (0.18 - 0.10 * candidate.reliability) * penalty
+    }
 
     fun transitionCost(previous: Phrase, signal: GenerationSignal?): Double {
         val gap = start - previous.end
-        val pause = (expectedStart - previous.expectedEnd).coerceAtLeast(0)
-        val missing = (pause - gap.coerceAtLeast(0) - 120).coerceAtLeast(0)
+        val correction = 0.06 * (-gap).coerceAtLeast(0) / 80.0
+        if (!useTimePriors) return correction
         val drift = abs((start - expectedStart) - (previous.start - previous.expectedStart))
-        // Discount a written pause when this stream gives no evidence of a break.
-        val silence = if (missing > 0) signal?.pause(previous.expectedEnd, expectedStart) ?: 0.5 else 0.0
-        return 0.06 * minOf(1.0, drift / 900.0) + (0.01 + 0.03 * silence) * minOf(1.0, missing / 600.0) +
-            0.06 * (-gap).coerceAtLeast(0) / 80.0
+        // D09: an inferred endpoint often coincides with the next onset. Only count
+        // silence in its lead-in if acoustic support for a break is available.
+        val pauseStart = if (previous.explicitEnd || signal == null) previous.expectedEnd
+            else maxOf(previous.expectedStart, minOf(previous.expectedEnd, expectedStart - 300))
+        val pause = (expectedStart - pauseStart).coerceAtLeast(0)
+        val missing = (pause - gap.coerceAtLeast(0) - 120).coerceAtLeast(0)
+        val silence = if (missing > 0) signal?.pause(pauseStart, expectedStart) ?: 0.5 else 0.0
+        val pauseWeight = if (previous.explicitEnd) 0.01 + 0.03 * silence else 0.04 * silence
+        return 0.06 * minOf(1.0, drift / 900.0) + pauseWeight * minOf(1.0, missing / 600.0) + correction
     }
 }
 
@@ -177,7 +229,8 @@ internal fun solveSongPath(
             val next = mutableListOf<Step>()
             for (candidate in candidates[i]) {
                 if (candidate.reliability < 0.15 || !candidate.validFor(line, duration)) continue
-                val phrase = Phrase(i, candidate, timing.map(line.startMs), timing.map(line.endMs), line, duration)
+                val phrase = Phrase(i, candidate, timing.map(line.startMs), timing.map(line.endMs), line, duration,
+                    timing.useTimePriors)
                 if (phrase.latest < phrase.earliest || phrase.reward <= 0.0) continue
                 val frontier = TreeMap<Long, Step>()
                 fun extend(previous: Step?, cost: Double = 0.0) {

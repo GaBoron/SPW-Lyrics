@@ -4,6 +4,7 @@ import dev.gaboron.spwlyrics.domain.LyricWord
 import kotlin.math.abs
 import kotlin.math.log2
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Rescore a voice's existing paths before song-level selection. Freeze references first:
@@ -15,27 +16,52 @@ internal fun withStructurePriors(
     candidates: List<List<SongCandidate>>,
     signal: GenerationSignal,
     checkActive: () -> Unit = {},
+    repeats: Boolean = true,
+    rhythm: Boolean = true,
 ): List<List<SongCandidate>> {
     require(targets.size == candidates.size)
+    if (!repeats && !rhythm) return candidates
     val result = candidates.toMutableList()
     for (indices in targets.indices.groupBy { targets[it].voice }.values) {
         val voice = structureScores(
             indices.map { lyricKey(targets[it].text) }, indices.map { candidates[it] }, signal, checkActive,
+            repeats, rhythm,
         )
         indices.forEachIndexed { k, i -> result[i] = voice[k] }
     }
     return result
 }
 
+private data class Passage(val previous: String?, val current: String, val next: String?)
+
 private fun structureScores(
     keys: List<String>,
     candidates: List<List<SongCandidate>>,
     signal: GenerationSignal,
     checkActive: () -> Unit,
+    repeats: Boolean,
+    rhythm: Boolean,
 ): List<List<SongCandidate>> {
     val best = candidates.map { row -> row.maxByOrNull { it.score } }
-    val references = mutableMapOf<String, Int>()
-    for ((i, hit) in best.withIndex()) {
+    // E01: index three-line passages before pairs and isolated refrains. A common
+    // line in a different verse must not displace a matching sequence by score alone.
+    fun passages(i: Int): List<Passage> {
+        fun adjacent(j: Int): String? {
+            val a = best.getOrNull(minOf(i, j))?.match?.words?.lastOrNull() ?: return null
+            val b = best.getOrNull(maxOf(i, j))?.match?.words?.firstOrNull() ?: return null
+            return keys[j].takeIf { it.isNotEmpty() && b.startMs - a.endMs in 0..2_000 }
+        }
+        val before = adjacent(i - 1)
+        val after = adjacent(i + 1)
+        return buildList {
+            if (before != null && after != null) add(Passage(before, keys[i], after))
+            if (before != null) add(Passage(before, keys[i], null))
+            if (after != null) add(Passage(null, keys[i], after))
+            add(Passage(null, keys[i], null))
+        }
+    }
+    val references = mutableMapOf<Passage, Int>()
+    if (repeats) for ((i, hit) in best.withIndex()) {
         checkActive()
         if (hit == null || keys[i].isEmpty() || hit.reliability < 0.70 || hit.score < 0.60) continue
         val words = hit.match.words
@@ -48,33 +74,37 @@ private fun structureScores(
             })
         }
         if (ambiguous) continue
-        val old = references[keys[i]]
-        if (old == null || hit.reliability > (best[old]?.reliability ?: 0.0)) references[keys[i]] = i
+        for (passage in passages(i)) {
+            val old = references[passage]
+            if (old == null || hit.reliability > (best[old]?.reliability ?: 0.0)) references[passage] = i
+        }
     }
 
     return candidates.mapIndexed { i, row ->
         checkActive()
         val lead = best[i]
         if (lead == null || row.size < 2 || !lead.match.words.validPhrase()) return@mapIndexed row
-        val pulse = localPulse(lead.match.words, signal)
-        val source = references[keys[i]]
-        val ref = source?.takeIf { it != i }?.let { best[it] }
-        val repeat = if (ref == null) null else compareSinging(ref.match.words, lead.match.words, signal, checkActive)
-        if (pulse == null && repeat == null) return@mapIndexed row
+        val local = if (rhythm) measureRhythm(lead.match.words, signal) else null
+        // S06: at most two reference warps. The same source can match multiple
+        // passage lengths but contributes once, not as several independent votes.
+        val support = if (references.isEmpty()) emptyList() else passages(i)
+            .mapNotNull { key -> references[key]?.takeIf { it != i }?.let { it to key } }
+            .distinctBy { it.first }.take(2).mapNotNull { (source, key) ->
+                val ref = best[source] ?: return@mapNotNull null
+                val similarity = compareSinging(ref.match.words, lead.match.words, signal, checkActive)
+                    ?: return@mapNotNull null
+                val weight = if (key.previous != null || key.next != null) 0.025 else 0.017
+                similarity to (weight * ref.reliability)
+            }
+        if (local == null && support.isEmpty()) return@mapIndexed row
 
-        // Repeated neighbouring lines strengthen a refrain; an isolated repeated phrase is weaker.
-        val context = source != null && listOf(-1, 1).any { d ->
-            val neighbour = keys.getOrNull(i + d)
-            !neighbour.isNullOrEmpty() && neighbour == keys.getOrNull(source + d)
-        }
         val evidence = DoubleArray(row.size) { index ->
             val words = row[index].match.words
             if (!words.validPhrase() || abs(words.first().startMs - lead.match.words.first().startMs) > 300 ||
                 abs(words.last().endMs - lead.match.words.last().endMs) > 300
             ) return@DoubleArray 0.0
-            val rhythm = pulse?.agreement(words) ?: 0.0
-            val transfer = repeat?.agreement(words) ?: 0.0
-            0.007 * rhythm + (if (context) 0.025 else 0.017) * transfer
+            val transfer = support.maxOfOrNull { (match, weight) -> weight * match.agreement(words) } ?: 0.0
+            0.007 * (local?.agreement(words) ?: 0.0) + transfer
         }
         // A cost relative to the best supported option, never a boost over the acoustic
         // score. A match below the abstention threshold cannot be rescued by repetition.
@@ -97,40 +127,90 @@ private class Pulse(val origin: Long, val period: Long, val support: Double) {
         val distance = abs(ms % period)
         return (1 - minOf(distance, period - distance) / (period * 0.18)).coerceAtLeast(0.0)
     }
+}
 
-    fun agreement(words: List<LyricWord>): Double {
-        var sum = 0.0
-        for ((i, word) in words.withIndex()) {
-            val phase = affinity(word.startMs - origin)
-            val interval = if (i == 0) phase else affinity(word.startMs - words[i - 1].startMs)
-            sum += phase * 0.65 + interval * 0.35
+/** E06: a peak train must repeat at a measured lag, not merely land on
+ * subdivisions of a hypothetical grid. Prefer the fundamental over a harmonic. */
+private fun measuredPulse(peaks: List<Long>): Pulse? {
+    if (peaks.size < 4) return null
+    val count = ((peaks.last() - peaks.first()) / 10).toInt() + 1
+    val attacks = DoubleArray(count)
+    for (time in peaks) {
+        val centre = ((time - peaks.first()) / 10).toInt()
+        for (k in maxOf(0, centre - 5)..minOf(count - 1, centre + 5)) attacks[k] = 1 - abs(k - centre) / 6.0
+    }
+    var best: Pulse? = null
+    for (lag in 22..minOf(88, (count - 1) / 3)) {
+        var product = 0.0
+        var left = 0.0
+        var right = 0.0
+        for (i in lag until count) {
+            val a = attacks[i - lag]
+            val b = attacks[i]
+            product += a * b
+            left += a * a
+            right += b * b
         }
-        return support * sum / words.size
+        val correlation = product / sqrt(left * right).coerceAtLeast(1e-9)
+        if (correlation < 0.50) continue
+        for (k in 0..2) {
+            val pulse = Pulse(peaks[k], lag * 10L, correlation)
+            val phase = peaks.sumOf { pulse.affinity(it - pulse.origin) } / peaks.size
+            val support = phase * correlation
+            if (phase >= 0.68 && support > (best?.support ?: 0.0)) best = Pulse(pulse.origin, pulse.period, support)
+        }
+    }
+    return best
+}
+
+private class Rhythm(val pulse: Pulse?, val peaks: List<Long>, val rests: List<Long>) {
+    fun agreement(words: List<LyricWord>): Double {
+        val beat = if (pulse == null) 0.0 else words.sumOf {
+            pulse.affinity(it.startMs - pulse.origin)
+        } * pulse.support / words.size
+        // E07: preserve rubato. Only compare measured inter-attack intervals if
+        // there is one distinct attack per syllable; no metronome is assumed.
+        var intervals = 0.0
+        if (peaks.size >= 3 && peaks.size == words.size) {
+            for (i in 1 until words.size) {
+                val observed = peaks[i] - peaks[i - 1]
+                val proposed = words[i].startMs - words[i - 1].startMs
+                intervals += (1 - abs(observed - proposed) / maxOf(60.0, observed * 0.30)).coerceAtLeast(0.0)
+            }
+            intervals /= words.lastIndex
+        }
+        // E08: a measured internal rest should fall between sung units. No
+        // inferred pause is written into the text or used as a hard boundary.
+        val breaks = if (rests.isEmpty()) 0.0 else rests.count { t ->
+            words.indices.any { i ->
+                i > 0 && words[i].startMs - words[i - 1].endMs >= 70 &&
+                    t in words[i - 1].endMs..words[i].startMs
+            }
+        }.toDouble() / rests.size
+        return 0.4 * beat + 0.3 * intervals + 0.3 * breaks
     }
 }
 
-/** Estimate a local pulse only when at least four independent attacks support the same grid. */
-private fun localPulse(words: List<LyricWord>, signal: GenerationSignal): Pulse? {
+private fun measureRhythm(words: List<LyricWord>, signal: GenerationSignal): Rhythm? {
     val peaks = mutableListOf<Long>()
-    val end = words.last().endMs
-    for (ms in words.first().startMs until end step 10) {
+    val rests = mutableListOf<Long>()
+    var quiet: Long? = null
+    val start = words.first().startMs
+    for (ms in start until words.last().endMs step 10) {
+        if (signal.activity(ms) < 0.12) {
+            if (quiet == null) quiet = ms
+        } else if (quiet != null) {
+            if (quiet > start && ms - quiet >= 230 && signal.pause(quiet, ms) >= 0.78) {
+                rests += (quiet + ms) / 2
+            }
+            quiet = null
+        }
         val onset = signal.onset(ms)
         if (onset < 0.20 || onset < signal.onset(ms - 10) || onset <= signal.onset(ms + 10)) continue
         if (peaks.isEmpty() || ms - peaks.last() >= 160) peaks += ms
         else if (onset > signal.onset(peaks.last())) peaks[peaks.lastIndex] = ms
     }
-    if (peaks.size < 4) return null
-    var best: Pulse? = null
-    val origins = peaks.take(3)
-    for (period in 220L..880L step 10) {
-        if (peaks.last() - peaks.first() < 2.8 * period) break
-        for (origin in origins) {
-            val trial = Pulse(origin, period, 0.0)
-            val support = peaks.sumOf { trial.affinity(it - origin) } / peaks.size
-            if (support >= 0.68 && support > (best?.support ?: 0.0)) best = Pulse(origin, period, support)
-        }
-    }
-    return best
+    return if (peaks.size < 3 && rests.isEmpty()) null else Rhythm(measuredPulse(peaks), peaks, rests)
 }
 
 private class Repetition(
@@ -140,14 +220,20 @@ private class Repetition(
 ) {
     fun agreement(words: List<LyricWord>): Double {
         if (words.size != reference.size) return 0.0
+        // E04: compare fractions of sung time (excluding gaps), not milliseconds.
+        val span = words.sumOf { it.endMs - it.startMs }.toDouble()
+        val projected = mapped.sumOf { (a, b) -> b - a }
+        if (projected <= 0.0) return 0.0
         var sum = 0.0
         for ((i, word) in words.withIndex()) {
             if (lyricKey(word.text) != reference[i]) return 0.0
             val (start, end) = mapped[i]
             val scale = ((end - start) * 0.35).coerceIn(65.0, 180.0)
             val boundary = (abs(word.startMs - start) + abs(word.endMs - end)) / (2 * scale)
-            val duration = abs((word.endMs - word.startMs) - (end - start)) / (2 * scale)
-            sum += 0.65 / (1 + boundary * boundary) + 0.35 / (1 + duration * duration)
+            val actual = (word.endMs - word.startMs) / span
+            val expected = (end - start) / projected
+            val fraction = minOf(actual, expected) / maxOf(actual, expected)
+            sum += 0.65 / (1 + boundary * boundary) + 0.35 * fraction
         }
         return support * sum / words.size
     }
@@ -163,22 +249,30 @@ private class Contour(words: List<LyricWord>, n: Int, signal: GenerationSignal) 
     val pitch = DoubleArray(n) { signal.pitchHz(time[it]) }
     val reliability = time.sumOf { signal.reliability(it) } / n
 
-    init {
-        // Center log pitch so a transposed refrain can match, but a different melody costs more.
-        val voiced = pitch.filter { it > 0 }.sorted()
-        val centre = voiced.getOrNull(voiced.size / 2) ?: 1.0
-        for (i in pitch.indices) pitch[i] = if (pitch[i] > 0) 12 * log2(pitch[i] / centre) else Double.NaN
-    }
+    // E02: pitch-free distance. A good melody alone cannot rescue failed audio matching.
+    fun distance(i: Int, target: Contour, j: Int): Double =
+        0.40 * abs(energy[i] - target.energy[j]) + 0.35 * abs(attack[i] - target.attack[j]) +
+            0.25 * abs(voice[i] - target.voice[j])
 
-    fun distance(i: Int, target: Contour, j: Int): Double {
-        val melody = if (pitch[i].isFinite() && target.pitch[j].isFinite())
-            minOf(1.0, abs(pitch[i] - target.pitch[j]) / 5.0) * minOf(voice[i], target.voice[j]) else 0.0
-        return 0.3 * abs(energy[i] - target.energy[j]) + 0.2 * abs(attack[i] - target.attack[j]) +
-            0.2 * abs(voice[i] - target.voice[j]) + 0.3 * melody
+    // E05: after warping, subtract the median transposition of jointly voiced frames.
+    // If pitch is unavailable we rely on timing evidence without claiming melodic support.
+    fun melody(target: Contour, projection: DoubleArray): Double {
+        val shifts = mutableListOf<Double>()
+        for (i in pitch.indices) {
+            val j = projection[i].roundToInt()
+            if (pitch[i] > 0 && target.pitch[j] > 0 && minOf(voice[i], target.voice[j]) > 0.45) {
+                shifts += 12 * log2(target.pitch[j] / pitch[i])
+            }
+        }
+        if (shifts.size < maxOf(5, pitch.size / 4)) return 0.65
+        shifts.sort()
+        val transpose = shifts[shifts.size / 2]
+        val deviation = shifts.sumOf { minOf(6.0, abs(it - transpose)) } / shifts.size
+        return (1 - deviation / 3).coerceAtLeast(0.0)
     }
 }
 
-/** Banded DTW on a common fractional axis. At most 161 samples per occurrence and one warp per row. */
+/** Banded DTW on a common fractional axis. At most 161 samples per occurrence and at most two warps per row. */
 private fun compareSinging(
     reference: List<LyricWord>,
     target: List<LyricWord>,
@@ -200,7 +294,9 @@ private fun compareSinging(
         left.distance(i, right, (i + n / 3) % n) + left.distance(i, right, (i + n / 2) % n)
     } / (2 * n)
     if (unrelated < 0.045) return null
-    val band = minOf(n * 0.16, 600 / maxOf(left.step, right.step)).roundToInt()
+    // E03: limit the warp in both relative and absolute time; rounding up
+    // would exceed 600 ms for long passages.
+    val band = minOf((n - 1) * 0.16, 600 / maxOf(left.step, right.step)).toInt()
     val move = ByteArray(n * n)
     var prev = DoubleArray(n + 1) { Double.POSITIVE_INFINITY }
     var curr = prev.copyOf()
@@ -242,5 +338,9 @@ private fun compareSinging(
         val mapped = projection[base] + (projection[next] - projection[base]) * (frame - base)
         return right.start + mapped * right.step
     }
-    return Repetition(reference.map { lyricKey(it.text) }, reference.map { map(it.startMs) to map(it.endMs) }, support)
+    val confidence = support * left.melody(right, projection)
+    if (confidence <= 0.0) return null
+    val mapped = reference.map { map(it.startMs) to map(it.endMs) }
+    if (mapped.any { (start, end) -> end <= start }) return null
+    return Repetition(reference.map { lyricKey(it.text) }, mapped, confidence)
 }

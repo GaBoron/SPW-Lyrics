@@ -31,10 +31,11 @@ internal fun pronunciationEdges(units: List<AlignmentUnit>, index: Int): List<Re
         if (spelling.isNotEmpty()) candidates[spelling] = minOf(candidates[spelling] ?: cost, cost)
     }
 
+    unit.alternate?.let { add(it, 0.45) }
     val first = unit.text.firstOrNull(Char::isLetter)
     val variants = polyphones[first]?.split(' ')
     // Do not apply Mandarin context hints to kana/kanji words carrying their own Japanese reading.
-    if (variants != null && base in variants) {
+    if (variants != null && (base in variants || unit.alternate in variants)) {
         val before = units.getOrNull(index - 1)?.text?.lastOrNull()
         val after = units.getOrNull(index + 1)?.text?.firstOrNull()
         val preferred = collocations["$before$first"] ?: collocations["$first$after"]
@@ -49,8 +50,23 @@ internal fun pronunciationEdges(units: List<AlignmentUnit>, index: Int): List<Re
         val reduced = base.filterIndexed { i, ch -> i == 0 || ch != base[i - 1] }
         if (reduced != base) add(reduced, 0.8)
         if (base.endsWith('e') && base.length > 3) add(base.dropLast(1), 1.1)
-        val next = units.getOrNull(index + 1)?.reading?.firstOrNull()
+        // Reductions can span a space but not a punctuation break. Keep both display spans.
+        val following = units.getOrNull(index + 1)?.reading?.takeUnless { unit.phraseBreak }
+        val previous = units.getOrNull(index - 1)?.takeUnless { it.phraseBreak }?.reading
+        val next = following?.firstOrNull()
         if (base.length > 2 && next != null && base.last() == next && next !in "aeiou") add(base.dropLast(1), 1.2)
+        when (base) {
+            "going" -> if (following == "to") add("gon", 0.75)
+            "want" -> if (following == "to") add("wan", 0.75)
+            "to" -> when (previous) {
+                "going", "want" -> add("na", 0.75)
+                "got" -> add("ta", 0.75)
+            }
+            "cannot" -> add("cant", 0.9)
+            "because" -> add("cuz", 1.4)
+            "you" -> add("ya", 1.1)
+            "and" -> add("an", 1.0)
+        }
     }
     return candidates.entries.sortedBy { it.value }.take(4).map { ReadingEdge(it.key, it.value) }
 }

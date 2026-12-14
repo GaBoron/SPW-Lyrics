@@ -1,6 +1,7 @@
 package dev.gaboron.spwlyrics.regression
 
 import dev.gaboron.spwlyrics.application.LyricsGeneration
+import dev.gaboron.spwlyrics.application.GenerationDraft
 import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.codec.MetadataLyricsImport
 import dev.gaboron.spwlyrics.codec.alignedTtml
@@ -62,6 +63,7 @@ internal object GenerationChecks {
             }
             standaloneSecondary()
             partialWordAnchors()
+            preserveDistantCues(generation, files, audio)
             Files.writeString(ttml, """
                 <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
                   <head><metadata><ttm:title>Song</ttm:title></metadata></head>
@@ -136,6 +138,29 @@ internal object GenerationChecks {
             check(failure is IllegalArgumentException || failure is IllegalStateException)
             check(source.rawTtml == raw)
         }
+    }
+
+    private fun preserveDistantCues(generation: LyricsGeneration, files: GenerationFiles, audio: Path) {
+        val raw = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="2s">甲</p>
+                <p begin="2s" ttm:role="x-translation">first</p>
+                <p begin="12s">乙</p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val source = checkNotNull(MetadataLyricsImport.preview(raw))
+        val draft = GenerationDraft(files.revision(audio), "test", source)
+        val result = checkNotNull(generation.generate(audio, draft) { input ->
+            input.copy(lines = input.lines.map { cue ->
+                val begin = checkNotNull(cue.startMs) + if (cue.text == "甲") 2_000 else 100
+                cue.copy(startMs = begin, endMs = begin + 300, words = listOf(LyricWord(begin, begin + 300, cue.text)))
+            })
+        }.result)
+        check(result.lines.first() == source.lines.first() && result.lines.last().words.isNotEmpty())
+        val imported = checkNotNull(MetadataLyricsImport.preview(checkNotNull(result.rawTtml)))
+        check(imported.lines.first().translation == "first" && imported.lines.last().words.isNotEmpty())
     }
 
     private fun align(source: LyricsDocument) = source.copy(lines = source.lines.map { line ->

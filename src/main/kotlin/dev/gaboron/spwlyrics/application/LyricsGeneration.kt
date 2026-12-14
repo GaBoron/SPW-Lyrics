@@ -5,6 +5,7 @@ import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.codec.MetadataLyricsImport
 import dev.gaboron.spwlyrics.codec.MissingLyricTimestamp
 import dev.gaboron.spwlyrics.codec.alignedTtml
+import dev.gaboron.spwlyrics.codec.SecondaryTimingConflict
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.TrackQuery
@@ -100,7 +101,7 @@ internal class LyricsGeneration(
         val source = draft.source
         requireLineTiming(source)
         // MetadataTimedLyricsReader applied [offset:] when parsing. Never emit it a second time.
-        val aligned = align(source).copy(rawTtml = null, metadata = source.metadata - "offset")
+        var aligned = align(source).copy(rawTtml = null, metadata = source.metadata - "offset")
         check(aligned.lines.size == source.lines.size && aligned.lines.indices.all { index ->
             val previous = source.lines[index]
             val next = aligned.lines[index]
@@ -111,7 +112,28 @@ internal class LyricsGeneration(
             "没有找到可靠的逐字匹配，已保留原歌词和时间，请手动校对。"
         }
         val ttml = if (source.rawTtml == null) MetadataLyricsExport.encode(aligned, MetadataLyricsFormat.TTML)
-            else alignedTtml(source, aligned)
+        else {
+            try {
+                alignedTtml(source, aligned)
+            } catch (conflict: SecondaryTimingConflict) {
+                // Undo conflicted cues and immediate contenders, then validate the whole document
+                // once more. Unrelated phrases remain timed; the source XML stays unchanged.
+                val affected = conflict.affected.toSet()
+                val clocks = conflict.affected.flatMap { i -> listOfNotNull(source.lines[i].startMs, aligned.lines[i].startMs) }.sorted()
+                fun closeToConflict(at: Long?): Boolean {
+                    if (at == null) return false
+                    val i = clocks.binarySearch(at - 1_200).let { if (it >= 0) it else -it - 1 }
+                    return clocks.getOrNull(i)?.let { it <= at + 1_200 } == true
+                }
+                val revised = aligned.lines.mapIndexed { i, line ->
+                    val before = source.lines[i]
+                    if (line != before && (i in affected || closeToConflict(line.startMs) || closeToConflict(before.startMs))) before else line
+                }
+                if (revised == aligned.lines || revised == source.lines) throw conflict
+                aligned = aligned.copy(lines = revised)
+                alignedTtml(source, aligned)
+            }
+        }
         check(MetadataLyricsImport.preview(ttml)?.lines?.any { it.words.isNotEmpty() } == true) { "TTML 逐字时间校验失败。" }
         check(files.revision(audio) == draft.revision) { "生成期间歌曲或歌词已改变，请重新生成。" }
         return draft.copy(result = aligned.copy(format = LyricsFormat.TTML, rawTtml = ttml))

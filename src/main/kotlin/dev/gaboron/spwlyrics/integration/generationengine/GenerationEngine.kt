@@ -55,9 +55,8 @@ internal class GenerationEngine(
         MmsSession(models, job).use { session ->
             val aligner = MmsAligner(job::checkActive, vocabulary, session::predict)
             val hint = language.takeUnless { it.isBlank() || it == "auto" }
-            val words = alignJoint(pcm, input.targets, vocalSeparation, job::checkActive, onProgress, onLine) {
-                samples, start, text, onset, signal, tempo -> aligner.candidates(samples, start, text, hint, onset, signal, tempo)
-            }
+            val words = alignJoint(pcm, input.targets, vocalSeparation, job::checkActive, onProgress, onLine,
+                prepareWindow = { samples, start, text -> aligner.prepareWindow(samples, start, text, hint) })
             input.project(words, pcm.size / 16L)
         }
     }

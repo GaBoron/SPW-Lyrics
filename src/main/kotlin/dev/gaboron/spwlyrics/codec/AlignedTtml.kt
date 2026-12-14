@@ -8,6 +8,10 @@ import dev.gaboron.spwlyrics.domain.LyricsDocument
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 
+internal class SecondaryTimingConflict(val affected: List<Int>) : IllegalArgumentException(
+    "生成后的时间会改变第 ${affected.joinToString("、") { (it + 1).toString() }} 行对应的翻译或音译，已保留原歌词。",
+)
+
 /** Patch only the singing text. The original DOM owns credits, agent keys, styles and secondary tracks. */
 internal fun alignedTtml(original: LyricsDocument, aligned: LyricsDocument): String {
     require(aligned.lines.size == original.lines.size) { "生成结果与原歌词行数不一致。" }
@@ -42,13 +46,13 @@ internal fun alignedTtml(original: LyricsDocument, aligned: LyricsDocument): Str
         val attachments = reopened.lines.zip(reopenedRows).mapNotNull { (line, row) ->
             row?.id?.let { it to (line.translation to line.romanization) }
         }.toMap()
-        for ((index, line) in original.lines.withIndex()) {
-            if (line.background || line.sourceCredit || line.text.isBlank()) continue
+        val affected = original.lines.indices.filter { index ->
+            val line = original.lines[index]
             val row = rows[index]
-            require(row != null && attachments[row.id] == (line.translation to line.romanization)) {
-                "生成后的时间会改变第 ${index + 1} 行对应的翻译或音译，已保留原歌词。"
-            }
+            !line.background && !line.sourceCredit && line.text.isNotBlank() &&
+                (row == null || attachments[row.id] != (line.translation to line.romanization))
         }
+        if (affected.isNotEmpty()) throw SecondaryTimingConflict(affected)
     }
     return rendered
 }
@@ -60,7 +64,12 @@ internal fun LyricsDocument.alignmentRows(base: EditableLyrics): List<EditableLy
     val ordered = base.lines.filter { it.text.isNotBlank() }
         .sortedBy { LyricEditTime.parse(it.start) ?: Long.MAX_VALUE }
     val anyVoice = ordered.groupBy { it.background to it.text.visible() }.mapValues { ArrayDeque(it.value) }
-    val byVoice = ordered.groupBy { Triple(it.background, it.text.visible(), it.agent) }.mapValues { ArrayDeque(it.value) }
+    // Playback only exposes an agent written on the paragraph itself. Don't let an
+    // explicit singer consume an identically timed cue inheriting that same singer.
+    val localAgents = if (lines.any { !it.background && it.agent.isNullOrBlank() } &&
+        lines.any { !it.background && !it.agent.isNullOrBlank() }) TtmlEditCodec.localAgents(base) else emptyMap()
+    val byVoice = ordered.groupBy { Triple(it.background, it.text.visible(), localAgents[it.id] ?: it.agent) }
+        .mapValues { ArrayDeque(it.value) }
     val consumed = mutableSetOf<Int>()
     val result = MutableList<EditableLyricLine?>(lines.size) { null }
     val order = compareBy<IndexedValue<LyricLine>> { it.value.startMs ?: Long.MAX_VALUE }
@@ -133,7 +142,7 @@ private fun Element.applyAlignment(line: LyricLine) {
 }
 
 private fun Element.ttmlTime(name: String): Long? {
-    val raw = getAttribute(name).takeIf(String::isNotBlank) ?: return null
+    val raw = getAttribute(name).replace(',', '.').takeIf(String::isNotBlank) ?: return null
     return LyricEditTime.parse(if (raw.last().isDigit() && ':' !in raw) "${raw}s" else raw)
 }
 

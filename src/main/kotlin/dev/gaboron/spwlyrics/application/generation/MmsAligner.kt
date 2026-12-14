@@ -16,7 +16,7 @@ internal data class AcousticMatch(
 /** MMS-FA emits one row of log probabilities per frame for a 16 kHz mono window. */
 internal class MmsAligner(
     private val checkActive: () -> Unit = {},
-    vocab: Map<String, Int>,
+    private val vocab: Map<String, Int>,
     private val infer: (FloatArray) -> Array<FloatArray>,
 ) {
     private val blank = vocab.getValue("<blank>")
@@ -40,15 +40,154 @@ internal class MmsAligner(
         expectedOnsetMs: Long? = null,
         signal: GenerationSignal? = null,
         tempoScale: Double = 1.0,
-    ): List<AcousticMatch> {
+        useVariants: Boolean = true,
+        useDuration: Boolean = true,
+        expectedRange: LongRange? = null,
+    ): List<AcousticMatch> =
+        prepareWindow(samples, startMs, text, language, useVariants, useDuration)(expectedOnsetMs, signal, tempoScale, expectedRange)
+
+    /** Retain the tensor, not the source PCM. Local retries change priors without re-running MMS. */
+    fun prepareWindow(
+        samples: FloatArray,
+        startMs: Long,
+        text: String,
+        language: String? = null,
+        useVariants: Boolean = true,
+        useDuration: Boolean = true,
+    ): (expectedOnsetMs: Long?, signal: GenerationSignal?, tempoScale: Double, expectedRange: LongRange?) -> List<AcousticMatch> {
         checkActive()
-        if (samples.size < 400 || unsupported(text)) return emptyList()
-        val units = AlignmentPronunciation.units(text, language)
-        if (units.isEmpty() || units.any { it.reading.isEmpty() }) return emptyList()
-        return decodePronunciations(
-            infer(samples), blank, letters, units, startMs, samples.size / 16.0,
-            expectedOnsetMs, checkActive, signal, tempoScale,
+        val units = if (samples.size < 400 || unsupported(text)) emptyList()
+        else AlignmentPronunciation.units(text, language)
+        if (units.isEmpty() || units.any { it.reading.isEmpty() }) return { _, _, _, _ -> checkActive(); emptyList() }
+        val durationMs = samples.size / 16.0
+        val frames = infer(samples)
+        return { expected, signal, tempo, range ->
+            val matches = decodePronunciations(
+                frames, blank, letters, units, startMs, durationMs, expected, checkActive, signal, tempo,
+                useVariants, useDuration,
+            )
+            val seeds = seeds(frames, units, startMs, durationMs, expected, range)
+            val ranked = (matches + seeds).sortedBy { it.cost }.distinctBy { it.words to it.readings }
+            // Test the actual best reading. The default dictionary spelling may be wrong
+            // (polyphones, linked words), so it cannot veto a winning pronunciation.
+            val support = if (ranked.isEmpty() || ranked.maxOf { it.confidence } >= 85.0) 1.0
+                else orderSupport(frames, ranked.first().readings)
+            if (support == 1.0) ranked else ranked.map {
+                it.copy(confidence = it.confidence * support, cost = 1 - (1 - it.cost) * support)
+            }
+        }
+    }
+
+    /**
+     * A forced alignment may find a few common letters in completely unrelated singing.
+     * Contrast ordered label peaks with the same labels in five different orders, so neither
+     * line length nor a plentiful vowel can win by itself. This diagnostic emits no boundaries.
+     * The max-plus scan uses a single score row and cannot consume a frame twice.
+     */
+    private fun orderSupport(
+        frames: Array<FloatArray>, readings: List<String>,
+    ): Double {
+        val n = readings.sumOf { it.length }
+        if (n < 6 || n > frames.size || n.toLong() * frames.size > 1_200_000L) return 1.0
+        val ids = IntArray(n)
+        var index = 0
+        for (reading in readings) for (c in reading) {
+            val id = letters[c] ?: return 1.0
+            if (id !in frames.first().indices || id == blank) return 1.0
+            ids[index++] = id
+        }
+        val labels = letters.values.filter { it in frames.first().indices && it != blank }
+        val best = DoubleArray(frames.size) { t -> 0.5 * labels.maxOf { frames[t][it].toDouble() } }
+        fun score(order: IntArray): Double {
+            val row = DoubleArray(n + 1) { if (it == 0) 0.0 else Double.NEGATIVE_INFINITY }
+            for (t in frames.indices) {
+                if (t % 128 == 0) checkActive()
+                for (j in minOf(t, n - 1) downTo maxOf(0, n - frames.size + t)) {
+                    row[j + 1] = maxOf(row[j + 1], row[j] + frames[t][order[j]] - best[t])
+                }
+            }
+            return row[n] / n
+        }
+        fun interleave(step: Int, first: Int): IntArray {
+            val order = IntArray(n)
+            var k = 0
+            for (offset in 0 until step) for (j in (offset + first) % step until n step step) order[k++] = ids[j]
+            return order
+        }
+        val ordered = score(ids)
+        val controls = doubleArrayOf(
+            score(ids.reversedArray()), score(interleave(2, 1)), score(interleave(2, 0)),
+            score(IntArray(n) { ids[(it + n / 2) % n] }), score(interleave(3, 2)),
         )
+        controls.sort()
+        val contrast = ordered - controls[2]
+        // A soft penalty when the order is contradicted or weak peaks cannot beat chance
+        // over even a three-label fragment. Neither a short line nor an exact match needs this.
+        val debt = maxOf(-3.0 * (contrast + 0.03), kotlin.math.ln(0.1) - ordered - 3.0 * contrast)
+        return exp((-3.0 * debt).coerceIn(-1.5, 0.0))
+    }
+
+    /** Seed the joint solver with legal CTC paths on the whole window and, when available,
+     * a smaller lyric interval. These compete with, never clamp or replace, the segmental
+     * hypotheses. The legacy equal-spacing fallback is deliberately unreachable here. */
+    private fun seeds(
+        frames: Array<FloatArray>,
+        units: List<AlignmentUnit>,
+        startMs: Long,
+        durationMs: Double,
+        expectedOnsetMs: Long?,
+        range: LongRange?,
+    ): List<AcousticMatch> {
+        val n = units.sumOf { it.reading.length.toLong() }
+        if (frames.isEmpty() || frames.size > 1_600 || n > frames.size || n * frames.size > 1_200_000L) return emptyList()
+        val ids = IntArray(n.toInt())
+        var at = 0
+        for (unit in units) for (symbol in unit.reading) {
+            val id = letters[symbol] ?: return emptyList()
+            if (id == blank || id !in frames.first().indices) return emptyList()
+            ids[at++] = id
+        }
+        val ms = frameTimes(startMs, durationMs, frames.size)
+        val evidence = LabelEvidence(frames, blank, letters.values.filter { it in frames.first().indices && it != blank })
+        fun seed(lo: Int, hi: Int): AcousticMatch? {
+            if (hi - lo < ids.size) return null
+            val slice = if (lo == 0 && hi == frames.size) frames else frames.copyOfRange(lo, hi)
+            val prior = expectedOnsetMs?.let { expected ->
+                DoubleArray(slice.size) { ((abs(ms[lo + it].toDouble() - expected) - 120) / 400).coerceIn(0.0, 3.0) }
+            }
+            val path = decode(slice, ids, prior) ?: return null
+            var sum = 0.0
+            var next = 0
+            val words = units.map { unit ->
+                val start = ms[lo + path.starts[next]]
+                var anchor = false
+                var unitPeak = 0.0
+                repeat(unit.reading.length) {
+                    var peak = Double.NEGATIVE_INFINITY
+                    for (t in path.starts[next] until path.ends[next]) {
+                        val raw = slice[t][ids[next]].toDouble()
+                        if (evidence.supports(lo + t, raw)) anchor = true
+                        peak = maxOf(peak, evidence.peak(lo + t, raw))
+                    }
+                    unitPeak += peak
+                    next++
+                }
+                val end = ms[lo + path.ends[next - 1]]
+                if (!anchor || unitPeak < -7.5 * unit.reading.length || end <= start) return null
+                sum += unitPeak
+                LyricWord(start, end, unit.text)
+            }
+            val confidence = evidence.confidence(sum / ids.size)
+            return AcousticMatch(words, units.map { it.pauseAfter }, round(1_000 * confidence) / 10,
+                units.map { it.reading }, 1 - confidence)
+        }
+        val full = seed(0, frames.size)
+        val inner = range?.let {
+            val lo = ms.indexOfFirst { t -> t >= it.first }
+            val hi = ms.indexOfLast { t -> t <= it.last }
+            if (lo >= 0 && hi > lo && (lo != 0 || hi != frames.size)) seed(lo, hi) else null
+        }
+        return listOfNotNull(full, inner)
     }
 
     /** Regression comparison only. Both searches see the same immutable MMS output. */
@@ -63,11 +202,9 @@ internal class MmsAligner(
     ): Pair<AcousticMatch, List<AcousticMatch>> {
         val shared by lazy { infer(samples) }
         val baseline = baseline(samples, startMs, text, language, expectedOnsetMs) { shared }
-        val units = AlignmentPronunciation.units(text, language)
-        val candidates = if (samples.size < 400 || unsupported(text) || units.isEmpty() || units.any { it.reading.isEmpty() }) emptyList()
-        else decodePronunciations(
-            shared, blank, letters, units, startMs, samples.size / 16.0, expectedOnsetMs, checkActive, signal, tempoScale,
-        )
+        val candidates = MmsAligner(checkActive, vocab) {
+            shared
+        }.candidates(samples, startMs, text, language, expectedOnsetMs, signal, tempoScale)
         return baseline to candidates
     }
 
