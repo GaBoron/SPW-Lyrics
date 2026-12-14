@@ -173,7 +173,7 @@ class AlignmentPipeline:
         )
         audio_duration_ms = int(round((mono_16k.size / 16000.0) * 1000.0))
 
-        raw_lines: list[dict[str, Any]] = list(document.get("lines") or [])
+        headers, raw_lines = _source_on_audio_timeline(document)
         singing_indices = [
             i for i, ln in enumerate(raw_lines) if not ln.get("isMetadataLine", False) and _line_text(ln).strip()
         ]
@@ -441,13 +441,48 @@ class AlignmentPipeline:
             engine_info += f" | offset {offset_ms:+d}ms"
 
         result_doc = {
-            "headers": dict(document.get("headers") or {}),
+            "headers": headers,
             "lines": out_lines,
             "overallConfidence": overall_conf,
             "engineInfo": engine_info,
         }
         report("done", 100)
         return result_doc
+
+
+def _source_on_audio_timeline(document: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Consume the source LRC offset before estimating any residual acoustic shift.
+
+    The classifier preserves raw times. The worker returns absolute audio times,
+    including pass-through credits, so the exporter must not re-emit the offset.
+    """
+    headers = dict(document.get("headers") or {})
+    lines = list(document.get("lines") or [])
+    offset = 0
+    for key in list(headers):
+        if key.lower() == "offset":
+            try:
+                offset = int(headers.pop(key))
+            except (TypeError, ValueError):
+                offset = 0
+    # Reject out-of-range values just like LrcCodec.toLongOrNull().
+    if not offset or not -(1 << 63) <= offset < (1 << 63):
+        return headers, lines
+
+    def shifted(item: dict[str, Any]) -> dict[str, Any]:
+        result = item.copy()
+        for field in ("startMs", "endMs"):
+            if field in item:
+                result[field] = max(0, int(item[field]) + offset)
+        return result
+
+    normalized = []
+    for line in lines:
+        result = shifted(line)
+        if line.get("cells"):
+            result["cells"] = [shifted(cell) for cell in line["cells"]]
+        normalized.append(result)
+    return headers, normalized
 
 
 def _needs_wide_retry(cells: list[AlignedCellTiming], ctc_conf: float) -> bool:

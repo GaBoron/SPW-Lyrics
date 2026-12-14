@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from spw_lyrics_worker.ctc_aligner import (
     AlignedCellTiming,
@@ -122,6 +123,45 @@ class _StubAligner(BaseForcedAligner):
             cells.append(AlignedCellTiming(text=tok, start_ms=cursor, end_ms=cursor + 200, confidence=91.0))
             cursor += 220
         return cells, 91.0
+
+
+@pytest.mark.parametrize(
+    ("offset", "source_start"),
+    [("+500", 1000), ("-500", 2000), ("invalid", 1500), ("9" * 100, 1500)],
+)
+def test_source_offset_consumed_once_before_alignment(monkeypatch, offset, source_start):
+    # The stub aligns to window start + 800 ms, exposing the actual window supplied.
+    monkeypatch.setattr(
+        "spw_lyrics_worker.pipeline.decode_audio_pcm",
+        lambda *a, **kw: np.zeros((64000, 1), dtype=np.float32),
+    )
+    doc = {
+        "headers": {"ti": "Demo", "offset": offset},
+        "lines": [
+            {
+                "startMs": 200, "endMs": 800, "isMetadataLine": True,
+                "cells": [{"startMs": 200, "endMs": 800, "text": "作词：Tester"}],
+            },
+            {
+                "startMs": source_start, "endMs": 3000,
+                "cells": [{"startMs": source_start, "endMs": 3000, "text": "你好"}],
+                "translations": ["Hello"], "romanizations": ["ni hao"],
+            },
+        ],
+    }
+    pipeline = AlignmentPipeline(aligner_factory=_StubAligner)
+    result = pipeline.run("demo.wav", doc, vocal_separation=False, global_offset=False)
+
+    assert result["headers"] == {"ti": "Demo"}
+    credit, singing = result["lines"]
+    assert singing["startMs"] == singing["cells"][0]["startMs"] == 1500
+    assert singing["translations"] == ["Hello"]
+    assert singing["romanizations"] == ["ni hao"]
+    shift = 1500 - source_start
+    assert credit["startMs"] == credit["cells"][0]["startMs"] == max(0, 200 + shift)
+    assert credit["endMs"] == credit["cells"][0]["endMs"] == 800 + shift
+    assert doc["headers"]["offset"] == offset
+    assert doc["lines"][0]["cells"][0]["startMs"] == 200
 
 
 def test_http_server_health_auth_and_align_end_to_end(tmp_path: Path, monkeypatch):
