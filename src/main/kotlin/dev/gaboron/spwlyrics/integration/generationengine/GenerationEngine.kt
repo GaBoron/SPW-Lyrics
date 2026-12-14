@@ -2,7 +2,7 @@ package dev.gaboron.spwlyrics.integration.generationengine
 
 import dev.gaboron.spwlyrics.application.generation.AlignmentPreview
 import dev.gaboron.spwlyrics.application.generation.MmsAligner
-import dev.gaboron.spwlyrics.application.generation.alignVocals
+import dev.gaboron.spwlyrics.application.generation.alignJoint
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.integration.BundledFfmpeg
 import java.nio.file.Files
@@ -50,14 +50,15 @@ internal class GenerationEngine(
         val vocabulary = Json.decodeFromString<Map<String, Int>>(Files.readString(models.resolve(GenerationModel.VOCAB.nameOnDisk)))
         val pcm = decodeVocals(audio, ffmpeg.executable(), models, vocalSeparation, job, onProgress)
         job.checkActive()
+        input.checkAnchors(pcm.size / 16L)
         onProgress("正在加载逐字对齐模型…")
         MmsSession(models, job).use { session ->
             val aligner = MmsAligner(job::checkActive, vocabulary, session::predict)
             val hint = language.takeUnless { it.isBlank() || it == "auto" }
-            val words = alignVocals(pcm, input.targets, vocalSeparation, job::checkActive, onProgress, onLine) {
-                samples, start, text, onset -> aligner.align(samples, start, text, hint, onset)
+            val words = alignJoint(pcm, input.targets, vocalSeparation, job::checkActive, onProgress, onLine) {
+                samples, start, text, onset, signal, tempo -> aligner.candidates(samples, start, text, hint, onset, signal, tempo)
             }
-            input.project(words)
+            input.project(words, pcm.size / 16L)
         }
     }
 

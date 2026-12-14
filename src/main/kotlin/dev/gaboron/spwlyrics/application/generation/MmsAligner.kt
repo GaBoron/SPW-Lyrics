@@ -9,6 +9,8 @@ internal data class AcousticMatch(
     val words: List<LyricWord>,
     val pauseAfter: List<Boolean>,
     val confidence: Double,
+    val readings: List<String> = emptyList(),
+    val cost: Double = 0.0,
 )
 
 /** MMS-FA emits one row of log probabilities per frame for a 16 kHz mono window. */
@@ -20,12 +22,71 @@ internal class MmsAligner(
     private val blank = vocab.getValue("<blank>")
     private val letters = vocab.filterKeys { it.length == 1 }.mapKeys { it.key.single() }
 
+    // Punctuation is carried by a neighbouring word; an unsupported alphabet must not be
+    // silently treated as punctuation when mixed with a supported script.
+    private fun unsupported(text: String) = text.codePoints().anyMatch { cp ->
+        Character.isLetter(cp) && when (Character.UnicodeScript.of(cp)) {
+            Character.UnicodeScript.LATIN, Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA,
+            Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HANGUL, Character.UnicodeScript.COMMON -> false
+            else -> true
+        }
+    }
+
+    fun candidates(
+        samples: FloatArray,
+        startMs: Long,
+        text: String,
+        language: String? = null,
+        expectedOnsetMs: Long? = null,
+        signal: GenerationSignal? = null,
+        tempoScale: Double = 1.0,
+    ): List<AcousticMatch> {
+        checkActive()
+        if (samples.size < 400 || unsupported(text)) return emptyList()
+        val units = AlignmentPronunciation.units(text, language)
+        if (units.isEmpty() || units.any { it.reading.isEmpty() }) return emptyList()
+        return decodePronunciations(
+            infer(samples), blank, letters, units, startMs, samples.size / 16.0,
+            expectedOnsetMs, checkActive, signal, tempoScale,
+        )
+    }
+
+    /** Regression comparison only. Both searches see the same immutable MMS output. */
+    fun compareWindow(
+        samples: FloatArray,
+        startMs: Long,
+        text: String,
+        language: String? = null,
+        expectedOnsetMs: Long? = null,
+        signal: GenerationSignal? = null,
+        tempoScale: Double = 1.0,
+    ): Pair<AcousticMatch, List<AcousticMatch>> {
+        val shared by lazy { infer(samples) }
+        val baseline = baseline(samples, startMs, text, language, expectedOnsetMs) { shared }
+        val units = AlignmentPronunciation.units(text, language)
+        val candidates = if (samples.size < 400 || unsupported(text) || units.isEmpty() || units.any { it.reading.isEmpty() }) emptyList()
+        else decodePronunciations(
+            shared, blank, letters, units, startMs, samples.size / 16.0, expectedOnsetMs, checkActive, signal, tempoScale,
+        )
+        return baseline to candidates
+    }
+
+    /** Original CTC baseline, including its fallback, for comparison only. Never used to time a document. */
     fun align(
         samples: FloatArray,
         startMs: Long,
         text: String,
         language: String? = null,
         expectedOnsetMs: Long? = null,
+    ) = baseline(samples, startMs, text, language, expectedOnsetMs, infer)
+
+    private fun baseline(
+        samples: FloatArray,
+        startMs: Long,
+        text: String,
+        language: String?,
+        expectedOnsetMs: Long?,
+        predict: (FloatArray) -> Array<FloatArray>,
     ): AcousticMatch {
         checkActive()
         val units = AlignmentPronunciation.units(text, language)
@@ -37,7 +98,7 @@ internal class MmsAligner(
             return AcousticMatch(units.mapIndexed { i, unit -> LyricWord(at(i), at(i + 1), unit.text) }, pauses, 40.0)
         }
         if (samples.size < 400 || units.none { it.reading.isNotEmpty() }) return approximate()
-        val frames = infer(samples)
+        val frames = predict(samples)
         val symbols = units.sumOf { it.reading.length }
         if (symbols > frames.size) return approximate()
         val ids = IntArray(symbols)

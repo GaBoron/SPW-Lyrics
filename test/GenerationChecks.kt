@@ -3,6 +3,7 @@ package dev.gaboron.spwlyrics.regression
 import dev.gaboron.spwlyrics.application.LyricsGeneration
 import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.codec.MetadataLyricsImport
+import dev.gaboron.spwlyrics.codec.alignedTtml
 import dev.gaboron.spwlyrics.domain.AudioMetadata
 import dev.gaboron.spwlyrics.domain.LyricWord
 import dev.gaboron.spwlyrics.domain.LyricsDocument
@@ -59,6 +60,8 @@ internal object GenerationChecks {
                 check(Files.notExists(ttml) && Files.notExists(spl))
                 check(tags.metadata.lyrics == "原标签" && !generation.canRestore(audio))
             }
+            standaloneSecondary()
+            partialWordAnchors()
             Files.writeString(ttml, """
                 <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
                   <head><metadata><ttm:title>Song</ttm:title></metadata></head>
@@ -83,6 +86,55 @@ internal object GenerationChecks {
             check(Files.readString(ttml) == "external edit")
         } finally {
             directory.toFile().deleteRecursively()
+        }
+    }
+
+    // Standalone secondary paragraphs are paired by time on import, not by their XML position.
+    // Keeping the nodes but losing or swapping their links on the next open is a data loss too.
+    private fun standaloneSecondary() {
+        val raw = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="2s">甲</p><p begin="2.8s">乙</p>
+                <p begin="2s" ttm:role="x-translation">first</p><p begin="2.8s" ttm:role="x-translation">second</p>
+                <p begin="2s" ttm:role="x-roman">jia</p><p begin="2.8s" ttm:role="x-roman">yi</p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        val source = checkNotNull(MetadataLyricsImport.preview(raw))
+        fun patch(shift: Long): String {
+            val lines = source.lines.map { line ->
+                val start = checkNotNull(line.startMs) + shift
+                line.copy(startMs = start, endMs = start + 300, words = listOf(LyricWord(start, start + 300, line.text)))
+            }
+            return alignedTtml(source, source.copy(lines = lines, rawTtml = null))
+        }
+        val reopened = checkNotNull(MetadataLyricsImport.preview(patch(100)))
+        check(reopened.lines.map { Triple(it.text, it.translation, it.romanization) } ==
+            listOf(Triple("甲", "first", "jia"), Triple("乙", "second", "yi")))
+        check(reopened.lines.map { it.words.single().startMs } == listOf(2_100L, 2_900L))
+        // A 600 ms shift steals the next cue; larger shifts move cues outside the pairing tolerance.
+        for (shift in listOf(600L, -1_500L, 1_500L)) {
+            val failure = runCatching { patch(shift) }.exceptionOrNull()
+            check(failure is IllegalArgumentException || failure is IllegalStateException)
+            check(listOf("翻译", "音译", "译文").any { it in failure.message.orEmpty() })
+            check(source.rawTtml == raw)
+        }
+    }
+
+    private fun partialWordAnchors() {
+        for (time in listOf("begin=\"1.1s\"", "end=\"1.5s\"", "dur=\"400ms\"")) {
+            val raw = """
+                <tt xmlns="http://www.w3.org/ns/ttml"><body><div>
+                  <p begin="1s" end="3s"><span $time>歌</span>词</p>
+                </div></body></tt>
+            """.trimIndent()
+            val source = checkNotNull(MetadataLyricsImport.preview(raw))
+            // Neither reader publishes these as complete words. The raw anchor still matters.
+            check(source.lines.single().words.isEmpty())
+            val failure = runCatching { alignedTtml(source, align(source)) }.exceptionOrNull()
+            check(failure is IllegalArgumentException || failure is IllegalStateException)
+            check(source.rawTtml == raw)
         }
     }
 

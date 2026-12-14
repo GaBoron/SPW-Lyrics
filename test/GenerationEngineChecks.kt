@@ -40,7 +40,7 @@ internal object GenerationEngineChecks {
         check(input.targets.map { it.startMs } == listOf(1000L, 3000L))
         val aligned = listOf(listOf(LyricWord(980, 1750, "你")), listOf(LyricWord(2900, 3930, "你")))
         check(input.targets[0].upperBoundMs == 2000L)
-        check(input.targets[1].lowerBoundMs == 2500L)
+        check(input.targets[1].lowerBoundMs == 0L) // The anonymous anchor is main (v1), not v2.
         val result = input.project(aligned)
         check(result.rawTtml == null)
         check(listOf(1, 2, 4).all { source.lines[it] == result.lines[it] })

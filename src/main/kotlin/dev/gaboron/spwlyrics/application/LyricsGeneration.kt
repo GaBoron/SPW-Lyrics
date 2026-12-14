@@ -108,7 +108,7 @@ internal class LyricsGeneration(
                 (!(previous.sourceCredit || previous.background || previous.words.isNotEmpty()) || previous == next)
         }) { "生成结果改变了原歌词的文本、声部或已有逐字时间。" }
         check(aligned.lines.indices.any { source.lines[it].words.isEmpty() && aligned.lines[it].words.isNotEmpty() }) {
-            "引擎没有获得新的逐字时间。"
+            "没有找到可靠的逐字匹配，已保留原歌词和时间，请手动校对。"
         }
         val ttml = if (source.rawTtml == null) MetadataLyricsExport.encode(aligned, MetadataLyricsFormat.TTML)
             else alignedTtml(source, aligned)

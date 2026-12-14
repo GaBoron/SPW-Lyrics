@@ -210,9 +210,12 @@ internal class GenerationController(
             val generated = generation.generate(path, input) {
                 align(id, path, it, settings.language, settings.separate, settings.gpu)
             }
-            val result = TtmlEditCodec.openRaw(checkNotNull(generated.result?.rawTtml))
+            val lyrics = checkNotNull(generated.result)
+            val result = TtmlEditCodec.openRaw(checkNotNull(lyrics.rawTtml))
+            val unresolved = lyrics.lines.count { !it.sourceCredit && !it.background && it.text.isNotBlank() && it.words.isEmpty() }
             post(id) {
-                if (apply(result)) idle("已补齐逐字时间，请试听校对。")
+                if (apply(result)) idle(if (unresolved == 0) "已补齐逐字时间，请试听校对。"
+                    else "已生成逐字时间，仍有 $unresolved 行保留原时间，请手动校对。")
                 else idle(error = "歌曲或歌词草稿已更改，请重新打轴。")
             }
         }

@@ -1,0 +1,266 @@
+package dev.gaboron.spwlyrics.application.generation
+
+import dev.gaboron.spwlyrics.domain.LyricWord
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.round
+
+private const val KEEP = 5
+private const val BEAM_MARGIN = 6.0
+
+/** A traceback link is allocated only at a display-unit boundary. Internal CTC timing is not text. */
+private class Segment(val previous: Segment?, val reading: String, val from: Int, val until: Int)
+
+private data class Path(
+    val score: Double = 0.0,
+    val tail: Segment? = null,
+    val lastId: Int = -1,
+    val wordStart: Int = 0,
+    val phoneStart: Int = 0,
+    val holding: Boolean = false,
+    val missing: Boolean = false,
+    val peak: Double = Double.NEGATIVE_INFINITY,
+    val unitGain: Double = 0.0,
+    val logSum: Double = 0.0,
+    val phones: Int = 0,
+    val rate: Double = 1.0,
+)
+
+/** Keep distinct ages while a phoneme is active, then merge acoustically equivalent traces. */
+private class Beam : ArrayList<Path>(KEEP + 1) {
+    fun accepts(score: Double) = isEmpty() ||
+        score >= first().score - BEAM_MARGIN && (size < KEEP || score > last().score)
+
+    fun offer(path: Path) {
+        if (!accepts(path.score)) return
+        var at = 0
+        for (i in indices) {
+            val p = this[i]
+            if (p.score >= path.score) at++
+            if (p.missing == path.missing && p.tail === path.tail && p.wordStart == path.wordStart &&
+                p.phoneStart == path.phoneStart && p.lastId == path.lastId && p.holding == path.holding) {
+                if (p.score >= path.score) return
+                removeAt(i)
+                break
+            }
+        }
+        if (at == KEEP) return
+        add(at, path)
+        while (size > KEEP || last().score < first().score - BEAM_MARGIN) removeAt(lastIndex)
+    }
+}
+
+/**
+ * Segmental search over romanized MMS labels, not IPA. States retain elapsed dwell time. A
+ * continuation pays the difference of two duration potentials, so the telescoping sum charges
+ * one duration cost per segment, not a fixed geometric self-loop penalty. A sustained vowel may
+ * release into blank frames supported by the selected vocal signal without emitting a new symbol.
+ */
+internal fun decodePronunciations(
+    frames: Array<FloatArray>,
+    blank: Int,
+    letters: Map<Char, Int>,
+    units: List<AlignmentUnit>,
+    startMs: Long,
+    durationMs: Double,
+    expectedOnsetMs: Long?,
+    checkActive: () -> Unit = {},
+    signal: GenerationSignal? = null,
+    tempoScale: Double = 1.0,
+): List<AcousticMatch> {
+    checkActive()
+    if (frames.isEmpty() || units.isEmpty() || units.size > frames.size || frames.size > 1_600) return emptyList()
+    val width = frames.first().size
+    require(blank in 0 until width && frames.all { row -> row.size == width && row.all { it.isFinite() } }) {
+        "对齐模型输出与词表不匹配。"
+    }
+    require(durationMs.isFinite() && durationMs > 0 && tempoScale.isFinite()) { "对齐音频时间无效。" }
+    if (units.any { it.reading.isEmpty() || it.reading.length > frames.size * 2 }) return emptyList()
+    val graph = units.indices.map { i ->
+        pronunciationEdges(units, i).filter { edge ->
+            edge.spelling.all { c -> letters[c]?.let { it != blank && it in 0 until width } == true }
+        }
+    }
+    // Explicit resource guard. A partial word or a partial path is never published as a solution.
+    if (graph.any { it.isEmpty() } || graph.sumOf { edges -> edges.sumOf { it.spelling.length.toLong() } } *
+        frames.size > 1_200_000L) return emptyList()
+    val search = DurationSearch(frames, blank, startMs, durationMs, expectedOnsetMs, checkActive, signal)
+    var current = Array(frames.size + 1) { Beam() }
+    current[0].offer(Path(rate = tempoScale.coerceIn(0.65, 1.6)))
+    for ((i, edges) in graph.withIndex()) {
+        checkActive()
+        val next = Array(frames.size + 1) { Beam() }
+        // An epsilon edge represents an unsung unit. It competes for the whole line, but a winning
+        // skip sends the source line to review instead of removing text or inventing word times.
+        val skipCost = 3.0 + 0.8 * edges.minOf { it.spelling.length }
+        for (t in current.indices) {
+            val p = current[t].firstOrNull() ?: continue
+            next[t].offer(p.copy(score = p.score - skipCost, missing = true))
+        }
+        for (edge in edges) {
+            var layer = current
+            for ((position, symbol) in edge.spelling.withIndex()) {
+                layer = search.advance(
+                    layer, letters.getValue(symbol), symbol in "aeiouy", position == 0,
+                    i == 0 || units[i - 1].pauseAfter, edge.penalty,
+                )
+            }
+            search.finish(layer, next, edge.spelling)
+        }
+        current = next
+    }
+    return search.results(current, units)
+}
+
+private class DurationSearch(
+    private val frames: Array<FloatArray>,
+    private val blank: Int,
+    startMs: Long,
+    durationMs: Double,
+    expectedOnsetMs: Long?,
+    private val checkActive: () -> Unit,
+    signal: GenerationSignal?,
+) {
+    // Known MMS frontend: 400-sample receptive field, 320-sample step. Use centre midpoints
+    // in original 16 kHz time; for other tensor layouts use the actual supplied window.
+    private val mms = (durationMs * 16).toLong().let { it >= 400 && 1 + (it - 400) / 320 == frames.size.toLong() }
+    private val ms = LongArray(frames.size + 1) { t ->
+        startMs + round(if (mms && t in 1 until frames.size) 2.5 + 20.0 * t else durationMs * t / frames.size).toLong()
+    }
+    private val onset = DoubleArray(frames.size) { signal?.onset(ms[it]) ?: 0.0 }
+    private val release = DoubleArray(frames.size + 1) { signal?.offset(ms[it]) ?: 0.0 }
+    private val sustain = DoubleArray(frames.size) {
+        val time = (ms[it] + ms[it + 1]) / 2
+        if (signal == null) 0.0 else signal.voicing(time) * signal.activity(time) * signal.reliability(time)
+    }
+    private val prior = DoubleArray(frames.size) {
+        if (expectedOnsetMs == null) 0.0 else ((abs(ms[it].toDouble() - expectedOnsetMs) - 120) / 400).coerceIn(0.0, 3.0)
+    }
+    // Subtract one common background path from every score. A gap can emit a blank or an
+    // untranscribed label (including a repetition) at a bounded cost; no extra display tokens.
+    private val background = DoubleArray(frames.size) { t ->
+        val silence = frames[t][blank].toDouble()
+        val best = frames[t].max().toDouble()
+        maxOf(silence, best - minOf(5.0, 1.4 + 0.35 * (best - silence)))
+    }
+
+    fun advance(
+        input: Array<Beam>, id: Int, vowel: Boolean, first: Boolean, pause: Boolean, penalty: Double,
+    ): Array<Beam> {
+        val output = Array(frames.size + 1) { Beam() }
+        val waiting = Beam()
+        // All waiting prefixes pay the same gap tariff. Store scores in a common offset
+        // coordinate so a long pause does not copy the entire waiting beam at every frame.
+        var toll = 0.0
+        for (t in frames.indices) {
+            if (t % 128 == 0) checkActive()
+            val raw = frames[t][id].toDouble()
+            val gain = raw - background[t]
+            val entering = if (t == 0) 0.0 else (raw - frames[t - 1][id]).coerceIn(-4.0, 4.0) * 0.035
+            val next = output[t + 1]
+            // Waiting paths have consumed at least one intervening frame. Equal adjacent CTC
+            // labels may not transition directly; they need a blank (or a different filler).
+            // Prune uncompetitive starts against the local blank/filler path, not an absolute
+            // probability. Keep weak local maxima too: a rare consonant may only have one.
+            val localPeak = (t == 0 || raw > frames[t - 1][id]) &&
+                (t == frames.lastIndex || raw > frames[t + 1][id])
+            if (gain >= -BEAM_MARGIN || localPeak) for (source in 0..1) {
+                val entries = if (source == 0) input[t] else waiting
+                for (p in entries) {
+                    if (source == 0 && p.lastId == id) continue
+                    val startCost = if (!first) 0.0 else penalty + (if (p.tail == null) prior[t] else 0.0) - 0.45 * onset[t]
+                    val score = p.score + gain + entering - startCost - if (source == 1) toll else 0.0
+                    if (!next.accepts(score)) continue
+                    next.offer(p.copy(
+                        score = score, lastId = id,
+                        phoneStart = t, wordStart = if (first) t else p.wordStart,
+                        peak = raw, holding = false, unitGain = if (first) gain else p.unitGain + gain,
+                        logSum = if (first) p.logSum else p.logSum + p.peak, phones = p.phones + 1,
+                    ))
+                }
+            }
+            for (p in output[t]) {
+                val elapsed = (ms[t] - ms[p.phoneStart]) / p.rate
+                val after = (ms[t + 1] - ms[p.phoneStart]) / p.rate
+                val durationCost = if (vowel) {
+                    // A long, acoustically supported note is not a timing error.
+                    0.001 * ((after - 350).coerceAtLeast(0.0) - (elapsed - 350).coerceAtLeast(0.0)) * (1 - sustain[t])
+                } else {
+                    0.01 * ((after - 100).coerceAtLeast(0.0) - (elapsed - 100).coerceAtLeast(0.0))
+                }
+                val score = p.score + gain - durationCost
+                if (!p.holding && gain >= -BEAM_MARGIN && next.accepts(score)) next.offer(p.copy(
+                    score = score, peak = maxOf(p.peak, raw), unitGain = p.unitGain + gain,
+                ))
+                if (vowel && sustain[t] > 0.35 && background[t] == frames[t][blank].toDouble()) {
+                    val support = 0.12 * sustain[t] - 0.35 * onset[t] - 0.4 * release[t]
+                    val held = p.score + support - durationCost
+                    if (next.accepts(held)) next.offer(p.copy(score = held, holding = true))
+                }
+            }
+
+            // A pause inside a spelling is less likely than between words. Strong nonblank
+            // events in such gaps are particularly suspect. No minimum or maximum gap is imposed.
+            val within = if (!first) 0.05 else if (pause) 0.0 else 0.012
+            val cost = within * (1 + 2 * sustain[t] + if (background[t] > frames[t][blank]) 3 else 0)
+            for (p in input[t]) {
+                val same = p.lastId == id
+                val blankCost = if (same && raw >= background[t]) background[t] - frames[t][blank] else 0.0
+                val adjusted = p.score + toll - blankCost
+                if (waiting.accepts(adjusted)) waiting.offer(if (adjusted == p.score) p else p.copy(score = adjusted))
+            }
+            toll += cost
+        }
+        return output
+    }
+
+    fun finish(input: Array<Beam>, output: Array<Beam>, spelling: String) {
+        for (t in 1..frames.size) {
+            for (p in input[t]) {
+                val span = ms[t] - ms[p.wordStart]
+                if (span <= 0 || p.unitGain <= 0.0) continue
+                val ending = if (t == frames.size || p.holding) 0.0
+                else (frames[t - 1][p.lastId] - frames[t][p.lastId]).toDouble().coerceIn(-4.0, 4.0) * 0.035
+                val short = (1 - span / (65 * p.rate)).coerceAtLeast(0.0)
+                val compression = 0.65 * short / (1.0 + p.unitGain)
+                // Update the local rate only from supported, non-extreme units.
+                val ratio = span / (80.0 + 40 * spelling.length)
+                val rate = if (p.unitGain > 1.5 && ratio in 0.35..2.0) {
+                    (0.8 * p.rate + 0.2 * ratio).coerceIn(0.65, 1.6)
+                } else p.rate
+                val score = p.score + ending + 0.45 * release[t] - compression
+                if (!output[t].accepts(score)) continue
+                output[t].offer(p.copy(
+                    tail = Segment(p.tail, spelling, p.wordStart, t), score = score,
+                    logSum = p.logSum + p.peak, rate = rate, holding = false,
+                ))
+            }
+        }
+    }
+
+    fun results(ends: Array<Beam>, units: List<AlignmentUnit>): List<AcousticMatch> {
+        val ordered = ends.asSequence().flatMap { it.asSequence() }.sortedByDescending { it.score }.iterator()
+        if (!ordered.hasNext()) return emptyList()
+        val best = ordered.next()
+        if (best.missing) return emptyList()
+        val pauses = units.map { it.pauseAfter }
+        val result = mutableListOf<AcousticMatch>()
+        var p = best
+        while (p.score >= best.score - BEAM_MARGIN) {
+            if (!p.missing) {
+                val path = generateSequence(p.tail) { it.previous }.toList().asReversed()
+                val words = path.mapIndexed { i, s -> LyricWord(ms[s.from], ms[s.until], units[i].text) }
+                val readings = path.map { it.reading }
+                if (result.none { it.words == words && it.readings == readings }) {
+                    val confidence = exp(0.28 * (p.logSum / p.phones).coerceIn(-12.0, 0.0))
+                    val loss = (best.score - p.score) / BEAM_MARGIN
+                    result += AcousticMatch(words, pauses, round(1000 * confidence) / 10, readings,
+                        (1 - confidence + 0.5 * loss).coerceIn(0.0, 1.0))
+                }
+            }
+            if (result.size == KEEP || !ordered.hasNext()) break
+            p = ordered.next()
+        }
+        return result
+    }
+}

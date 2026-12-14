@@ -1,5 +1,7 @@
 package dev.gaboron.spwlyrics.codec
 
+import dev.gaboron.spwlyrics.domain.EditableLyricLine
+import dev.gaboron.spwlyrics.domain.EditableLyrics
 import dev.gaboron.spwlyrics.domain.LyricLine
 import dev.gaboron.spwlyrics.domain.LyricWord
 import dev.gaboron.spwlyrics.domain.LyricsDocument
@@ -11,15 +13,19 @@ internal fun alignedTtml(original: LyricsDocument, aligned: LyricsDocument): Str
     require(aligned.lines.size == original.lines.size) { "生成结果与原歌词行数不一致。" }
     if (original.rawTtml == null) return MetadataTtmlWriter.write(aligned)
     val base = TtmlEditCodec.open(original)
-    // TtmlCodec returns playback order; the editor uses XML paths in document order.
-    // Bind repeated lines by their original time, never by the new acoustic timestamps.
-    val rows = base.lines.filter { it.text.isNotBlank() }
-        .sortedBy { LyricEditTime.parse(it.start) ?: Long.MAX_VALUE }
-        .groupBy { it.background to it.text.visible() }.mapValues { ArrayDeque(it.value) }
-    return TtmlEditCodec.apply(base, emptyMap()) { _, targets ->
+    val rows = original.alignmentRows(base)
+    var hasSeparateTracks = false
+    val rendered = TtmlEditCodec.apply(base, emptyMap()) { xml, targets ->
+        val paragraphs = xml.getElementsByTagNameNS("*", "p")
+        hasSeparateTracks = (0 until paragraphs.length).any { i ->
+            val p = paragraphs.item(i) as Element
+            val role = p.getAttributeNS("http://www.w3.org/ns/ttml#metadata", "role")
+                .ifBlank { p.getAttribute("role") }.lowercase()
+            role in TtmlSecondaryText.TRANSLATIONS || role in TtmlSecondaryText.ROMANIZATIONS
+        }
         original.lines.forEachIndexed { index, before ->
             val after = aligned.lines[index]
-            val row = rows[before.background to before.text.visible()]?.removeFirstOrNull()
+            val row = rows[index]
             if (before.sourceCredit || before.background || before == after || after.words.isEmpty()) return@forEachIndexed
             require(row != null && before.text == after.text && !after.background) {
                 "第 ${index + 1} 行与原 TTML 正文不一致，已停止生成。"
@@ -27,6 +33,51 @@ internal fun alignedTtml(original: LyricsDocument, aligned: LyricsDocument): Str
             targets.getValue(row.id).applyAlignment(after)
         }
     }
+    if (hasSeparateTracks) {
+        // Standalone cues are linked by time, not the DOM. A shifted primary cue can lose
+        // or steal a nearby translation even if the secondary XML did not change at all.
+        // Compare by stable editor row ID, since playback positions can reorder.
+        val reopened = TtmlCodec().parse(rendered, original.source)
+        val reopenedRows = reopened.alignmentRows(TtmlEditCodec.openRaw(rendered))
+        val attachments = reopened.lines.zip(reopenedRows).mapNotNull { (line, row) ->
+            row?.id?.let { it to (line.translation to line.romanization) }
+        }.toMap()
+        for ((index, line) in original.lines.withIndex()) {
+            if (line.background || line.sourceCredit || line.text.isBlank()) continue
+            val row = rows[index]
+            require(row != null && attachments[row.id] == (line.translation to line.romanization)) {
+                "生成后的时间会改变第 ${index + 1} 行对应的翻译或音译，已保留原歌词。"
+            }
+        }
+    }
+    return rendered
+}
+
+/** Playback rows use time order, editor rows use XML order. Bind on the original clock.
+ * Explicit singers must not exchange equal-text cues, even at the same timestamp.
+ * Rows without a local agent can inherit one from a parent div, available only in the editor. */
+internal fun LyricsDocument.alignmentRows(base: EditableLyrics): List<EditableLyricLine?> {
+    val ordered = base.lines.filter { it.text.isNotBlank() }
+        .sortedBy { LyricEditTime.parse(it.start) ?: Long.MAX_VALUE }
+    val anyVoice = ordered.groupBy { it.background to it.text.visible() }.mapValues { ArrayDeque(it.value) }
+    val byVoice = ordered.groupBy { Triple(it.background, it.text.visible(), it.agent) }.mapValues { ArrayDeque(it.value) }
+    val consumed = mutableSetOf<Int>()
+    val result = MutableList<EditableLyricLine?>(lines.size) { null }
+    val order = compareBy<IndexedValue<LyricLine>> { it.value.startMs ?: Long.MAX_VALUE }
+        .thenBy { it.value.agent.isNullOrBlank() }
+    for ((index, line) in lines.withIndex().sortedWith(order)) {
+        val key = line.text.visible()
+        val choices = if (line.agent.isNullOrBlank()) anyVoice[line.background to key]
+            else byVoice[Triple(line.background, key, line.agent)]
+        if (choices == null) continue
+        while (choices.isNotEmpty()) {
+            val row = choices.removeFirst()
+            if (!consumed.add(row.id)) continue
+            result[index] = row
+            break
+        }
+    }
+    return result
 }
 
 private fun String.visible() = filterNot(Char::isWhitespace)
@@ -67,12 +118,14 @@ private fun Element.applyAlignment(line: LyricLine) {
     val words = line.words.filterNot { it.text.isBlank() }
     require(words.isNotEmpty() && textNodes.joinToString("") { it.nodeValue.visible() } ==
         words.joinToString("") { it.text.visible() }) { "逐字文本与原 TTML 不匹配，已保留原歌词。" }
-    containers.forEach { container ->
-        // Old timings would otherwise bound the new spans. Keep all style and extension attributes.
-        container.removeAttribute("begin")
-        container.removeAttribute("end")
-        container.removeAttribute("dur")
-    }
+    // Some TTML sources time only a start or end. The editor cannot expose that as
+    // a full word interval, but removing its one endpoint would still overwrite data.
+    require(containers.none { span ->
+        span.textContent.orEmpty().isNotBlank() && (0 until span.attributes.length).any { i ->
+            val attr = span.attributes.item(i)
+            (attr.localName ?: attr.nodeName) in setOf("begin", "end", "dur")
+        }
+    }) { "原 TTML 正文已有逐字时间标记，已保留原歌词。" }
     setAttribute("begin", LyricEditTime.format(start))
     setAttribute("end", LyricEditTime.format(end))
     removeAttribute("dur")
