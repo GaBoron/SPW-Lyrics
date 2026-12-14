@@ -3,6 +3,9 @@ package dev.gaboron.spwlyrics.integration.timingui
 import androidx.compose.runtime.*
 import dev.gaboron.spwlyrics.application.*
 import dev.gaboron.spwlyrics.codec.LyricEditTime
+import dev.gaboron.spwlyrics.codec.TtmlEditCodec
+import dev.gaboron.spwlyrics.integration.generationui.GenerationController
+import dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorState
 import dev.gaboron.spwlyrics.codec.TimingTextChange
 import dev.gaboron.spwlyrics.codec.TimingTextFormatting
 import dev.gaboron.spwlyrics.codec.TimingWordPreparation
@@ -23,6 +26,8 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
     decoder: TimingAudioDecoder? = null, createBeatAudio: () -> CalibrationBeatAudio = ::JavaSoundCalibrationAudio,
     initialControls: TimingControls = TimingControls(),
     private val saveControls: (TimingControls) -> Boolean = { true },
+    val generation: GenerationController? = null,
+    private val searchLyrics: (TrackQuery, (LyricsDocument) -> Unit) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     val calibration = TimingCalibrationController(calibrationStore, createBeatAudio)
     val spectrum = TimingSpectrumController(decoder ?: object : TimingAudioDecoder {
@@ -182,6 +187,53 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
         state.cursor?.let { editor.selectLine(it.lineId) }
         selectionRevision++
         syncDraft()
+    }
+
+    val canStartTiming get() = editor.state.let {
+        it.loaded != null && !it.busy && !it.validating && it.onlineImport == null &&
+            it.pendingWrite == null && it.pendingDiscard == null
+    }
+
+    fun autoTime() {
+        if (!canStartTiming) return
+        val track = editor.editingTrack() ?: return
+        val before = editor.state
+        if (before.previewError != null) {
+            fail(IllegalArgumentException("请先修正歌词格式或手动搜索歌词。"))
+            return
+        }
+        pressing.clear()
+        generation?.alignEditor(track, before.preview) { replaceLyrics(before, it) }
+    }
+
+    fun searchTimingLyrics() {
+        if (!canStartTiming) return
+        val track = editor.editingTrack() ?: return
+        val before = editor.state
+        searchLyrics(track) { document ->
+            perform {
+                check(replaceLyrics(before, TtmlEditCodec.open(document))) { "草稿已变化，请重新搜索。" }
+            }
+        }
+    }
+
+    private fun replaceLyrics(before: MetadataEditorState, lyrics: EditableLyrics): Boolean {
+        val current = editor.state
+        if (!canStartTiming || current.loaded !== before.loaded || current.draft.lyrics != before.draft.lyrics ||
+            current.structured !== before.structured || current.lineEdits !== before.lineEdits) return false
+        syncDraft()
+        val previous = state.progress
+        val old = before.structured?.let { TimingDraft(it, before.lineEdits, before.draft.lyrics) }
+        val after = TimingDraft(lyrics, emptyMap(), lyrics.raw)
+        if (!restoreDraft(after)) return false
+        val next = TimingProgress(LyricTiming.cursors(state.lines).firstOrNull())
+        if (old != null) rememberEdit(Edit(previous, next) { redo -> restoreDraft(if (redo) after else old) })
+        pressing.clear()
+        state = state.copy(progress = next, skipped = emptySet(), emptyBeats = emptyMap(), error = false)
+        next.cursor?.let { editor.selectLine(it.lineId) }
+        selectionRevision++
+        syncDraft()
+        return true
     }
 
     fun prepare(mode: TimingSplit) = changeText { TimingWordPreparation.prepare(it, mode) }

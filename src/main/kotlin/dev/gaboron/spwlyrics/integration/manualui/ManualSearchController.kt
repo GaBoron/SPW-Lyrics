@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import dev.gaboron.spwlyrics.application.ManualLyricsSelection
 import dev.gaboron.spwlyrics.domain.CandidateScore
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
+import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsPart
 import dev.gaboron.spwlyrics.domain.LyricsPlaybackContent
 import dev.gaboron.spwlyrics.domain.LyricsSource
@@ -43,15 +44,15 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
     private var inspection: Future<*>? = null
     private var automatic: Future<*>? = null
 
-    fun searchMetadata(query: TrackQuery) {
+    fun searchMetadata(query: TrackQuery, importTiming: ((LyricsDocument) -> Unit)? = null) {
         if (closed || state.mutating) return
         trackRead?.cancel(true)
         ++trackGeneration
         invalidateTrackResults()
         state = ManualSearchState(query = query, source = state.source, sort = state.sort, typeFilter = CandidateType.ALL,
-            metadataOnly = true, readingTrack = false,
+            metadataOnly = true, importTiming = importTiming, readingTrack = false,
             keywords = listOf(query.title, query.artists.joinToString(" ")).filter(String::isNotBlank).joinToString(" "),
-            status = "正在为编辑中的歌曲匹配在线信息与封面…")
+            status = if (importTiming != null) "正在搜索歌词…" else "正在为编辑中的歌曲匹配在线信息与封面…")
         search()
     }
 

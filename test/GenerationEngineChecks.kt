@@ -8,6 +8,12 @@ import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationEngine
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationInput
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationJob
+import dev.gaboron.spwlyrics.domain.TrackQuery
+import dev.gaboron.spwlyrics.integration.generationengine.GenerationModel
+import dev.gaboron.spwlyrics.integration.generationui.GenerationController
+import dev.gaboron.spwlyrics.integration.generationui.GenerationPhase
+import dev.gaboron.spwlyrics.storage.LyricsUiStateStore
+import java.awt.EventQueue
 import java.nio.file.Files
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
@@ -54,7 +60,35 @@ internal object GenerationEngineChecks {
             val source = LyricsDocument(LyricsSource.LOCAL, LyricsFormat.LRC, listOf(LyricLine(50, 1000, "你")))
             val file = Files.createFile(temp.resolve("audio.wav"))
             check(runCatching { engine.align(file, source, "auto") {} }.isFailure)
+            val track = TrackQuery("song", emptyList(), "", path = file.toString())
+            val preferences = temp.resolve("ui.properties")
+            GenerationController(temp, LyricsUiStateStore(preferences), { track }, engine,
+                { _, _, _ -> error("Unexpected write") }).use { controller ->
+                EventQueue.invokeAndWait {
+                    controller.configure(controller.options.copy(separate = true, gpu = false, mirrorFirst = false, language = "ja"))
+                    check(LyricsUiStateStore(preferences).autoTiming() == controller.options)
+                    controller.generate(listOf(track))
+                    check(controller.state.phase == GenerationPhase.CONFIRM)
+                    check(controller.state.missing.toSet() == GenerationModel.entries.toSet())
+                    controller.cancel()
+                    check(!controller.state.busy && controller.state.remaining == 0)
+                    controller.configure(controller.options.copy(separate = false))
+                    controller.alignEditor(track, source) { error("No inference before confirmation") }
+                }
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                var phase = GenerationPhase.EDITING
+                while (phase == GenerationPhase.EDITING && System.nanoTime() < deadline) {
+                    EventQueue.invokeAndWait { phase = controller.state.phase }
+                    Thread.sleep(10)
+                }
+                EventQueue.invokeAndWait {
+                    check(phase == GenerationPhase.CONFIRM && controller.state.single)
+                    check(GenerationModel.VOCALS !in controller.state.missing)
+                    controller.cancel()
+                }
+            }
             check(Files.notExists(temp.resolve("engine")))
+            check(Files.notExists(temp.resolve("自动生成歌词")))
         } finally {
             temp.toFile().deleteRecursively()
         }

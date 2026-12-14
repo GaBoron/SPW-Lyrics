@@ -1,6 +1,7 @@
 package dev.gaboron.spwlyrics.application.generation
 
 import dev.gaboron.spwlyrics.domain.LyricWord
+import kotlin.math.abs
 import kotlin.math.round
 
 internal data class AlignmentTarget(
@@ -11,6 +12,40 @@ internal data class AlignmentTarget(
     val upperBoundMs: Long = Long.MAX_VALUE,
 )
 
+internal data class AlignmentPreview(val index: Int, val count: Int, val text: String, val words: List<LyricWord>)
+
+/**
+ * Fit a local intercept to the last seven confident pairs of lyric and acoustic onsets.
+ * Require three examples so a single bad line cannot steer its neighbours.
+ */
+internal class SongTimingPrior {
+    private val residuals = ArrayDeque<Long>()
+
+    fun observe(line: AlignmentTarget, match: AcousticMatch) {
+        val onset = match.words.firstOrNull()?.startMs ?: return
+        val delta = onset - line.startMs
+        if (match.confidence < 75 || abs(delta) > 1200) return
+        if (residuals.size == 7) residuals.removeFirst()
+        residuals.addLast(delta)
+    }
+
+    fun predict(line: AlignmentTarget): Long {
+        val bias = if (residuals.size < 3) 0 else residuals.sorted()[residuals.size / 2]
+        return line.startMs + bias
+    }
+
+    fun penalty(line: AlignmentTarget, match: AcousticMatch): Double {
+        val words = match.words
+        if (words.isEmpty()) return Double.POSITIVE_INFINITY
+        val start = predict(line)
+        val end = start + line.endMs - line.startMs
+        // Allow normal lead-in and sustain, then discount hits drifting into adjacent lines.
+        val drift = (abs(words.first().startMs - start) - 250).coerceAtLeast(0)
+        val overrun = (words.last().endMs - end - 450).coerceAtLeast(0)
+        return ((drift + overrun / 2) / 100.0).coerceAtMost(20.0)
+    }
+}
+
 /** Score independent windows before fitting their results together. A late tail must not move the next search. */
 internal fun alignVocals(
     pcm: FloatArray,
@@ -18,7 +53,8 @@ internal fun alignVocals(
     isolated: Boolean,
     checkActive: () -> Unit,
     progress: (String) -> Unit,
-    recognize: (FloatArray, Long, String) -> AcousticMatch,
+    preview: (AlignmentPreview) -> Unit = {},
+    recognize: (FloatArray, Long, String, Long) -> AcousticMatch,
 ): List<List<LyricWord>> {
     val duration = round(pcm.size / 16.0).toLong()
     require(duration > 0) { "无法读取音频时长。" }
@@ -29,11 +65,12 @@ internal fun alignVocals(
         val start = (line.startMs + offset).coerceAtLeast(0)
         line.copy(startMs = start, endMs = maxOf(start + 300, line.endMs + offset))
     }
+    val prior = SongTimingPrior()
     val results = shifted.mapIndexed { i, line ->
         checkActive()
-        progress("逐字对齐 · ${i + 1} / ${targets.size} 行")
-        val start = line.startMs
-        val end = maxOf(start + 300, line.endMs)
+        if (i == 0) progress("逐字对齐 · 0 / ${targets.size} 行")
+        val start = prior.predict(line).coerceAtLeast(0)
+        val end = start + maxOf(300, line.endMs - line.startMs)
         fun window(before: Long, after: Long, minimum: Long, limit: Long): LongRange {
             val from = maxOf(0, start - before)
             val to = minOf(duration, maxOf(end + after, start + minimum), start + limit)
@@ -43,7 +80,7 @@ internal fun alignVocals(
             checkActive()
             val first = (span.first * 16).toInt()
             val last = minOf(pcm.size, (span.last * 16).toInt())
-            return recognize(pcm.copyOfRange(first, last), span.first, line.text)
+            return recognize(pcm.copyOfRange(first, last), span.first, line.text, start)
         }
         val narrow = window(800, 450, 1500, 22_000)
         val wide = window(3000, 3000, 3000, 26_000)
@@ -53,13 +90,15 @@ internal fun alignVocals(
         val flashes = first.words.count { it.endMs - it.startMs < 60 }
         val retry = first.words.isEmpty() || first.confidence < 58 ||
             (first.words.size >= 3 && flashes > first.words.size * 0.4)
-        if (retry && initial != wide) {
+        fun score(hit: AcousticMatch) = rms.confidence(hit.words, hit.confidence) - prior.penalty(line, hit)
+        val best = if (retry && initial != wide) {
             val second = match(wide)
-            if (rms.confidence(second.words, second.confidence) > rms.confidence(first.words, first.confidence)) {
-                return@mapIndexed second
-            }
-        }
-        first
+            if (score(second) > score(first)) second else first
+        } else first
+        prior.observe(line, best)
+        progress("已对齐 · ${i + 1} / ${targets.size} 行")
+        preview(AlignmentPreview(i, targets.size, line.text, best.words))
+        best
     }
     checkActive()
     progress("正在整理时间轴…")

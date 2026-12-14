@@ -39,7 +39,14 @@ internal fun ManualSearchContent(controller: ManualSearchController, tutorial: M
                 }
             }
         }
-        LyricsActionBar {
+        val importTiming = state.importTiming
+        if (importTiming != null) LyricsActionBar {
+            val document = state.document
+            val lines = document?.lines.orEmpty().filter { !it.background && !it.sourceCredit && it.text.isNotBlank() }
+            val timed = lines.isNotEmpty() && lines.all { it.startMs != null } && document?.isInstrumental == false
+            if (document != null && !timed) LyricsStatus("这份歌词缺少逐行时间，请换一个结果。")
+            DesktopButton("导入到打轴草稿", { document?.let(importTiming) }, enabled = timed && !state.busy, primary = true)
+        } else LyricsActionBar {
             DesktopButton("恢复自动匹配", controller::useAutomatic, Modifier.tutorialTarget(ManualTutorialTarget.RECOVERY), enabled = state.canMutate)
             DesktopButton("切回本地歌词", controller::useLocal, enabled = state.canMutate)
             DesktopButton("应用元数据", controller::editMetadata, Modifier.tutorialTarget(ManualTutorialTarget.IMPORT), enabled = !state.busy && state.selected != null)

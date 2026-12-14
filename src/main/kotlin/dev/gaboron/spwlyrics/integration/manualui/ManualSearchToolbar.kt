@@ -54,7 +54,8 @@ internal fun ManualSearchToolbar(controller: ManualSearchController, searchFocus
             }
         }
         Box(Modifier.tutorialTarget(ManualTutorialTarget.STATUS)) { ManualSourceStatuses(state.sourceStatuses) }
-        if (state.metadataOnly) LyricsStatus("正在匹配编辑中的文件：${state.query?.path}。选择候选后点击“应用元数据”返回草稿；“刷新歌曲”会切回当前播放歌曲。")
+        if (state.importTiming != null) LyricsStatus("为「${state.query?.title}」选择带行时间的歌词。导入只替换歌词草稿。")
+        else if (state.metadataOnly) LyricsStatus("正在匹配编辑中的文件：${state.query?.path}。选择候选后点击“应用元数据”返回草稿；“刷新歌曲”会切回当前播放歌曲。")
         if (state.status.isNotBlank()) LyricsStatus(state.status, state.error)
     }
 }

@@ -2,6 +2,7 @@ package dev.gaboron.spwlyrics.regression
 
 import dev.gaboron.spwlyrics.application.generation.AcousticMatch
 import dev.gaboron.spwlyrics.application.generation.AlignmentTarget
+import dev.gaboron.spwlyrics.application.generation.AlignmentPreview
 import dev.gaboron.spwlyrics.application.generation.VocalEnvelope
 import dev.gaboron.spwlyrics.application.generation.alignVocals
 import dev.gaboron.spwlyrics.application.generation.processAlignment
@@ -17,6 +18,7 @@ internal object GenerationTimingChecks {
     fun run() {
         offsetAndSilence()
         independentRetries()
+        learnOnsetsAndPreview()
         sustainAndConfidence()
         neighbouringVocals()
         smoothAndSnap()
@@ -41,7 +43,7 @@ internal object GenerationTimingChecks {
     private fun independentRetries() {
         val lines = listOf(AlignmentTarget("第一", 1000, 2500), AlignmentTarget("第二", 3200, 4500))
         val windows = mutableListOf<Long>()
-        val result = alignVocals(FloatArray(160000), lines, false, {}, {}) { samples, start, text ->
+        val result = alignVocals(FloatArray(160000), lines, false, {}, {}) { samples, start, text, _ ->
             windows += start
             val weak = text == "第一" && samples.size < 4_000 * 16
             val words = when {
@@ -54,6 +56,28 @@ internal object GenerationTimingChecks {
         check(windows == listOf(200L, 0L, 2400L))
         check(result.first().first().startMs == 900L)
         check(result.first().last().endMs == result.last().first().startMs)
+    }
+
+    private fun learnOnsetsAndPreview() {
+        val lines = List(5) { i ->
+            val start = 1000L + 2000L * i
+            AlignmentTarget("歌词", start, start + 1200)
+        }
+        val previews = mutableListOf<AlignmentPreview>()
+        val windows = mutableListOf<Long>()
+        // A single outlier must not pull the median away from the shared 300 ms delay.
+        val errors = listOf(300L, -700L, 300L, 300L, 300L)
+        alignVocals(FloatArray(12 * 16000), lines, false, {}, {}, previews::add) { _, start, _, onset ->
+            check(onset == start + 800)
+            val i = windows.size
+            windows += start
+            val first = lines[i].startMs + errors[i]
+            AcousticMatch(listOf(LyricWord(first, first + 160, "歌"), LyricWord(first + 160, first + 360, "词")),
+                emptyList(), 90.0)
+        }
+        check(windows == listOf(200L, 2200L, 4200L, 6500L, 8500L))
+        check(previews.map { it.index } == lines.indices.toList())
+        check(previews.all { it.count == 5 && it.text == "歌词" && it.words.map(LyricWord::text) == listOf("歌", "词") })
     }
 
     private fun sustainAndConfidence() {

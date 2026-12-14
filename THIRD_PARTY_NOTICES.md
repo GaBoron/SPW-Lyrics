@@ -11,7 +11,7 @@ SPW Lyrics 自有内容采用 [MIT 许可证](LICENSE)。下列代码、依赖�
 | [API Guardian](https://github.com/apiguardian-team/apiguardian) | 1.0.0 | `apiguardian-api-1.0.0.jar` | Apache-2.0 |
 | [Jaudiotagger](https://bitbucket.org/ijabz/jaudiotagger/src/v3.0.1/)（Paul Taylor / JThink） | 3.0.1 | `jaudiotagger-3.0.1.jar` | [LGPL-2.1-or-later](licenses/LGPL-2.1.txt) |
 | [Kuromoji](https://github.com/atilika/kuromoji/tree/0.9.0)（Atilika Inc. 及贡献者） | 0.9.0 | `kuromoji-core-0.9.0.jar`、`kuromoji-ipadic-0.9.0.jar` | Apache-2.0。内置 MeCab IPADIC 词典的数据声明保存在 IPADIC JAR 的 [`META-INF/NOTICE.md`](https://github.com/atilika/kuromoji/blob/0.9.0/kuromoji-ipadic/NOTICE.md) |
-| [ONNX Runtime](https://github.com/microsoft/onnxruntime/tree/v1.32.0) | 1.32.0 | `onnxruntime-1.32.0-desktop.jar`（保留 JVM 接口及 Windows / Linux x64 原生库） | [MIT](licenses/auto-generation/onnxruntime-MIT.txt)，第三方声明在 JAR 内的 `ThirdPartyNotices.txt` |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime/tree/v1.24.3) | 1.24.3 / [DirectML 1.24.4](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/1.24.4) | `onnxruntime-1.24.3-desktop.jar` 包含 JVM 接口、Linux x64 原生库和 Windows x64 的 DirectML 版运行库 | [MIT](licenses/auto-generation/onnxruntime-MIT.txt)，JAR 内保留 `ThirdPartyNotices.txt` 和 `META-INF/directml/` 下的声明 |
 | [JTransforms](https://github.com/wendykierp/JTransforms) 与 [JLargeArrays](https://gitlab.com/ICM-VisLab/JLargeArrays) | 3.1、1.5 | `JTransforms-3.1.jar`、`JLargeArrays-1.5.jar` | BSD-2-Clause（[JTransforms](licenses/auto-generation/JTransforms-BSD.txt)、[JLargeArrays](licenses/auto-generation/JLargeArrays-BSD.txt)） |
 | [Apache Commons Math](https://commons.apache.org/proper/commons-math/) | 3.5 | `commons-math3-3.5.jar` | Apache-2.0 |
 
@@ -56,8 +56,8 @@ Jaudiotagger 以未经修改的独立 JAR 发行。可获取 [v3.0.1 源码和�
 
 来源使用方式和选择顺序见[使用说明](https://github.com/GaBoron/SPW-Lyrics/blob/main/docs/使用说明.md#自动加载)。
 
-## 自动生成歌词
+## 自动打轴
 
 - 自动对齐功能基于 [Justmeowmeow 的贡献](https://github.com/GaBoron/SPW-Lyrics/pull/30)。随包附带 [MIT 许可与版权声明](licenses/auto-generation/Justmeowmeow-MIT.txt)。
-- [MMS 300M Forced Aligner ONNX](https://huggingface.co/onnx-community/mms-300m-1130-forced-aligner-ONNX) 的模型许可为 CC BY-NC 4.0。模型权重不随插件分发，由用户主动准备引擎时下载，许可独立于此插件。
+- [MMS 300M Forced Aligner ONNX](https://huggingface.co/onnx-community/mms-300m-1130-forced-aligner-ONNX) 的模型许可为 CC BY-NC 4.0。模型权重不随插件分发，由用户确认下载或修复时获取，许可独立于此插件。
 - 可选人声分离权重 [Kim Vocal 2](https://huggingface.co/Derur/UVR-models) 不随插件分发。启用前请确认模型来源和许可适用于你的用途。

@@ -14,6 +14,8 @@ import com.moriafly.salt.ui.*
 import dev.gaboron.spwlyrics.application.TimingPlaybackIndex
 import dev.gaboron.spwlyrics.domain.TimingCommand
 import dev.gaboron.spwlyrics.integration.workspace.*
+import dev.gaboron.spwlyrics.integration.generationui.GenerationFeedback
+import dev.gaboron.spwlyrics.integration.generationui.GenerationPhase
 import kotlinx.coroutines.isActive
 
 private enum class TimingToolView { LYRICS, SETTINGS, CALIBRATION }
@@ -52,6 +54,14 @@ internal fun TimingPanel(controller: LyricsTimingController, controlsModifier: M
                     TimingCaptureControls(controller, keyboardActive, { focusRequest++ },
                         { tool = TimingToolView.SETTINGS },
                         follow, { follow = !follow }, spectrum, { spectrum = !spectrum })
+                }
+            }
+            controller.generation?.let { generation ->
+                if (tool == TimingToolView.LYRICS && generation.state.single &&
+                    (generation.state.busy || generation.state.editorPath == controller.audioPath?.toString())) {
+                    GenerationFeedback(generation)
+                } else if (generation.state.paused || generation.state.phase == GenerationPhase.GENERATING) {
+                    LyricsStatus("批量打轴队列正在使用引擎，请在批量管理中查看。")
                 }
             }
             LyricsPageTransition(tool, { it.ordinal }, Modifier.weight(1f).fillMaxWidth()) { page ->

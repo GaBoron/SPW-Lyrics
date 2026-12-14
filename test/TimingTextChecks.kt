@@ -12,6 +12,8 @@ import dev.gaboron.spwlyrics.codec.TimingWordAlignment
 import dev.gaboron.spwlyrics.codec.TimingWordPreparation
 import dev.gaboron.spwlyrics.codec.TtmlEditCodec
 import dev.gaboron.spwlyrics.domain.AudioMetadata
+import dev.gaboron.spwlyrics.domain.AudioMetadataField
+import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.EditableLyrics
 import dev.gaboron.spwlyrics.domain.TimingCursor
 import dev.gaboron.spwlyrics.domain.TimingCommand
@@ -42,6 +44,7 @@ internal object TimingTextChecks {
         mixedTtmlResplitting()
         formatting()
         combinedHistory()
+        importTimingDraft()
         pronunciationBoundaries()
         pronunciationCaptureAndSeekKeys()
     }
@@ -138,6 +141,33 @@ internal object TimingTextChecks {
         check(wide.lines[1].text == "Oh， hey")
         check(wide.lines[0].text.startsWith("I＇m abc， def！"))
         check(format(wide, TimingTextFormat.HALFWIDTH_PUNCTUATION).lines == english.lines)
+    }
+
+    private fun importTimingDraft() {
+        val raw = "[00:01.00]original"
+        val replacement = checkNotNull(MetadataLyricsImport.preview("[00:03.00]new line"))
+        var accept: ((LyricsDocument) -> Unit)? = null
+        withTiming(raw, search = { query, apply ->
+            check(query.path == "timing-test.mp3")
+            accept = apply
+        }) { editor, timing, _ ->
+            EventQueue.invokeAndWait {
+                editor.field(AudioMetadataField.TITLE, "keep")
+                timing.searchTimingLyrics()
+                checkNotNull(accept)(replacement)
+                check(timing.state.lines.single().text == "new line" && timing.state.canUndo)
+                check(editor.state.draft[AudioMetadataField.TITLE] == "keep")
+                timing.undo()
+                check(editor.state.draft.lyrics == raw)
+            }
+            awaitEditor { !editor.state.validating }
+            EventQueue.invokeAndWait {
+                timing.searchTimingLyrics()
+                editor.lyrics("[00:04.00]later edit")
+                checkNotNull(accept)(replacement)
+                check(editor.state.draft.lyrics == "[00:04.00]later edit")
+            }
+        }
     }
 
     private fun combinedHistory() {
@@ -266,7 +296,11 @@ internal object TimingTextChecks {
         }
     }
 
-    private fun withTiming(raw: String, run: (MetadataEditorController, LyricsTimingController, TestPlayback) -> Unit) {
+    private fun withTiming(
+        raw: String,
+        search: (TrackQuery, (LyricsDocument) -> Unit) -> Unit = { _, _ -> },
+        run: (MetadataEditorController, LyricsTimingController, TestPlayback) -> Unit,
+    ) {
         val preview = checkNotNull(MetadataLyricsImport.preview(raw))
         val draft = AudioMetadata(lyrics = raw)
         val path = Path.of("timing-test.mp3")
@@ -284,7 +318,7 @@ internal object TimingTextChecks {
         }, initialState = MetadataEditorState(loaded = loaded, draft = draft, preview = preview,
             structured = TtmlEditCodec.open(preview)))
         val playback = TestPlayback()
-        val timing = LyricsTimingController(editor, playback)
+        val timing = LyricsTimingController(editor, playback, searchLyrics = search)
         try {
             run(editor, timing, playback)
         } finally {

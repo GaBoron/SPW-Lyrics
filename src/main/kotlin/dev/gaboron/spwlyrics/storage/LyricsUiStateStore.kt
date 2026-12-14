@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.storage
 
+import dev.gaboron.spwlyrics.domain.AutoTimingOptions
 import dev.gaboron.spwlyrics.domain.TimingCommand
 import dev.gaboron.spwlyrics.domain.TimingControls
 import dev.gaboron.spwlyrics.domain.TimingShortcut
@@ -26,6 +27,22 @@ internal class LyricsUiStateStore(private val path: Path) {
 
     @Synchronized
     fun searchSource(): String = values.getProperty("searchSource", "")
+
+    @Synchronized
+    fun autoTiming() = AutoTimingOptions(
+        language = values.getProperty("timing.language")?.takeIf { it in AutoTimingOptions.languages } ?: "auto",
+        separate = values.getProperty("timing.separate", "false").toBoolean(),
+        gpu = values.getProperty("timing.gpu", "true").toBoolean(),
+        mirrorFirst = values.getProperty("timing.mirrorFirst", "true").toBoolean(),
+    )
+
+    @Synchronized
+    fun rememberAutoTiming(options: AutoTimingOptions) = write(mapOf(
+        "timing.language" to options.language,
+        "timing.separate" to options.separate.toString(),
+        "timing.gpu" to options.gpu.toString(),
+        "timing.mirrorFirst" to options.mirrorFirst.toString(),
+    ))
 
     @Synchronized
     fun timingControls(): TimingControls {

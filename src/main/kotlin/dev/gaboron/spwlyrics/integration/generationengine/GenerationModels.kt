@@ -15,7 +15,7 @@ internal enum class GenerationModel(
     val label: String,
     val nameOnDisk: String,
     private val source: String,
-    private val size: Long,
+    val size: Long,
     private val sha256: String,
 ) {
     VOCAB(
@@ -54,21 +54,39 @@ internal enum class GenerationModel(
         return HexFormat.of().formatHex(digest.digest()) == sha256
     }
 
-    fun install(directory: Path, job: GenerationJob, progress: (String) -> Unit) {
+    fun install(directory: Path, job: GenerationJob, mirrorFirst: Boolean, progress: (String) -> Unit) {
         if (verify(directory, job)) return
         Files.createDirectories(directory)
+        val hosts = listOf("hf-mirror.net", "huggingface.co")
+        val ordered = if (mirrorFirst) hosts else hosts.reversed()
+        try {
+            download(directory, job, ordered.first(), progress)
+        } catch (failure: Exception) {
+            job.checkActive()
+            progress("$label 下载失败，正在切换下载源…")
+            try {
+                download(directory, job, ordered.last(), progress)
+            } catch (fallback: Exception) {
+                job.checkActive()
+                throw IllegalStateException("$label 下载失败：${failure.message} / ${fallback.message}", fallback)
+            }
+        }
+    }
+
+    private fun download(directory: Path, job: GenerationJob, host: String, progress: (String) -> Unit) {
         val destination = directory.resolve(nameOnDisk)
         val pending = Files.createTempFile(directory, "model-", ".pending")
-        val connection = URI("https://huggingface.co/$source").toURL().openConnection() as HttpsURLConnection
+        val connection = URI("https://$host/$source").toURL().openConnection() as HttpsURLConnection
         connection.connectTimeout = 20_000
         connection.readTimeout = 45_000
         try {
             job.withCancellation(connection::disconnect) {
-                progress("正在下载$label…")
+                progress("正在连接 $host · $label…")
                 check(connection.responseCode == 200) { "$label 下载失败（HTTP ${connection.responseCode}）。" }
                 val digest = MessageDigest.getInstance("SHA-256")
                 var received = 0L
-                var percent = -1L
+                var lastBytes = 0L
+                var lastTick = System.nanoTime()
                 connection.inputStream.use { input ->
                     Files.newOutputStream(pending).use { output ->
                         val buffer = ByteArray(128 * 1024)
@@ -80,10 +98,14 @@ internal enum class GenerationModel(
                             check(received <= size) { "$label 大小异常。" }
                             digest.update(buffer, 0, count)
                             output.write(buffer, 0, count)
-                            val next = received * 100 / size
-                            if (percent != next) {
-                                percent = next
-                                progress("正在下载$label · $next%")
+                            val now = System.nanoTime()
+                            val elapsed = now - lastTick
+                            if (elapsed >= 250_000_000 || received == size) {
+                                val rate = (received - lastBytes) * 1e9 / elapsed.coerceAtLeast(1)
+                                progress("$host · $label · ${received * 100 / size}% · " +
+                                    "${byteSize(received)} / ${byteSize(size)} · ${byteSize(rate.toLong())}/s")
+                                lastTick = now
+                                lastBytes = received
                             }
                         }
                     }
@@ -99,4 +121,10 @@ internal enum class GenerationModel(
             Files.deleteIfExists(pending)
         }
     }
+}
+
+internal fun byteSize(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1048576 -> "%.1f KiB".format(bytes / 1024.0)
+    else -> "%.1f MiB".format(bytes / 1048576.0)
 }

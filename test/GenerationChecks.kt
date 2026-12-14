@@ -28,6 +28,12 @@ internal object GenerationChecks {
             val lrc = directory.resolve("song.lrc")
             val ttml = directory.resolve("song.ttml")
             val spl = directory.resolve("song.spl")
+            Files.writeString(lrc, "没有行时间")
+            check(runCatching { generation.generate(track, audio, ::align) }.exceptionOrNull() is
+                dev.gaboron.spwlyrics.application.GenerationSkipped)
+            val cached = checkNotNull(MetadataLyricsImport.preview("[00:02.00]歌词"))
+            val fromCache = LyricsGeneration(directory, { cached }, files)
+            check(fromCache.generate(track, audio, ::align).source == cached)
             for (charset in listOf(Charsets.UTF_16, Charset.forName("GB18030"))) {
                 val original = "[offset:100]\r\n[00:01.00]歌词\r\n[00:01.00]Lyrics\r\n".toByteArray(charset)
                 Files.write(lrc, original)
@@ -59,6 +65,10 @@ internal object GenerationChecks {
                   <body><div><p begin="1s" end="3s" ttm:agent="v1">歌词<span ttm:role="x-roman">ge ci</span></p></div></body>
                 </tt>
             """.trimIndent())
+            val edited = checkNotNull(MetadataLyricsImport.preview("[00:05.00]歌词"))
+            val single = generation.generate(audio, generation.editorInput(track, audio, edited), ::align)
+            check(single.result?.lines?.single()?.words?.first()?.startMs == 5000L)
+            check(!generation.canRestore(audio) && tags.metadata.lyrics == "原标签")
             val draft = generation.generate(track, audio, ::align)
             val xml = checkNotNull(draft.result?.rawTtml)
             check("x-roman" in xml && "ttm:title" in xml && "ttm:agent" in xml)

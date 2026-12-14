@@ -33,6 +33,28 @@ internal fun TimingSettingsPage(controller: LyricsTimingController,
 @OptIn(UnstableSaltUiApi::class)
 internal fun TimingSettings(controller: LyricsTimingController, openCalibration: () -> Unit) {
     LyricsScroll(Modifier.fillMaxSize()) {
+        controller.generation?.let { generation ->
+            val options = generation.options
+            val enabled = !generation.state.busy && !generation.state.paused
+            RoundedColumn(paddingValues = PaddingValues(0.dp)) {
+                LyricsSectionTitle("自动打轴 · 单曲与批量共用")
+                TimingChoiceItem("歌词语言", AutoTimingOptions.languages.keys.toList(), options.language,
+                    AutoTimingOptions.languages::getValue, { generation.configure(options.copy(language = it)) }, enabled)
+                ItemSwitcher(options.gpu, { generation.configure(options.copy(gpu = it)) },
+                    "优先使用 GPU", enabled = enabled, sub = "Windows 使用 DirectML，无法启用时自动改用 CPU。")
+                ItemSwitcher(options.separate, { generation.configure(options.copy(separate = it)) },
+                    "人声分离", enabled = enabled, sub = "伴奏较响时可尝试开启，需额外下载约 64 MiB。")
+                ItemSwitcher(options.mirrorFirst, { generation.configure(options.copy(mirrorFirst = it)) },
+                    "优先使用大陆镜像", enabled = enabled, sub = "hf-mirror.net 与 Hugging Face 下载失败时自动切换。")
+                ItemContainer {
+                    DesktopButton("校验并修复模型", generation::requestRepair, enabled = enabled)
+                }
+                generation.state.error?.let { ItemTip(it) }
+                if (generation.state.editorPath == null && generation.state.single && generation.state.progress.isNotBlank()) {
+                    ItemTip(generation.state.progress)
+                }
+            }
+        }
         TimingInputLatencySettings(controller, openCalibration)
         TimingCaptureSettings(controller)
         TimingControlSettings(controller)

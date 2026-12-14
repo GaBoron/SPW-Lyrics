@@ -49,7 +49,12 @@ internal fun TimingCaptureControls(controller: LyricsTimingController, keyboard:
                 }
             }
             val options: @Composable () -> Unit = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    controller.generation?.let { generation ->
+                        val enabled = controller.canStartTiming && !generation.state.busy && !generation.state.paused
+                        DesktopButton("自动打轴", controller::autoTime, enabled = enabled, glyph = DesktopGlyph.Waveform)
+                        DesktopButton("手动搜索歌词", controller::searchTimingLyrics, enabled = enabled, glyph = DesktopGlyph.Search)
+                    }
                     Box {
                         DesktopButton("分词", { splitting = true }, enabled = canEditText, glyph = DesktopGlyph.Chevron)
                         PopupActionMenu(splitting && canEditText, { splitting = false }) {
@@ -88,7 +93,7 @@ internal fun TimingCaptureControls(controller: LyricsTimingController, keyboard:
                     DesktopButton("打轴设置", openSettings)
                 }
             }
-            dev.gaboron.spwlyrics.integration.workspace.LyricsLayoutTransition(maxWidth >= 900.dp) { wide ->
+            dev.gaboron.spwlyrics.integration.workspace.LyricsLayoutTransition(maxWidth >= 1240.dp) { wide ->
                 if (wide) JustifiedRow(startContent = capture, endContent = options, verticalAlignment = Alignment.CenterVertically)
                 else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     capture()

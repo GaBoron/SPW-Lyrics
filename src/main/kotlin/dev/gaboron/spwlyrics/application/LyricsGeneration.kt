@@ -3,6 +3,7 @@ package dev.gaboron.spwlyrics.application
 import dev.gaboron.spwlyrics.codec.MetadataLyricsExport
 import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.codec.MetadataLyricsImport
+import dev.gaboron.spwlyrics.codec.MissingLyricTimestamp
 import dev.gaboron.spwlyrics.codec.alignedTtml
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
@@ -52,16 +53,24 @@ internal class LyricsGeneration(
         for (extension in GenerationFiles.extensions) {
             if (revision.sidecars[extension] == null) continue
             val file = files.sidecar(audio, extension)
-            val source = readSidecar(file, extension) ?: continue
+            val source = withTimestamps { readSidecar(file, extension) } ?: continue
             return GenerationDraft(revision, file.fileName.toString(), source)
         }
         val embedded = runCatching { files.embedded(audio) }
-        val source = embedded.getOrNull()?.takeIf { it.isNotBlank() }?.let(MetadataLyricsImport::preview)
+        val source = withTimestamps { embedded.getOrNull()?.let(MetadataLyricsImport::preview) }
         if (source != null) return GenerationDraft(revision, "内嵌歌词", source)
         val cached = cachedDocument(track)
         if (cached != null) return GenerationDraft(revision, "本地缓存", cached)
         embedded.getOrThrow()
         throw GenerationSkipped("未找到逐行歌词，请先在手动搜索中选择歌词，或放入同名 TTML、SPL、LRC 文件。")
+    }
+
+    // Plain lyrics may coexist with timed lyrics in the tags or cache. Other parse errors
+    // remain visible so a damaged file cannot silently change the source.
+    private fun withTimestamps(read: () -> LyricsDocument?) = try {
+        read()
+    } catch (_: MissingLyricTimestamp) {
+        null
     }
 
     private fun readSidecar(file: Path, extension: String): LyricsDocument? {
@@ -77,13 +86,19 @@ internal class LyricsGeneration(
         return MetadataLyricsImport.preview(raw)
     }
 
-    fun generate(track: TrackQuery, audio: Path, align: (LyricsDocument) -> LyricsDocument): GenerationDraft {
-        val draft = open(track, audio, loadDraft = false)
+    fun editorInput(track: TrackQuery, audio: Path, editor: LyricsDocument?): GenerationDraft {
+        val input = if (editor == null) open(track, audio, loadDraft = false)
+            else GenerationDraft(files.revision(audio), "编辑中的歌词", editor)
+        requireLineTiming(input.source)
+        return input
+    }
+
+    fun generate(track: TrackQuery, audio: Path, align: (LyricsDocument) -> LyricsDocument) =
+        generate(audio, open(track, audio, loadDraft = false), align)
+
+    fun generate(audio: Path, draft: GenerationDraft, align: (LyricsDocument) -> LyricsDocument): GenerationDraft {
         val source = draft.source
-        if (source.isInstrumental) throw GenerationSkipped("已跳过纯音乐。")
-        val leads = source.lines.filter { !it.sourceCredit && !it.background && it.text.isNotBlank() }
-        if (leads.isEmpty() || leads.any { it.startMs == null }) throw GenerationSkipped("缺少可用的逐行时间，请先补全行时间。")
-        if (leads.all { it.words.isNotEmpty() }) throw GenerationSkipped("已有完整的逐字时间。")
+        requireLineTiming(source)
         // MetadataTimedLyricsReader applied [offset:] when parsing. Never emit it a second time.
         val aligned = align(source).copy(rawTtml = null, metadata = source.metadata - "offset")
         check(aligned.lines.size == source.lines.size && aligned.lines.indices.all { index ->
@@ -100,6 +115,15 @@ internal class LyricsGeneration(
         check(MetadataLyricsImport.preview(ttml)?.lines?.any { it.words.isNotEmpty() } == true) { "TTML 逐字时间校验失败。" }
         check(files.revision(audio) == draft.revision) { "生成期间歌曲或歌词已改变，请重新生成。" }
         return draft.copy(result = aligned.copy(format = LyricsFormat.TTML, rawTtml = ttml))
+    }
+
+    private fun requireLineTiming(source: LyricsDocument) {
+        if (source.isInstrumental) throw GenerationSkipped("已跳过纯音乐。")
+        val leads = source.lines.filter { !it.sourceCredit && !it.background && it.text.isNotBlank() }
+        if (leads.isEmpty() || leads.any { it.startMs == null }) {
+            throw GenerationSkipped("缺少逐行时间，请使用“手动搜索歌词”导入。")
+        }
+        if (leads.all { it.words.isNotEmpty() }) throw GenerationSkipped("已有完整的逐字时间。")
     }
 
     fun remember(track: TrackQuery, draft: GenerationDraft) {

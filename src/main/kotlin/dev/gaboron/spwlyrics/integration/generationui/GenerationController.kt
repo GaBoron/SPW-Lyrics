@@ -6,11 +6,17 @@ import androidx.compose.runtime.setValue
 import dev.gaboron.spwlyrics.application.GenerationDraft
 import dev.gaboron.spwlyrics.application.GenerationSkipped
 import dev.gaboron.spwlyrics.application.LyricsGeneration
+import dev.gaboron.spwlyrics.application.generation.AlignmentPreview
 import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
+import dev.gaboron.spwlyrics.codec.TtmlEditCodec
+import dev.gaboron.spwlyrics.domain.AutoTimingOptions
+import dev.gaboron.spwlyrics.domain.EditableLyrics
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationEngine
+import dev.gaboron.spwlyrics.integration.generationengine.GenerationModel
 import dev.gaboron.spwlyrics.integration.localMediaPath
+import dev.gaboron.spwlyrics.storage.LyricsUiStateStore
 import dev.gaboron.spwlyrics.storage.replaceGenerationFile
 import java.awt.EventQueue
 import java.nio.file.Files
@@ -19,7 +25,7 @@ import java.util.concurrent.Executors
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-internal enum class GenerationPhase { IDLE, LOADING, PREPARING, GENERATING, SAVING, RESTORING }
+internal enum class GenerationPhase { IDLE, LOADING, CONFIRM, EDITING, PREPARING, GENERATING, SAVING, RESTORING }
 internal enum class GenerationStatus { QUEUED, RUNNING, GENERATED, SAVED, FAILED, SKIPPED }
 
 internal data class GenerationState(
@@ -29,8 +35,11 @@ internal data class GenerationState(
     val source: LyricsDocument? = null,
     val sourceName: String = "",
     val result: LyricsDocument? = null,
-    val ready: Boolean = false,
-    val separationReady: Boolean = false,
+    val missing: List<GenerationModel> = emptyList(),
+    val device: String = "",
+    val line: AlignmentPreview? = null,
+    val single: Boolean = false,
+    val editorPath: String? = null,
     val phase: GenerationPhase = GenerationPhase.IDLE,
     val paused: Boolean = false,
     val progress: String = "",
@@ -44,19 +53,29 @@ internal data class GenerationState(
 }
 
 @Serializable
-private data class GenerationQueue(val keys: List<String>, val language: String, val separate: Boolean)
+private data class GenerationQueue(val keys: List<String>, val language: String, val separate: Boolean, val gpu: Boolean = true)
 
 /** Owned by the plugin, not a composition. All commands and all published state run on the EDT. */
 internal class GenerationController(
     root: Path,
+    private val preferences: LyricsUiStateStore,
     private val currentTrack: () -> TrackQuery?,
-    private val library: () -> List<TrackQuery>,
     private val engine: GenerationEngine,
     private val afterSaved: (TrackQuery, Boolean?, String?) -> Unit,
     cachedDocument: (TrackQuery) -> LyricsDocument? = { null },
 ) : AutoCloseable {
     var state by mutableStateOf(GenerationState())
         private set
+    var options by mutableStateOf(preferences.autoTiming())
+        private set
+    private var afterDownload: (() -> Unit)? = null
+
+    fun configure(value: AutoTimingOptions) {
+        if (!editable) return
+        if (preferences.rememberAutoTiming(value)) options = value
+        else idle(error = "无法保存打轴设置，请检查插件数据目录。")
+    }
+
     private val worker = Executors.newSingleThreadExecutor { task ->
         Thread(task, "spw-lyrics-generation").apply { isDaemon = true }
     }
@@ -65,6 +84,8 @@ internal class GenerationController(
     private val jobs = directory.resolve("队列.json")
     private val checkpoint = directory.resolve("队列进度")
     private val reasons = mutableMapOf<String, String>()
+    private var failures = 0
+    private var skipped = 0
     private var draft: GenerationDraft? = null
     private var queue: GenerationQueue? = null
     private var byKey = emptyMap<String, TrackQuery>()
@@ -72,14 +93,16 @@ internal class GenerationController(
     @Volatile private var epoch = 0L
     private val editable get() = !closed && !state.busy && !state.paused
 
-    fun load() {
+    var initialized = false
+        private set
+
+    fun load(library: List<TrackQuery>) {
         if (!editable) return
+        initialized = true
         val selected = state.selected
         run(GenerationPhase.LOADING) { id ->
             val playing = runCatching(currentTrack).getOrNull()?.takeIf(::local)
-            val songs = runCatching(library)
-            val tracks = (listOfNotNull(playing) + songs.getOrDefault(emptyList())).filter(::local).distinctBy { it.path }
-            if (tracks.isEmpty()) songs.getOrThrow()
+            val tracks = (library + listOfNotNull(playing)).filter(::local).distinctBy { it.path }
             val indexed = tracks.associateBy { it.key }
             val keys = generation.draftKeys()
             val statuses = indexed.keys.filter { it in keys }.associateWith { GenerationStatus.GENERATED }
@@ -88,14 +111,13 @@ internal class GenerationController(
                 else Files.readString(checkpoint).toIntOrNull()?.coerceIn(0, pending.keys.size) ?: 0
             val saved = pending?.copy(keys = pending.keys.drop(completed).filter(indexed::containsKey))
                 ?.takeIf { it.keys.isNotEmpty() }
-            val chosen = saved?.keys?.firstOrNull()?.let(indexed::get) ?: indexed[selected?.key] ?: tracks.firstOrNull()
-            val ready = engine.isReady()
-            val separate = engine.isReady(true)
+            val chosen = saved?.keys?.firstOrNull()?.let(indexed::get) ?: indexed[selected?.key]
+                ?: statuses.keys.firstOrNull()?.let(indexed::get)
             post(id) {
                 byKey = indexed
                 draft = null
                 queue = saved
-                state = GenerationState(tracks = tracks, ready = ready, separationReady = separate,
+                state = GenerationState(tracks = tracks,
                     statuses = statuses + saved?.keys.orEmpty().associateWith { GenerationStatus.QUEUED },
                     remaining = saved?.keys?.size ?: 0, paused = saved != null, selected = chosen,
                     progress = when {
@@ -103,31 +125,20 @@ internal class GenerationController(
                         tracks.isEmpty() -> "没有可用的本地歌曲。"
                         else -> ""
                     })
-                if (chosen != null && saved == null) select(chosen)
+                if (chosen != null && saved == null && chosen.key in statuses) select(chosen)
             }
         }
     }
 
-    fun current() {
-        if (!editable) return
-        run(GenerationPhase.LOADING) { id ->
-            val track = currentTrack()?.takeIf(::local) ?: error("没有正在播放的本地歌曲。")
-            post(id) {
-                val selected = state.tracks.firstOrNull { it.path == track.path } ?: track
-                if (selected !in state.tracks) {
-                    byKey = byKey + (track.key to track)
-                    state = state.copy(tracks = listOf(track) + state.tracks)
-                }
-                idle()
-                select(selected)
-            }
-        }
+    fun viewResults() {
+        if (editable && state.single) state = state.copy(single = false, line = null, device = "", error = null, progress = "")
     }
 
     fun select(track: TrackQuery) {
         if (!editable || track !in state.tracks) return
         draft = null
-        state = state.copy(selected = track, audioPath = null, source = null, sourceName = "", result = null, canRestore = false)
+        state = state.copy(single = false, device = "", line = null, selected = track,
+            audioPath = null, source = null, sourceName = "", result = null, canRestore = false)
         run(GenerationPhase.LOADING) { id ->
             val audio = audio(track)
             val backup = generation.canRestore(audio)
@@ -140,25 +151,105 @@ internal class GenerationController(
         }
     }
 
-    fun prepare(vocalSeparation: Boolean = false) {
+    /** Check before queue creation. Dismissing the prompt cannot start a download or a job. */
+    private fun whenReady(separate: Boolean, single: Boolean, action: (() -> Unit)? = null) {
+        state = state.copy(single = single, line = null, device = "", error = null, progress = "")
+        val missing = runCatching { engine.missing(separate) }.getOrElse {
+            idle(error = describe(it))
+            return
+        }
+        if (missing.isEmpty()) {
+            if (action != null) action() else prepare()
+        } else {
+            afterDownload = action
+            state = state.copy(phase = GenerationPhase.CONFIRM, missing = missing)
+        }
+    }
+
+    fun requestRepair() {
         if (!editable) return
+        state = state.copy(editorPath = null)
+        whenReady(options.separate, single = true)
+    }
+
+    fun prepare() {
+        if (closed || state.phase != GenerationPhase.CONFIRM && !editable) return
+        val continuation = afterDownload
+        afterDownload = null
+        val separate = if (state.paused) queue?.separate ?: options.separate else options.separate
+        val mirror = options.mirrorFirst
         run(GenerationPhase.PREPARING) { id ->
-            engine.prepare(vocalSeparation) { progress(id, it) }
-            val ready = engine.isReady()
-            val separation = engine.isReady(true)
+            engine.prepare(separate, mirror) { progress(id, it) }
             post(id) {
-                state = state.copy(ready = ready, separationReady = separation)
-                idle("本地引擎已就绪。")
+                idle("本地模型已就绪。")
+                continuation?.invoke()
             }
         }
     }
 
-    fun generate(tracks: List<TrackQuery>, language: String, vocalSeparation: Boolean = false) {
-        if (!editable || language !in setOf("auto", "zh", "ja", "en", "ko")) return
-        val keys = tracks.map { it.key }.distinct().filter(byKey::containsKey)
-        if (keys.isEmpty()) return
-        val pending = GenerationQueue(keys, language, vocalSeparation)
+    fun alignEditor(track: TrackQuery, source: LyricsDocument?, apply: (EditableLyrics) -> Boolean) {
+        if (!editable) return
+        val settings = options
+        state = state.copy(single = true, editorPath = track.path, line = null, device = "")
+        run(GenerationPhase.EDITING) { id ->
+            val path = audio(track)
+            val input = generation.editorInput(track, path, source)
+            post(id) {
+                whenReady(settings.separate, single = true) { generateEditor(path, input, settings, apply) }
+            }
+        }
+    }
+
+    private fun generateEditor(
+        path: Path,
+        input: GenerationDraft,
+        settings: AutoTimingOptions,
+        apply: (EditableLyrics) -> Boolean,
+    ) {
+        run(GenerationPhase.EDITING) { id ->
+            val generated = generation.generate(path, input) {
+                align(id, path, it, settings.language, settings.separate, settings.gpu)
+            }
+            val result = TtmlEditCodec.openRaw(checkNotNull(generated.result?.rawTtml))
+            post(id) {
+                if (apply(result)) idle("已补齐逐字时间，请试听校对。")
+                else idle(error = "歌曲或歌词草稿已更改，请重新打轴。")
+            }
+        }
+    }
+
+    private fun align(id: Long, audio: Path, document: LyricsDocument, language: String, separate: Boolean, gpu: Boolean) =
+        engine.align(audio, document, language, separate, gpu,
+            onDevice = { device -> post(id) { state = state.copy(device = device) } },
+            onLine = { line -> post(id) { state = state.copy(line = line) } },
+            onProgress = { progress(id, it) })
+
+    fun generate(tracks: List<TrackQuery>) {
+        if (!editable) return
+        state = state.copy(single = false)
+        val local = tracks.filter(::local).distinctBy { it.path }
+        if (local.isEmpty()) return idle(error = "请选择本地歌曲。")
+        val settings = options
+        whenReady(settings.separate, single = false) {
+            val previous = state.tracks
+            run(GenerationPhase.LOADING) { id ->
+                val indexed = local.associateBy { it.key }
+                val tracksWithResults = (local + previous).distinctBy { it.path }
+                val pending = GenerationQueue(indexed.keys.toList(), settings.language, settings.separate, settings.gpu)
+                post(id) {
+                    byKey = indexed
+                    state = state.copy(tracks = tracksWithResults)
+                    start(pending)
+                }
+            }
+        }
+    }
+
+    private fun start(pending: GenerationQueue) {
+        val keys = pending.keys
         queue = pending
+        failures = 0
+        skipped = 0
         keys.forEach { reasons.remove(it) }
         state = state.copy(statuses = state.statuses + keys.associateWith { GenerationStatus.QUEUED },
             completed = 0, remaining = keys.size)
@@ -170,7 +261,7 @@ internal class GenerationController(
         val track = byKey.getValue(key)
         draft = null
         state = state.copy(selected = track, audioPath = null, source = null, sourceName = "", result = null, canRestore = false,
-            paused = false, statuses = state.statuses + (key to GenerationStatus.RUNNING))
+            paused = false, line = null, device = "", statuses = state.statuses + (key to GenerationStatus.RUNNING))
         val done = state.completed
         run(GenerationPhase.GENERATING) { id ->
             // A cursor avoids rewriting the entire library for every track in a large batch.
@@ -183,7 +274,7 @@ internal class GenerationController(
                 val restore = generation.canRestore(audio)
                 val generated = generation.generate(track, audio) { document ->
                     check(active(id))
-                    engine.align(audio, document, pending.language, pending.separate) { progress(id, it) }
+                    align(id, audio, document, pending.language, pending.separate, pending.gpu)
                 }
                 generated to restore
             }
@@ -191,6 +282,7 @@ internal class GenerationController(
             post(id) {
                 val failure = attempt.exceptionOrNull()
                 if (failure != null) {
+                    if (failure is GenerationSkipped) skipped++ else failures++
                     reasons[key] = describe(failure)
                     val status = if (failure is GenerationSkipped) GenerationStatus.SKIPPED else GenerationStatus.FAILED
                     state = state.copy(statuses = state.statuses + (key to status))
@@ -215,7 +307,10 @@ internal class GenerationController(
                         val error = disk.exceptionOrNull()
                         if (error != null) idle(error = "保存生成记录失败：${describe(error)}")
                         else if (successor != null) next(successor)
-                        else idle("已处理 ${state.completed} 首，生成结果保存在本地草稿中。", reasons[key])
+                        else {
+                            val produced = state.completed - failures - skipped
+                            idle("生成 $produced 首 · 跳过 $skipped 首 · 失败 $failures 首。详情见「打轴结果」。")
+                        }
                     }
                 }
             }
@@ -234,7 +329,9 @@ internal class GenerationController(
 
     fun resume() {
         if (!closed && state.paused) queue?.let { pending ->
-            next(pending, start = state.completed == 0)
+            if (!state.busy) whenReady(pending.separate, single = false) {
+                next(pending, start = state.completed == 0)
+            }
         }
     }
 
@@ -244,7 +341,14 @@ internal class GenerationController(
     }
 
     fun cancel() {
-        if (closed || !(state.paused || state.phase in listOf(GenerationPhase.GENERATING, GenerationPhase.PREPARING))) return
+        if (state.phase == GenerationPhase.CONFIRM || state.phase == GenerationPhase.PREPARING) {
+            afterDownload = null
+            epoch++
+            engine.cancel()
+            idle("已取消准备。")
+            return
+        }
+        if (closed || !(state.paused || state.phase in listOf(GenerationPhase.GENERATING, GenerationPhase.EDITING))) return
         epoch++
         engine.cancel()
         if (queue != null) {
@@ -254,7 +358,7 @@ internal class GenerationController(
                 runCatching { clearJobs() }.onFailure { error -> post(id) { idle(error = describe(error)) } }
             }
         }
-        state = state.copy(paused = false, remaining = 0, statuses = state.statuses.filterValues {
+        state = state.copy(line = null, paused = false, remaining = 0, statuses = state.statuses.filterValues {
             it != GenerationStatus.QUEUED && it != GenerationStatus.RUNNING
         })
         idle("已取消。")
@@ -324,6 +428,7 @@ internal class GenerationController(
 
     override fun close() {
         if (closed) return
+        afterDownload = null
         closed = true
         engine.cancel()
         worker.shutdown()

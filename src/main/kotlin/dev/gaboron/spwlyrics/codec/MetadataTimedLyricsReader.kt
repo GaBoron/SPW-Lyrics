@@ -6,6 +6,8 @@ import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsSource
 
+internal class MissingLyricTimestamp : IllegalArgumentException("歌词缺少时间戳；仅支持 TTML、LRC、增强 LRC 和 SPL。")
+
 /** Reads LRC, enhanced LRC and SPL without confusing terminal/inline markers with repeated lines. */
 internal object MetadataTimedLyricsReader {
     private val marker = Regex("""([\[<])(\d{1,3}):(\d{1,2})(?:[.:](\d{1,6}))?[\]>]""")
@@ -26,7 +28,7 @@ internal object MetadataTimedLyricsReader {
             }
             val markers = marker.findAll(text).toList()
             if (markers.isEmpty()) {
-                require(lines.isNotEmpty()) { "歌词缺少时间戳；仅支持 TTML、LRC、增强 LRC 和 SPL。" }
+                if (lines.isEmpty()) throw MissingLyricTimestamp()
                 lines += LyricLine(lines.last().startMs, lines.last().endMs, text)
                 return@forEach
             }

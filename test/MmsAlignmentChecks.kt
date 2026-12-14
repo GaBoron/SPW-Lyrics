@@ -9,6 +9,7 @@ internal object MmsAlignmentChecks {
     fun run() {
         readings()
         repeatedSymbols()
+        onsetPrior()
         vocabularyOrder()
         uncertainWindows()
         cancellation()
@@ -37,6 +38,19 @@ internal object MmsAlignmentChecks {
         val result = aligner.align(FloatArray(12 * 320), 1_000, "L L")
         check(result.words == listOf(LyricWord(1040, 1080, "L "), LyricWord(1120, 1180, "L")))
         check(result.pauseAfter == listOf(true, false) && result.confidence == 98.6)
+    }
+
+    private fun onsetPrior() {
+        // Two very similar hits. A line cue breaks the tie, but cannot outweigh a clear hit.
+        val frames = Array(60) { floatArrayOf(0f, -12f) }
+        frames[5] = floatArrayOf(-2.1f, -0.1f)
+        frames[45] = floatArrayOf(-2f, -0.1f)
+        val aligner = MmsAligner(vocab = mapOf("<blank>" to 0, "l" to 1)) { frames }
+        val samples = FloatArray(60 * 320)
+        check(aligner.align(samples, 1000, "L").words.single().startMs == 1100L)
+        check(aligner.align(samples, 1000, "L", expectedOnsetMs = 1900).words.single().startMs == 1900L)
+        frames[5] = floatArrayOf(-10f, 0f)
+        check(aligner.align(samples, 1000, "L", expectedOnsetMs = 1900).words.single().startMs == 1100L)
     }
 
     private fun vocabularyOrder() {

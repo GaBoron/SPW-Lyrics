@@ -99,7 +99,6 @@ internal class HostUiBridge(val targets: HostUiDiscovery.Targets, private val lo
                 lyricsToolItem("手动搜索歌词", DesktopGlyph.Search) { workspace.open(LyricsToolPage.SEARCH) }
                 lyricsToolItem("编辑元数据", DesktopGlyph.Lyrics) { workspace.open(LyricsToolPage.METADATA) }
                 lyricsToolItem("批量管理", DesktopGlyph.Library) { workspace.open(LyricsToolPage.BATCH) }
-                lyricsToolItem("自动生成歌词", DesktopGlyph.Waveform) { workspace.open(LyricsToolPage.GENERATION) }
             }
         }
     }

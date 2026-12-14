@@ -80,7 +80,7 @@ internal class MetadataEditorController(
             run({ store.read(path) }, { snapshot ->
                 loaded(snapshot, MetadataLyricsFormat.TTML)
                 lyrics(ttml)
-                state = state.copy(status = "自动生成的歌词已导入草稿，校对后可写入歌曲文件。")
+                state = state.copy(status = "歌词已导入打轴草稿，校对后可写入歌曲文件。")
                 ready()
             })
         }
@@ -389,12 +389,16 @@ internal class MetadataEditorController(
     }
 
     fun openSearch() {
-        val loaded = state.loaded ?: return
-        if (!closed && !state.busy) operations.openSearch(TrackQuery(
+        if (!closed && !state.busy) editingTrack()?.let(operations::openSearch)
+    }
+
+    fun editingTrack(): TrackQuery? {
+        val loaded = state.loaded ?: return null
+        return TrackQuery(
             title = state.draft[AudioMetadataField.TITLE].ifBlank { loaded.path.fileName.toString().substringBeforeLast('.') },
             artists = state.draft[AudioMetadataField.ARTIST].lineSequence().filter(String::isNotBlank).toList(),
             album = state.draft[AudioMetadataField.ALBUM], path = loaded.path.toString(),
-        ))
+        )
     }
 
     fun importLyrics() {

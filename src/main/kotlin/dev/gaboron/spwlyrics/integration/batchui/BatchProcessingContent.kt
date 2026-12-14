@@ -12,13 +12,35 @@ import dev.gaboron.spwlyrics.application.LyricsBatchState
 import dev.gaboron.spwlyrics.integration.composeui.*
 import dev.gaboron.spwlyrics.integration.workspace.*
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorController
+import dev.gaboron.spwlyrics.integration.generationui.GenerationController
+import dev.gaboron.spwlyrics.integration.generationui.GenerationFeedback
+import dev.gaboron.spwlyrics.integration.generationui.GenerationResults
 import java.nio.file.Path
 import dev.gaboron.spwlyrics.integration.tutorialui.tutorialTarget
 
 @OptIn(UnstableSaltUiApi::class)
 @Composable
-internal fun BatchProcessingContent(controller: BatchProcessingActions, editor: MetadataEditorController, tutorial: BatchTutorialStep? = null) {
+internal fun BatchProcessingContent(
+    controller: BatchProcessingActions,
+    editor: MetadataEditorController,
+    tutorial: BatchTutorialStep? = null,
+    generation: GenerationController? = null,
+    canEdit: Boolean = false,
+    editGenerated: () -> Unit = {},
+) {
     val state = controller.state
+    var results by remember { mutableStateOf(false) }
+    val timing = generation?.state
+    LaunchedEffect(generation, timing?.busy, state.busy, state.keys.isEmpty()) {
+        if (generation != null && !state.busy && state.keys.isNotEmpty() && !generation.initialized &&
+            !generation.state.busy && !generation.state.paused) {
+            generation.load(state.snapshot.items.map { it.query })
+        }
+    }
+    if (generation != null && results) {
+        GenerationResults(generation, canEdit, editGenerated) { results = false }
+        return
+    }
     var editing by remember { mutableStateOf(false) }
     var writeOptions by remember { mutableStateOf(false) }
     var afterClose by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -32,7 +54,8 @@ internal fun BatchProcessingContent(controller: BatchProcessingActions, editor: 
             afterClose?.let { action -> afterClose = null; editor.clear(); action() }
         }
     }
-    val editable = state.editable && !editor.state.busy
+    val running = timing?.busy == true || timing?.paused == true
+    val editable = state.editable && !editor.state.busy && !running && afterClose == null
     val closeEditor: (() -> Unit) -> Unit = { action ->
         editor.requestDiscard { editing = false; afterClose = action }
     }
@@ -40,7 +63,7 @@ internal fun BatchProcessingContent(controller: BatchProcessingActions, editor: 
     Column(Modifier.fillMaxSize().onPreviewKeyEvent {
         if (it.type == KeyEventType.KeyDown && it.key == Key.F5) { controller.refresh(); true } else false
     }, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        LyricsStatus("缓存歌词、批量写入所选数据，或点击每首歌旁的编辑图标修改元数据。")
+        LyricsStatus("批量打轴只生成本地草稿。请在「打轴结果」中校对并确认写入。")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             DesktopButton("缓存歌词", { closeEditor { controller.start() } },
                 Modifier.tutorialTarget(BatchTutorialTarget.CACHE),
@@ -48,6 +71,19 @@ internal fun BatchProcessingContent(controller: BatchProcessingActions, editor: 
             DesktopButton("批量写入", { closeEditor { writeOptions = true } },
                 Modifier.tutorialTarget(BatchTutorialTarget.WRITE),
                 enabled = editable && state.selectedKeys.isNotEmpty(), glyph = DesktopGlyph.Edit)
+            if (generation != null) {
+                DesktopButton("批量打轴", {
+                    val tracks = state.snapshot.items.filterIndexed { i, _ -> state.keys[i] in state.selectedKeys }.map { it.query }
+                    closeEditor { generation.generate(tracks) }
+                }, enabled = editable && state.selectedKeys.isNotEmpty(), glyph = DesktopGlyph.Waveform)
+                DesktopButton("打轴结果", {
+                    closeEditor {
+                        generation.viewResults()
+                        results = true
+                    }
+                },
+                    enabled = state.editable && !editor.state.busy && afterClose == null && !(generation.state.single && running))
+            }
             androidx.compose.animation.AnimatedVisibility(state.active,
                 enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandHorizontally(),
                 exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkHorizontally()) {
@@ -62,7 +98,10 @@ internal fun BatchProcessingContent(controller: BatchProcessingActions, editor: 
                 enabled = editable && state.snapshot.items.any { it.state == LyricsBatchItemState.FAILED })
             DesktopButton("刷新音乐库", controller::refresh, Modifier.tutorialTarget(BatchTutorialTarget.REFRESH), enabled = editable, glyph = DesktopGlyph.Refresh)
         }
-        BatchProgressPanel(state, summary, Modifier.fillMaxWidth().tutorialTarget(BatchTutorialTarget.PROGRESS))
+        if (generation != null && !state.active && !generation.state.single &&
+            (running || generation.state.progress.isNotEmpty() || generation.state.error != null)) {
+            GenerationFeedback(generation)
+        } else BatchProgressPanel(state, summary, Modifier.fillMaxWidth().tutorialTarget(BatchTutorialTarget.PROGRESS))
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("已选 ${summary.selected} / ${state.snapshot.items.size} 首", Modifier.padding(vertical = 8.dp), color = SaltTheme.colors.subText, style = SaltTheme.textStyles.sub)
             Box(Modifier.tutorialTarget(BatchTutorialTarget.REPROCESS)) {
@@ -76,7 +115,7 @@ internal fun BatchProcessingContent(controller: BatchProcessingActions, editor: 
             val wide = maxWidth >= 900.dp
             val list: @Composable (Modifier) -> Unit = { modifier ->
                 BatchTrackList(state, controller::select, { query ->
-                    if (afterClose == null) {
+                    if (afterClose == null && !running) {
                         editing = true
                         editor.openPath(Path.of(query.path))
                     }

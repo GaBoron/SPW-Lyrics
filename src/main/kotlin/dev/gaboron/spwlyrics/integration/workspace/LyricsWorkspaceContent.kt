@@ -10,7 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.gaboron.spwlyrics.integration.batchui.*
 import dev.gaboron.spwlyrics.integration.composeui.*
-import dev.gaboron.spwlyrics.integration.generationui.GenerationContent
+import dev.gaboron.spwlyrics.integration.generationui.GenerationSetup
 import dev.gaboron.spwlyrics.integration.manualui.*
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataDiscardDialog
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorContent
@@ -36,16 +36,12 @@ internal fun LyricsWorkspaceContent(session: LyricsWorkspaceSession, close: () -
                         LyricsToolPage.SEARCH -> ManualTutorialPage(session)
                         LyricsToolPage.METADATA -> MetadataTutorialPage(session)
                         LyricsToolPage.BATCH -> BatchTutorialPage(session)
-                        LyricsToolPage.GENERATION -> LyricsViewport(Modifier.fillMaxSize()) {
-                            val editor = session.metadata.state
-                            GenerationContent(session.generation, !editor.busy && editor.onlineImport == null,
-                                session::editGeneratedLyrics)
-                        }
                     }
                 }
             }
         }
     }
+    GenerationSetup(session.generation)
     MetadataDiscardDialog(session.metadata)
     MetadataDiscardDialog(session.batchMetadata)
     MetadataWriteDialog(session.metadata)
@@ -89,7 +85,10 @@ private fun BatchTutorialPage(session: LyricsWorkspaceSession) {
         val controller = remember(demo, step?.scene) { demo?.controller(step?.scene ?: BatchTutorialScene.READY) }
         key(demo) {
             LyricsViewport(Modifier.fillMaxSize()) {
-                BatchProcessingContent(controller ?: session.batch, demo?.metadata?.editor ?: session.batchMetadata, step)
+                BatchProcessingContent(controller ?: session.batch, demo?.metadata?.editor ?: session.batchMetadata, step,
+                    generation = session.generation.takeIf { demo == null },
+                    canEdit = !session.metadata.state.busy && session.metadata.state.onlineImport == null,
+                    editGenerated = session::editGeneratedLyrics)
             }
         }
     }

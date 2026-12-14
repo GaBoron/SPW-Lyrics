@@ -28,7 +28,11 @@ kotlin {
 
 // The upstream JAR also includes symbols and native libraries for unrelated platforms.
 // Keep the JVM binding, notices and just the two desktop targets supported by the decoder.
-val onnxVersion = "1.32.0"
+// The DirectML native distribution and Java binding share the 1.24 C API.
+// NuGet supplies the DirectML build, Maven Central supplies the JVM binding.
+val onnxVersion = "1.24.3"
+val directMlVersion = "1.24.4"
+val directMlDistribution = configurations.create("directMlDistribution") { isCanBeConsumed = false }
 val onnxDistribution = configurations.create("onnxDistribution") { isCanBeConsumed = false }
 val desktopOnnx = tasks.register<Jar>("desktopOnnx") {
     archiveFileName.set("onnxruntime-$onnxVersion-desktop.jar")
@@ -36,14 +40,23 @@ val desktopOnnx = tasks.register<Jar>("desktopOnnx") {
     from(onnxDistribution.elements.map { zipTree(it.single().asFile) }) {
         includeEmptyDirs = false
         include(
-            "ai/onnxruntime/**/*.class", "ai/onnxruntime/native/win-x64/*.dll",
+            "ai/onnxruntime/**/*.class", "ai/onnxruntime/native/win-x64/onnxruntime4j_jni.dll",
             "ai/onnxruntime/native/linux-x64/*.so", "META-INF/maven/**",
             "GIT_COMMIT_ID", "Privacy.md", "ThirdPartyNotices.txt",
         )
     }
+    from(directMlDistribution.elements.map { zipTree(it.single().asFile) }) {
+        includeEmptyDirs = false
+        include("runtimes/win-x64/native/*.dll", "LICENSE", "ThirdPartyNotices.txt")
+        eachFile {
+            path = if (name.endsWith(".dll")) "ai/onnxruntime/native/win-x64/$name"
+                else "META-INF/directml/$name"
+        }
+    }
 }
 
 dependencies {
+    directMlDistribution("nuget:microsoft.ml.onnxruntime.directml:$directMlVersion@nupkg")
     onnxDistribution("com.microsoft.onnxruntime:onnxruntime:$onnxVersion")
     implementation(files(desktopOnnx))
     implementation("com.github.wendykierp:JTransforms:3.1")

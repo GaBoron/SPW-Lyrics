@@ -1,6 +1,7 @@
 package dev.gaboron.spwlyrics.application.generation
 
 import dev.gaboron.spwlyrics.domain.LyricWord
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.round
 
@@ -19,7 +20,13 @@ internal class MmsAligner(
     private val blank = vocab.getValue("<blank>")
     private val letters = vocab.filterKeys { it.length == 1 }.mapKeys { it.key.single() }
 
-    fun align(samples: FloatArray, startMs: Long, text: String, language: String? = null): AcousticMatch {
+    fun align(
+        samples: FloatArray,
+        startMs: Long,
+        text: String,
+        language: String? = null,
+        expectedOnsetMs: Long? = null,
+    ): AcousticMatch {
         checkActive()
         val units = AlignmentPronunciation.units(text, language)
         val pauses = units.map { it.pauseAfter }
@@ -38,7 +45,15 @@ internal class MmsAligner(
         for (unit in units) for (letter in unit.reading) {
             ids[next++] = requireNotNull(letters[letter]) { "对齐模型词表缺少字符：$letter" }
         }
-        val path = decode(frames, ids) ?: return approximate()
+        // Charge the onset prior once, on entering the first nonblank state. Capping
+        // the cost lets a clear acoustic match beat an inaccurate line timestamp.
+        val onsetCost = expectedOnsetMs?.let { expected ->
+            DoubleArray(frames.size) { frame ->
+                val distance = abs(startMs + frame * durationMs / frames.size - expected)
+                ((distance - 120) / 400).coerceIn(0.0, 3.0)
+            }
+        }
+        val path = decode(frames, ids, onsetCost) ?: return approximate()
         fun time(frame: Int) = startMs + round(frame * (durationMs / frames.size)).toLong()
         next = 0
         val words = units.map { unit ->
@@ -53,7 +68,7 @@ internal class MmsAligner(
     private class Path(val starts: IntArray, val ends: IntArray, val meanLogProbability: Double)
 
     /** Even states are blanks. A repeated letter must cross a blank; other letters may skip it. */
-    private fun decode(frames: Array<FloatArray>, ids: IntArray): Path? {
+    private fun decode(frames: Array<FloatArray>, ids: IntArray, onsetCost: DoubleArray?): Path? {
         val repeated = (1 until ids.size).count { ids[it - 1] == ids[it] }
         if (ids.size + repeated > frames.size) return null
         val width = frames.first().size
@@ -66,14 +81,24 @@ internal class MmsAligner(
         var current = DoubleArray(states.size) { Double.NEGATIVE_INFINITY }
         val moves = Array(frames.size) { ByteArray(states.size) }
         previous[0] = frames[0][blank].toDouble()
-        previous[1] = frames[0][ids.first()].toDouble()
+        previous[1] = frames[0][ids.first()].toDouble() - (onsetCost?.get(0) ?: 0.0)
         for (t in 1 until frames.size) {
             if (t % 32 == 0) checkActive()
             for (s in 0..minOf(states.lastIndex, 2 * t + 1)) {
                 var source = s
-                if (s > 0 && previous[s - 1] > previous[source]) source = s - 1
-                if (s > 1 && states[s] != states[s - 2] && previous[s - 2] > previous[source]) source = s - 2
-                current[s] = previous[source] + frames[t][states[s]]
+                var best = previous[s]
+                if (s > 0) {
+                    val advance = previous[s - 1] - if (s == 1) onsetCost?.get(t) ?: 0.0 else 0.0
+                    if (advance > best) {
+                        source = s - 1
+                        best = advance
+                    }
+                }
+                if (s > 1 && states[s] != states[s - 2] && previous[s - 2] > best) {
+                    source = s - 2
+                    best = previous[source]
+                }
+                current[s] = best + frames[t][states[s]]
                 moves[t][s] = (s - source).toByte()
             }
             val swap = current

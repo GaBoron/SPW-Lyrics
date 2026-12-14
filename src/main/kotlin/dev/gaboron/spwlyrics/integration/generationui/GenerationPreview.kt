@@ -59,10 +59,12 @@ internal fun GenerationPreview(controller: GenerationController, canEdit: Boolea
                 }
             }
         }
-        if (state.canRestore || result != null) LyricsActionBar {
+        if (track != null && !state.busy && !state.paused) LyricsActionBar {
             if (state.canRestore) DesktopButton("还原备份", { prompt = GenerationPrompt.RESTORE },
                 enabled = editable, glyph = DesktopGlyph.Undo)
-            if (result != null) {
+            if (result == null) {
+                DesktopButton("手动搜索歌词", edit, glyph = DesktopGlyph.Search, enabled = canEdit)
+            } else {
                 DesktopButton("手动校对", edit, glyph = DesktopGlyph.Edit,
                     enabled = editable && !original && canEdit && result.rawTtml != null)
                 DesktopButton("写入歌词", { prompt = GenerationPrompt.WRITE }, primary = true,

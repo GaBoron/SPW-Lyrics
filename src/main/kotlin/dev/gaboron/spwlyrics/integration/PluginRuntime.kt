@@ -299,7 +299,7 @@ private class PluginRuntimeSession : AutoCloseable {
         val generation = GenerationController(
             root,
             currentTrack = ::currentQuery,
-            library = libraryTracks::load,
+            preferences = uiState,
             engine = GenerationEngine(root.resolve("自动生成歌词").resolve("引擎"), ffmpeg = ffmpeg),
             afterSaved = { query, embedded, sidecar ->
                 if (!closed) {

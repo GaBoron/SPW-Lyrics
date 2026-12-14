@@ -3,7 +3,7 @@ package dev.gaboron.spwlyrics.integration.generationengine
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtException
-import ai.onnxruntime.OrtProvider
+import ai.onnxruntime.OrtHardwareDevice
 import ai.onnxruntime.OrtSession
 import java.nio.FloatBuffer
 import java.nio.file.Path
@@ -14,8 +14,13 @@ import kotlin.math.sqrt
 /** An invocation owns its native session. Only the ONNX environment is process-wide. */
 internal class AcousticSession(private val path: Path, private val job: GenerationJob) : AutoCloseable {
     private val environment = OrtEnvironment.getEnvironment().apply { setTelemetry(false) }
-    private var provider = listOf(OrtProvider.CUDA, OrtProvider.DIRECT_ML)
-        .firstOrNull { it in OrtEnvironment.getAvailableProviders() }
+    private var provider = if (!job.preferGpu) null else try {
+        environment.epDevices.filter {
+            it.epName == "DmlExecutionProvider" && it.device.type == OrtHardwareDevice.OrtHardwareDeviceType.GPU
+        }.minByOrNull { it.device.metadata["DxgiHighPerformanceIndex"]?.toIntOrNull() ?: Int.MAX_VALUE }
+    } catch (_: OrtException) {
+        null
+    }
     private var model = try {
         open()
     } catch (error: OrtException) {
@@ -41,16 +46,22 @@ internal class AcousticSession(private val path: Path, private val job: Generati
         try {
             options.setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
             options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            when (provider) {
-                OrtProvider.CUDA -> options.addCUDA()
-                OrtProvider.DIRECT_ML -> {
-                    options.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
-                    options.setMemoryPatternOptimization(false)
-                    options.addDirectML(0)
-                }
-                else -> Unit
+            val gpu = provider
+            if (gpu != null) {
+                options.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
+                options.setMemoryPatternOptimization(false)
+                // The Maven JNI library has no addDirectML binding. The portable EP API
+                // attaches the selected DXGI device from the Windows native runtime.
+                options.addExecutionProvider(listOf(gpu), emptyMap())
             }
-            return Model(environment.createSession(path.toAbsolutePath().toString(), options), options)
+            val device = when {
+                gpu != null -> "GPU · DirectML · ${gpu.device.metadata["Description"] ?: gpu.device.vendor}"
+                job.preferGpu -> "CPU（GPU 不可用）"
+                else -> "CPU"
+            }
+            val session = environment.createSession(path.toAbsolutePath().toString(), options)
+            job.reportDevice(device)
+            return Model(session, options)
         } catch (failure: Throwable) {
             options.close()
             throw failure

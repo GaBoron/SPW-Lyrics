@@ -1,146 +1,143 @@
 package dev.gaboron.spwlyrics.integration.generationui
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.Text
+import dev.gaboron.spwlyrics.application.generation.AlignmentPreview
 import dev.gaboron.spwlyrics.integration.composeui.*
+import dev.gaboron.spwlyrics.integration.generationengine.byteSize
 import dev.gaboron.spwlyrics.integration.workspace.*
-
-private val languages = mapOf("auto" to "自动识别", "zh" to "中文", "ja" to "日语", "en" to "英语", "ko" to "韩语")
-private val checkedSongs = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })
+import kotlinx.coroutines.delay
 
 @Composable
-internal fun GenerationContent(controller: GenerationController, canEdit: Boolean, edit: () -> Unit) {
+internal fun GenerationSetup(controller: GenerationController) {
     val state = controller.state
-    var language by rememberSaveable { mutableStateOf("auto") }
-    var separate by rememberSaveable { mutableStateOf(false) }
-    var checked by rememberSaveable(stateSaver = checkedSongs) { mutableStateOf(emptySet<String>()) }
-    var filter by rememberSaveable { mutableStateOf("") }
-    val listState = rememberLazyListState()
-    var detail by rememberSaveable { mutableStateOf(false) }
-    var setup by remember { mutableStateOf(false) }
-    val editable = !state.busy && !state.paused
-    val prepared = if (separate) state.separationReady else state.ready
-    val selected = remember(state.tracks, checked) { state.tracks.filter { it.path in checked } }
-    val generate = {
-        val tracks = selected.ifEmpty { listOfNotNull(state.selected) }
-        controller.generate(tracks, language, separate)
-    }
-    Column(Modifier.fillMaxSize().onPreviewKeyEvent {
-        if (editable && it.type == KeyEventType.KeyDown && it.key == Key.F5) { controller.load(); true } else false
-    }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        LyricsStatus("为已有歌词自动打轴。可读取内嵌或同名 TTML、SPL、LRC，生成后先预览，确认写入才会修改文件。")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            DesktopButton("当前歌曲", { checked = emptySet(); controller.current(); detail = true }, enabled = editable, glyph = DesktopGlyph.Lyrics)
-            DesktopButton("刷新音乐库", controller::load, enabled = editable, loading = state.phase == GenerationPhase.LOADING,
-                glyph = DesktopGlyph.Refresh)
-            LyricsMenu("语言：${languages.getValue(language)}", languages.keys.toList(), language,
-                { languages.getValue(it) }, { language = it }, enabled = editable)
-            DesktopCheck(separate, { separate = !separate }, editable, "人声分离")
-            when {
-                state.phase == GenerationPhase.GENERATING || state.paused -> {
-                    DesktopButton(if (state.paused) "继续" else "暂停",
-                        { if (state.paused) controller.resume() else controller.pause() }, primary = true)
-                    DesktopButton("停止生成", controller::cancel)
-                }
-                state.phase == GenerationPhase.PREPARING -> DesktopButton("取消准备", controller::cancel)
-                !prepared -> DesktopButton(if (state.ready) "准备分离模型" else "准备引擎", { setup = true },
-                    enabled = editable, primary = true)
-                else -> DesktopButton(if (selected.isEmpty()) "生成本曲" else "生成所选 ${selected.size} 首", generate,
-                    enabled = editable && (selected.isNotEmpty() || state.source != null && state.selected != null),
-                    primary = true, glyph = DesktopGlyph.Waveform)
+    if (state.phase != GenerationPhase.CONFIRM && state.phase != GenerationPhase.PREPARING) return
+    val downloading = state.phase == GenerationPhase.PREPARING
+    DesktopDialog(controller::cancel) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(if (downloading) "准备自动打轴模型" else "下载自动打轴模型？")
+            if (downloading) LyricsStatus(state.progress.ifBlank { "正在校验本地模型…" })
+            else {
+                state.missing.forEach { Text("${it.label} · ${byteSize(it.size)}") }
+                LyricsStatus("MMS-FA INT8 仅限非商业用途（CC BY-NC 4.0）。音频和歌词只在本机处理。")
+                LyricsStatus(if (controller.options.mirrorFirst) "优先使用大陆镜像，失败后尝试官方源。"
+                    else "优先使用官方源，失败后尝试大陆镜像。")
+            }
+            LyricsActionBar {
+                DesktopButton(if (downloading) "取消下载" else "取消", controller::cancel)
+                if (!downloading) DesktopButton("下载并继续", controller::prepare, primary = true)
             }
         }
-        GenerationFeedback(state)
+    }
+}
+
+@Composable
+internal fun GenerationFeedback(controller: GenerationController) {
+    val state = controller.state
+    val queue = state.phase == GenerationPhase.GENERATING || state.paused
+    val editing = state.phase == GenerationPhase.EDITING
+    val message = state.error ?: state.progress.ifBlank {
+        when {
+            editing -> "正在读取歌词…"
+            queue -> "正在自动打轴…"
+            state.busy -> "正在处理…"
+            else -> return
+        }
+    }
+    var showLast by remember(state.line) { mutableStateOf(true) }
+    LaunchedEffect(state.phase, state.line) {
+        if (state.phase == GenerationPhase.IDLE && state.single) {
+            delay(1400)
+            showLast = false
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val detail = listOfNotNull(
+                if (queue) "${state.completed} / ${state.completed + state.remaining} 首 · ${state.selected?.title.orEmpty()}" else null,
+                state.device.takeIf { it.isNotBlank() }, message,
+            ).joinToString("　")
+            Box(Modifier.weight(1f)) {
+                DesktopTooltip(detail) {
+                    Text(detail, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = SaltTheme.textStyles.sub, color = if (state.error == null) SaltTheme.colors.subText else SaltTheme.colors.error)
+                }
+            }
+            if (queue) DesktopButton(if (state.paused) "继续" else "暂停",
+                { if (state.paused) controller.resume() else controller.pause() }, enabled = !state.paused || !state.busy)
+            if (queue || editing) DesktopButton("停止打轴", controller::cancel)
+        }
+        if (editing || queue || state.single && state.error == null && showLast) {
+            state.line?.let { SplitPreview(it) }
+        }
+    }
+}
+
+/** Each update contains a real acoustic match. The next line never waits for an animation. */
+@Composable
+private fun SplitPreview(line: AlignmentPreview) {
+    val reveal = remember(line) { Animatable(0f) }
+    LaunchedEffect(line) { reveal.animateTo(1f, tween(300, easing = LinearEasing)) }
+    val accent = SaltTheme.colors.highlight
+    val fraction = (line.index + 1f) / line.count
+    Box(Modifier.fillMaxWidth().height(3.dp).background(SaltTheme.colors.stroke)) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(accent))
+    }
+    FlowRow(Modifier.fillMaxWidth().heightIn(min = 32.dp, max = 72.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp), maxLines = 2) {
+        // Keep one text layer throughout so letters never cross-fade over their own split positions.
+        line.words.forEachIndexed { index, word ->
+            val delay = .35f * index / line.words.size
+            val part = FastOutSlowInEasing.transform(((reveal.value - delay) / .65f).coerceIn(0f, 1f))
+            Text(word.text, Modifier.padding(end = 4.dp * part)
+                .background(accent.copy(alpha = .14f * part), RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp * part, vertical = 3.dp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+internal fun GenerationResults(controller: GenerationController, canEdit: Boolean, edit: () -> Unit, back: () -> Unit) {
+    val state = controller.state
+    var filter by remember { mutableStateOf("") }
+    val list = rememberLazyListState()
+    var detail by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            DesktopButton("返回批量管理", back)
+            LyricsStatus("选择歌曲预览打轴草稿，确认写入后才会修改文件。")
+        }
+        GenerationFeedback(controller)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val list: @Composable (Modifier) -> Unit = { modifier ->
-                GenerationTrackList(state, checked, { checked = it }, filter, { filter = it }, listState, {
+            val tracks: @Composable (Modifier) -> Unit = { modifier ->
+                GenerationTrackList(state, filter, { filter = it }, list, {
                     controller.select(it)
                     detail = true
                 }, modifier)
             }
             if (maxWidth >= 900.dp) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                list(Modifier.weight(1f).fillMaxHeight())
+                tracks(Modifier.weight(1f).fillMaxHeight())
                 GenerationPreview(controller, canEdit, edit, Modifier.weight(1.05f).fillMaxHeight())
             } else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LyricsTabs(listOf("歌曲列表", "歌词预览"), if (detail) 1 else 0, { detail = it == 1 }, compact = true)
                 LyricsPageTransition(detail, { if (it) 1 else 0 }, Modifier.weight(1f).fillMaxWidth()) { preview ->
-                    if (preview) GenerationPreview(controller, canEdit, edit, Modifier.fillMaxSize()) else list(Modifier.fillMaxSize())
+                    if (preview) GenerationPreview(controller, canEdit, edit, Modifier.fillMaxSize()) else tracks(Modifier.fillMaxSize())
                 }
-            }
-        }
-    }
-    if (setup && editable) GenerationSetup(separate, { setup = false }) {
-        setup = false
-        controller.prepare(separate)
-    }
-}
-
-@Composable
-private fun GenerationFeedback(state: GenerationState) {
-    val queue = state.phase == GenerationPhase.GENERATING || state.paused
-    val total = state.completed + state.remaining
-    val progress by animateFloatAsState(if (total == 0) 0f else state.completed.toFloat() / total,
-        tween(300), label = "generation progress")
-    LyricsLayoutTransition(queue, Modifier.fillMaxWidth()) { running ->
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.weight(1f)) {
-                    val message = state.error ?: state.progress.ifBlank {
-                        when (state.phase) {
-                            GenerationPhase.LOADING -> "正在读取…"
-                            GenerationPhase.PREPARING -> "正在准备本地引擎…"
-                            GenerationPhase.GENERATING -> "正在生成：${state.selected?.title.orEmpty()}"
-                            GenerationPhase.SAVING -> "正在写入歌词…"
-                            GenerationPhase.RESTORING -> "正在还原歌词…"
-                            GenerationPhase.IDLE -> when {
-                                state.paused -> "已暂停生成"
-                                state.ready -> "本地引擎已就绪"
-                                else -> "首次使用需下载对齐模型。"
-                            }
-                        }
-                    }
-                    DesktopTooltip(message) {
-                        Text(message, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            color = if (state.error != null) SaltTheme.colors.error else SaltTheme.colors.subText,
-                            style = SaltTheme.textStyles.sub)
-                    }
-                }
-                if (running) LyricsStatus("${if (state.paused) "已暂停 · " else ""}${state.completed} / $total 首")
-            }
-            if (running) Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(SaltTheme.colors.stroke)) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(SaltTheme.colors.highlight))
-            }
-        }
-    }
-}
-
-@Composable
-private fun GenerationSetup(separate: Boolean, dismiss: () -> Unit, prepare: () -> Unit) {
-    DesktopDialog(dismiss) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("准备本地打轴引擎")
-            Text("首次使用需下载 MMS-FA INT8 模型和词表（约 303 MiB，CC BY-NC 4.0，仅限非商业用途）。")
-            if (separate) Text("人声分离还需 MDX 模型（约 64 MiB）。")
-            LyricsStatus("已安装的模型可复用。音频和歌词仅在本地处理。")
-            LyricsActionBar {
-                DesktopButton("取消", dismiss)
-                DesktopButton("下载并准备", prepare, primary = true)
             }
         }
     }

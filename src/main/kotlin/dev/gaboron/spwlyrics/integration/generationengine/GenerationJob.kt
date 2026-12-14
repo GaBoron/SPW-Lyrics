@@ -5,7 +5,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /** A cancelled operation may only stop its own connection/process, never its successor. */
-internal class GenerationJob {
+internal class GenerationJob(
+    val preferGpu: Boolean = true,
+    val reportDevice: (String) -> Unit = {},
+) {
     @Volatile private var cancelled = false
     private val stop = AtomicReference<(() -> Unit)?>(null)
 

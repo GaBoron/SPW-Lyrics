@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.integration.generationengine
 
+import dev.gaboron.spwlyrics.application.generation.AlignmentPreview
 import dev.gaboron.spwlyrics.application.generation.MmsAligner
 import dev.gaboron.spwlyrics.application.generation.alignVocals
 import dev.gaboron.spwlyrics.domain.LyricsDocument
@@ -23,9 +24,11 @@ internal class GenerationEngine(
     fun isReady(vocalSeparation: Boolean = false): Boolean =
         runCatching { requiredModels(vocalSeparation).all { it.installedAt(models) } }.getOrDefault(false)
 
-    fun prepare(vocalSeparation: Boolean = false, onProgress: (String) -> Unit) = runExclusive { job ->
+    fun missing(vocalSeparation: Boolean) = requiredModels(vocalSeparation).filterNot { it.installedAt(models) }
+
+    fun prepare(vocalSeparation: Boolean = false, mirrorFirst: Boolean = true, onProgress: (String) -> Unit) = runExclusive { job ->
         ffmpeg.executable()
-        requiredModels(vocalSeparation).forEach { it.install(models, job, onProgress) }
+        requiredModels(vocalSeparation).forEach { it.install(models, job, mirrorFirst, onProgress) }
     }
 
     fun align(
@@ -33,8 +36,11 @@ internal class GenerationEngine(
         document: LyricsDocument,
         language: String,
         vocalSeparation: Boolean = false,
+        preferGpu: Boolean = true,
+        onDevice: (String) -> Unit = {},
+        onLine: (AlignmentPreview) -> Unit = {},
         onProgress: (String) -> Unit,
-    ): LyricsDocument = runExclusive { job ->
+    ): LyricsDocument = runExclusive(GenerationJob(preferGpu, onDevice)) { job ->
         require(Files.isRegularFile(audio)) { "找不到本地音频文件。" }
         val input = GenerationInput(document)
         onProgress("正在校验本地模型…")
@@ -47,8 +53,9 @@ internal class GenerationEngine(
         onProgress("正在加载逐字对齐模型…")
         MmsSession(models, job).use { session ->
             val aligner = MmsAligner(job::checkActive, vocabulary, session::predict)
-            val words = alignVocals(pcm, input.targets, vocalSeparation, job::checkActive, onProgress) { samples, start, text ->
-                aligner.align(samples, start, text, language.takeUnless { it.isBlank() || it == "auto" })
+            val hint = language.takeUnless { it.isBlank() || it == "auto" }
+            val words = alignVocals(pcm, input.targets, vocalSeparation, job::checkActive, onProgress, onLine) {
+                samples, start, text, onset -> aligner.align(samples, start, text, hint, onset)
             }
             input.project(words)
         }
@@ -58,8 +65,7 @@ internal class GenerationEngine(
         active.get()?.cancel()
     }
 
-    private fun <T> runExclusive(block: (GenerationJob) -> T): T {
-        val job = GenerationJob()
+    private fun <T> runExclusive(job: GenerationJob = GenerationJob(), block: (GenerationJob) -> T): T {
         check(active.compareAndSet(null, job)) { "请等待上次任务结束。" }
         try {
             job.checkActive()
