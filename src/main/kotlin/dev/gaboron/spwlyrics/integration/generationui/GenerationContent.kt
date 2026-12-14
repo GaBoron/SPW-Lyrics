@@ -111,7 +111,7 @@ private fun GenerationFeedback(state: GenerationState) {
                             GenerationPhase.IDLE -> when {
                                 state.paused -> "已暂停生成"
                                 state.ready -> "本地引擎已就绪"
-                                else -> "首次使用需下载本地引擎和模型。"
+                                else -> "首次使用需下载对齐模型。"
                             }
                         }
                     }
@@ -135,8 +135,8 @@ private fun GenerationSetup(separate: Boolean, dismiss: () -> Unit, prepare: () 
     DesktopDialog(dismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("准备本地打轴引擎")
-            Text("需要 uv 或 Python 3.11–3.13。首次使用会从 PyPI 安装推理依赖，并下载 MMS-FA INT8 模型（约 303 MB，CC BY-NC 4.0，仅限非商业用途）。")
-            if (separate) Text("人声分离还需 MDX 模型（约 64 MB）。")
+            Text("首次使用需下载 MMS-FA INT8 模型和词表（约 303 MiB，CC BY-NC 4.0，仅限非商业用途）。")
+            if (separate) Text("人声分离还需 MDX 模型（约 64 MiB）。")
             LyricsStatus("已安装的模型可复用。音频和歌词仅在本地处理。")
             LyricsActionBar {
                 DesktopButton("取消", dismiss)

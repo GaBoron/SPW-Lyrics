@@ -24,6 +24,8 @@ object RegressionChecks {
         GenerationTimingChecks.run()
         GenerationChecks.run()
         GenerationEngineChecks.run()
+        GenerationAudioChecks.run()
+        MmsAlignmentChecks.run()
         println("Replacement policy, background retry, lyric clock, manual selection, Soda Music, lyric credits, timing text, audio cancellation and batch metadata checks passed")
     }
 

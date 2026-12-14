@@ -32,7 +32,11 @@ internal object TimingPronunciation {
     fun canShow(text: String, useJapanese: Boolean): Boolean =
         containsKana(text) || korean.containsMatchIn(text) || (useJapanese && japanese.containsMatchIn(text))
 
-    fun pieces(text: String, useJapanese: Boolean = containsKana(text)): List<Piece> = buildList {
+    fun pieces(
+        text: String,
+        useJapanese: Boolean = containsKana(text),
+        splitEnglish: Boolean = true,
+    ): List<Piece> = buildList {
         for (match in runs.findAll(text)) {
             val word = match.value
             val offset = match.range.first
@@ -40,7 +44,7 @@ internal object TimingPronunciation {
                 japanese.matches(word) -> if (useJapanese || containsKana(word)) japanesePieces(word)
                 else splitCharacters(word)
                 korean.matches(word) -> KoreanTiming.pieces(word)
-                latin.matches(word) -> {
+                splitEnglish && latin.matches(word) -> {
                     var position = 0
                     EnglishSyllables.split(word).map { syllable ->
                         Piece(position, syllable).also { position += syllable.length }

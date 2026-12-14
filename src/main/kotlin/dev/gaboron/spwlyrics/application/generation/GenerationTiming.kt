@@ -1,24 +1,18 @@
 package dev.gaboron.spwlyrics.application.generation
 
 import dev.gaboron.spwlyrics.domain.LyricWord
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.Base64
 import kotlin.math.round
+import kotlin.math.sqrt
 
-/** The worker sends energy, not audio: 20 ms for sustain and 10 ms for isolated vocal onsets. */
-internal class VocalEnvelope(encoded: String, private val frameMs: Int) {
-    private val frames: FloatArray
+/** Track-wide energy at 20 ms for sustain and 10 ms for isolated vocal onsets. */
+internal class VocalEnvelope(private val frames: FloatArray, private val frameMs: Int) {
     private val peak: Double
     private val noise: Double
     private val sustain: Double
     private val voiced: Double
+    private val activity: Double
 
     init {
-        val bytes = Base64.getDecoder().decode(encoded)
-        require(bytes.size % Float.SIZE_BYTES == 0) { "音量包络数据不完整。" }
-        frames = FloatArray(bytes.size / Float.SIZE_BYTES)
-        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(frames)
         require(frames.all { it.isFinite() && it >= 0 }) { "音量包络数据无效。" }
         // These percentiles describe the entire track. Sort once, not per lyric line.
         val sorted = frames.sortedArray()
@@ -32,10 +26,58 @@ internal class VocalEnvelope(encoded: String, private val frameMs: Int) {
         peak = sorted.lastOrNull()?.toDouble() ?: 0.0
         noise = percentile(0.10)
         sustain = minOf(peak * 0.12, maxOf(noise * 2.5, peak * 0.035))
+        activity = maxOf(percentile(0.35) * 1.6, peak * 0.08)
         voiced = maxOf(percentile(0.25) * 1.4, peak * 0.04)
     }
 
     private fun frame(ms: Long) = round(ms.toDouble() / frameMs).toInt().coerceIn(0, frames.size)
+
+    /** Count overlap using a prefix sum over disjoint lyric ranges, not one full-track mask per shift. */
+    fun estimateOffset(lines: List<AlignmentTarget>): Long {
+        if (peak <= 1e-6 || frames.size < 5) return 0
+        val ranges = mutableListOf<IntRange>()
+        for (line in lines) {
+            val start = frame(line.startMs)
+            val end = frame(line.endMs)
+            if (start >= end) continue
+            val previous = ranges.lastOrNull()
+            if (previous != null && start <= previous.last + 1) {
+                ranges[ranges.lastIndex] = previous.first until maxOf(previous.last + 1, end)
+            } else ranges += start until end
+        }
+        if (ranges.sumOf { it.last - it.first + 1 } < 5) return 0
+        val counts = IntArray(frames.size + 1)
+        for (i in frames.indices) counts[i + 1] = counts[i] + if (frames[i] >= activity) 1 else 0
+        val reach = minOf(5000 / frameMs, frames.lastIndex)
+        val stride = round(50.0 / frameMs).toInt().coerceAtLeast(1)
+        val steps = reach / stride
+        val scores = IntArray(2 * steps + 1) { index ->
+            val shift = (index - steps) * stride
+            ranges.sumOf {
+                counts[(it.last + 1 + shift).coerceIn(0, frames.size)] - counts[(it.first + shift).coerceIn(0, frames.size)]
+            }
+        }
+        val best = scores.indices.maxBy { scores[it] }
+        val median = scores.sortedArray()[steps]
+        if (scores[best] <= maxOf(scores[steps] * 1.12, median * 1.25)) return 0
+        return (best - steps).toLong() * stride * frameMs
+    }
+
+    /** Only trim genuinely quiet lead-in/out after vocal separation. The right endpoint is exclusive. */
+    fun trim(start: Long, end: Long): LongRange {
+        val full = start..end
+        if (end - start <= 300 || peak <= 1e-6 || noise >= peak * 0.12) return full
+        val range = frame(start) until frame(end)
+        if (range.count() < 15) return full
+        val local = range.maxOf { frames[it].toDouble() }
+        if (local <= 1e-6) return full
+        val threshold = minOf(local * 0.18, maxOf(noise * 3.0, local * 0.03))
+        val first = range.first { frames[it] >= threshold }.toLong() * frameMs
+        val last = (range.last { frames[it] >= threshold } + 1L) * frameMs
+        val from = if (first - start > 500) first - 300 else start
+        val to = if (end - last > 650) last + 400 else end
+        return if (to - from < 300) full else from..to
+    }
 
     private fun silence(from: Long, to: Long): Int {
         var longest = 0
@@ -95,6 +137,20 @@ internal class VocalEnvelope(encoded: String, private val frameMs: Int) {
         }
         val combined = 0.72 * acousticScore + 28.0 * hits / words.size
         return (round(combined * 10) / 10).coerceIn(10.0, 99.5)
+    }
+
+    companion object {
+        fun fromPcm(pcm: FloatArray, frameMs: Int, checkActive: () -> Unit): VocalEnvelope {
+            val hop = frameMs * 16
+            val levels = FloatArray((pcm.size + hop - 1) / hop) { frame ->
+                if (frame % 256 == 0) checkActive()
+                val first = frame * hop
+                var energy = 0.0
+                for (i in first until minOf(first + hop, pcm.size)) energy += pcm[i] * pcm[i]
+                sqrt(energy / hop + 1e-12).toFloat()
+            }
+            return VocalEnvelope(levels, frameMs)
+        }
     }
 }
 

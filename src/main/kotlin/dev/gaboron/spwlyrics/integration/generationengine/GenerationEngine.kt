@@ -1,31 +1,31 @@
 package dev.gaboron.spwlyrics.integration.generationengine
 
-import dev.gaboron.spwlyrics.application.generation.processAlignment
+import dev.gaboron.spwlyrics.application.generation.MmsAligner
+import dev.gaboron.spwlyrics.application.generation.alignVocals
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.integration.BundledFfmpeg
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.serialization.json.Json
 
 /** Blocking entry points for the workspace executor. Only explicit preparation can access the network. */
 internal class GenerationEngine(
     cacheDirectory: Path,
-    ffmpeg: BundledFfmpeg = BundledFfmpeg(cacheDirectory.resolveSibling("音频解码器")),
+    private val ffmpeg: BundledFfmpeg = BundledFfmpeg(cacheDirectory.resolveSibling("音频解码器")),
 ) {
-    private val runtime = GenerationRuntime(cacheDirectory.toAbsolutePath().normalize(), ffmpeg)
+    private val models = cacheDirectory.toAbsolutePath().normalize().resolve("models")
     private val active = AtomicReference<GenerationJob?>()
 
+    private fun requiredModels(separate: Boolean) =
+        GenerationModel.entries.filter { it != GenerationModel.VOCALS || separate }
+
     fun isReady(vocalSeparation: Boolean = false): Boolean =
-        runCatching { runtime.isReady(vocalSeparation) }.getOrDefault(false)
+        runCatching { requiredModels(vocalSeparation).all { it.installedAt(models) } }.getOrDefault(false)
 
     fun prepare(vocalSeparation: Boolean = false, onProgress: (String) -> Unit) = runExclusive { job ->
-        runtime.prepare(vocalSeparation, job, onProgress)
+        ffmpeg.executable()
+        requiredModels(vocalSeparation).forEach { it.install(models, job, onProgress) }
     }
 
     fun align(
@@ -36,41 +36,21 @@ internal class GenerationEngine(
         onProgress: (String) -> Unit,
     ): LyricsDocument = runExclusive { job ->
         require(Files.isRegularFile(audio)) { "找不到本地音频文件。" }
-        val timing = GenerationInput(document)
-        val request = buildJsonObject {
-            put("audioPath", audio.toAbsolutePath().toString())
-            put("document", timing.payload())
-            put("vocalSeparation", vocalSeparation)
-            if (language.isNotBlank() && language != "auto") put("languageHint", language)
+        val input = GenerationInput(document)
+        onProgress("正在校验本地模型…")
+        for (model in requiredModels(vocalSeparation)) {
+            check(model.verify(models, job)) { "${model.label}缺失或校验失败，请重新准备本地引擎。" }
         }
-        onProgress("正在加载本地引擎…")
-        val builder = runtime.worker(vocalSeparation, job)
-        try {
-            val acoustic = job.runProcess(builder) { child ->
-                child.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(request.toString()) }
-                var result: JsonObject? = null
-                child.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                    for (line in lines) {
-                        job.checkActive()
-                        val event = Json.parseToJsonElement(line).jsonObject
-                        event["error"]?.let { error("本地对齐失败：${it.jsonPrimitive.content}") }
-                        event["document"]?.let { result = it.jsonObject }
-                        val status = when (event["stage"]?.jsonPrimitive?.content) {
-                            "decoding" -> "解码音频"
-                            "separating" -> "分离人声"
-                            "aligning" -> "逐字对齐"
-                            "postprocessing" -> "整理时间轴"
-                            else -> continue
-                        }
-                        onProgress("$status · ${event.getValue("percent").jsonPrimitive.content}%")
-                    }
-                }
-                checkNotNull(result) { "本地引擎未返回对齐结果，请检查运行环境和可用内存。" }
+        val vocabulary = Json.decodeFromString<Map<String, Int>>(Files.readString(models.resolve(GenerationModel.VOCAB.nameOnDisk)))
+        val pcm = decodeVocals(audio, ffmpeg.executable(), models, vocalSeparation, job, onProgress)
+        job.checkActive()
+        onProgress("正在加载逐字对齐模型…")
+        MmsSession(models, job).use { session ->
+            val aligner = MmsAligner(job::checkActive, vocabulary, session::predict)
+            val words = alignVocals(pcm, input.targets, vocalSeparation, job::checkActive, onProgress) { samples, start, text ->
+                aligner.align(samples, start, text, language.takeUnless { it.isBlank() || it == "auto" })
             }
-            job.checkActive()
-            timing.project(processAlignment(timing.constrain(acoustic)))
-        } finally {
-            builder.directory().deleteRecursively()
+            input.project(words)
         }
     }
 
@@ -87,6 +67,8 @@ internal class GenerationEngine(
         } catch (error: Exception) {
             job.checkActive()
             throw error
+        } catch (error: LinkageError) {
+            throw IllegalStateException("无法加载本地推理引擎，请检查系统架构及插件安装是否完整。", error)
         } finally {
             active.compareAndSet(job, null)
         }

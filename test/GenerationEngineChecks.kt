@@ -12,11 +12,6 @@ import java.nio.file.Files
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 
 internal object GenerationEngineChecks {
     fun run() {
@@ -36,15 +31,10 @@ internal object GenerationEngineChecks {
             ), rawTtml = "<tt/>",
         )
         val input = GenerationInput(source)
-        val rows = input.payload().getValue("lines").jsonArray
-        check(rows.map { it.jsonObject.getValue("startMs").jsonPrimitive.long } == listOf(1000L, 3000L))
-        val aligned = Json.parseToJsonElement("""
-            {"lines":[{"cells":[{"text":"你","startMs":980,"endMs":1750}]},
-                      {"cells":[{"text":"你","startMs":2900,"endMs":3930}]}]}
-        """.trimIndent()).jsonObject
-        val bounds = input.constrain(aligned).getValue("lines").jsonArray
-        check(bounds[0].jsonObject.getValue("upperBoundMs").jsonPrimitive.long == 2000L)
-        check(bounds[1].jsonObject.getValue("lowerBoundMs").jsonPrimitive.long == 2500L)
+        check(input.targets.map { it.startMs } == listOf(1000L, 3000L))
+        val aligned = listOf(listOf(LyricWord(980, 1750, "你")), listOf(LyricWord(2900, 3930, "你")))
+        check(input.targets[0].upperBoundMs == 2000L)
+        check(input.targets[1].lowerBoundMs == 2500L)
         val result = input.project(aligned)
         check(result.rawTtml == null)
         check(listOf(1, 2, 4).all { source.lines[it] == result.lines[it] })
@@ -52,7 +42,7 @@ internal object GenerationEngineChecks {
             startMs = 2900, endMs = 3930, words = listOf(LyricWord(2900, 3930, " 你 ")),
         ))
         check(result.lines[3].romanization == "ni" && result.lines[3].startMs == 980L)
-        val mismatch = Json.parseToJsonElement(aligned.toString().replace("你", "我")).jsonObject
+        val mismatch = aligned.map { row -> row.map { it.copy(text = "我") } }
         check(runCatching { input.project(mismatch) }.isFailure)
     }
 

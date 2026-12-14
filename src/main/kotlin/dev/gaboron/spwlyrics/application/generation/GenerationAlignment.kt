@@ -1,41 +1,91 @@
 package dev.gaboron.spwlyrics.application.generation
 
 import dev.gaboron.spwlyrics.domain.LyricWord
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.double
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
-import kotlinx.serialization.json.put
 import kotlin.math.round
 
-/** Convert raw acoustic hits to display timings, retaining source indices and unaligned rows. */
-internal fun processAlignment(raw: JsonObject): JsonObject {
-    val duration = raw.getValue("audioDurationMs").jsonPrimitive.long
-    require(duration in 1..Int.MAX_VALUE.toLong()) { "无法读取音频时长。" }
-    val rms = VocalEnvelope(raw.getValue("rms").jsonPrimitive.content, 20)
-    val onsets = raw.getValue("onsetRms").jsonPrimitive.content.takeIf { it.isNotEmpty() }?.let { VocalEnvelope(it, 10) }
-    val lines = raw.getValue("lines").jsonArray.map { it.jsonObject }.toMutableList()
-    val singing = lines.indices.filter { lines[it]["isMetadataLine"]?.jsonPrimitive?.boolean != true }
+internal data class AlignmentTarget(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val lowerBoundMs: Long = 0,
+    val upperBoundMs: Long = Long.MAX_VALUE,
+)
+
+/** Score independent windows before fitting their results together. A late tail must not move the next search. */
+internal fun alignVocals(
+    pcm: FloatArray,
+    targets: List<AlignmentTarget>,
+    isolated: Boolean,
+    checkActive: () -> Unit,
+    progress: (String) -> Unit,
+    recognize: (FloatArray, Long, String) -> AcousticMatch,
+): List<List<LyricWord>> {
+    val duration = round(pcm.size / 16.0).toLong()
+    require(duration > 0) { "无法读取音频时长。" }
+    val rms = VocalEnvelope.fromPcm(pcm, 20, checkActive)
+    val onsets = if (isolated) VocalEnvelope.fromPcm(pcm, 10, checkActive) else null
+    val offset = rms.estimateOffset(targets)
+    val shifted = if (offset == 0L) targets else targets.map { line ->
+        val start = (line.startMs + offset).coerceAtLeast(0)
+        line.copy(startMs = start, endMs = maxOf(start + 300, line.endMs + offset))
+    }
+    val results = shifted.mapIndexed { i, line ->
+        checkActive()
+        progress("逐字对齐 · ${i + 1} / ${targets.size} 行")
+        val start = line.startMs
+        val end = maxOf(start + 300, line.endMs)
+        fun window(before: Long, after: Long, minimum: Long, limit: Long): LongRange {
+            val from = maxOf(0, start - before)
+            val to = minOf(duration, maxOf(end + after, start + minimum), start + limit)
+            return if (isolated) rms.trim(from, to) else from..to
+        }
+        fun match(span: LongRange): AcousticMatch {
+            checkActive()
+            val first = (span.first * 16).toInt()
+            val last = minOf(pcm.size, (span.last * 16).toInt())
+            return recognize(pcm.copyOfRange(first, last), span.first, line.text)
+        }
+        val narrow = window(800, 450, 1500, 22_000)
+        val wide = window(3000, 3000, 3000, 26_000)
+        require(wide.last - wide.first >= 25) { "第 ${i + 1} 行歌词时间超出音频范围。" }
+        val initial = if (narrow.last - narrow.first < 200) wide else narrow
+        val first = match(initial)
+        val flashes = first.words.count { it.endMs - it.startMs < 60 }
+        val retry = first.words.isEmpty() || first.confidence < 58 ||
+            (first.words.size >= 3 && flashes > first.words.size * 0.4)
+        if (retry && initial != wide) {
+            val second = match(wide)
+            if (rms.confidence(second.words, second.confidence) > rms.confidence(first.words, first.confidence)) {
+                return@mapIndexed second
+            }
+        }
+        first
+    }
+    checkActive()
+    progress("正在整理时间轴…")
+    return processAlignment(shifted, results, duration, rms, onsets)
+}
+
+/** Keep untouched word-timed neighbours as hard bounds, even when a wider search wins. */
+internal fun processAlignment(
+    targets: List<AlignmentTarget>,
+    matches: List<AcousticMatch>,
+    duration: Long,
+    rms: VocalEnvelope,
+    onsets: VocalEnvelope? = null,
+): List<List<LyricWord>> {
+    require(matches.size == targets.size) { "生成结果与原歌词行数不一致。" }
     var previousEnd = 0L
-    var total = 0.0
-    for ((position, index) in singing.withIndex()) {
-        val line = lines[index]
-        val words = line.words()
-        val pauses = line.getValue("pauseAfter").jsonArray.map { it.jsonPrimitive.boolean }
-        val next = singing.getOrNull(position + 1)?.let { lines[it] }
-        val anchor = words.firstOrNull()?.startMs ?: line.time("startMs")
-        val nextHit = next?.get("cells")?.jsonArray?.firstOrNull()?.jsonObject?.time("startMs")
+    return targets.mapIndexed { index, line ->
+        val words = matches[index].words
+        require(words.isNotEmpty()) { "第 ${index + 1} 行未匹配到发音，请检查原歌词或时间。" }
+        val pauses = matches[index].pauseAfter
+        val anchor = words.first().startMs
+        val nextHit = matches.getOrNull(index + 1)?.words?.firstOrNull()?.startMs
         val limit = if (nextHit != null && nextHit > anchor + 250) nextHit
-            else maxOf(line.time("startMs") + 300, next?.time("startMs") ?: (line.time("endMs") + 1_200))
-        // Existing word-timed vocals are anchors, not new alignment targets. A retry's
-        // wider window must not push generated words over an untouched neighbour.
-        val start = maxOf(previousEnd, line["lowerBoundMs"]?.jsonPrimitive?.long ?: 0L)
-        val stop = minOf(duration, line["upperBoundMs"]?.jsonPrimitive?.long ?: duration)
+            else maxOf(line.startMs + 300, targets.getOrNull(index + 1)?.startMs ?: (line.endMs + 1_200))
+        val start = maxOf(previousEnd, line.lowerBoundMs)
+        val stop = minOf(duration, line.upperBoundMs)
         require(start in 0..stop) { "已有逐字时间与待生成行重叠，请检查原歌词。" }
         val cap = minOf(stop, maxOf(limit, start + 100, anchor + 250))
         val timed = words.constrain(start, cap)
@@ -50,37 +100,9 @@ internal fun processAlignment(raw: JsonObject): JsonObject {
             val word = timed[i]
             if (i == 0 || word.startMs - timed[i - 1].endMs >= 150) timed[i] = word.copy(startMs = onsets.onset(word))
         }
-        val confidence = rms.confidence(timed, line.getValue("confidence").jsonPrimitive.double)
-        total += confidence
-        if (timed.isNotEmpty()) previousEnd = timed.last().endMs
-        lines[index] = buildJsonObject {
-            line.forEach { (key, value) -> if (key != "pauseAfter") put(key, value) }
-            put("confidence", confidence)
-            if (timed.isNotEmpty()) {
-                put("startMs", timed.first().startMs)
-                put("endMs", timed.last().endMs)
-                put("cells", JsonArray(timed.map { word ->
-                    buildJsonObject {
-                        put("text", word.text)
-                        put("startMs", word.startMs)
-                        put("endMs", word.endMs)
-                    }
-                }))
-            }
-        }
+        previousEnd = timed.last().endMs
+        timed
     }
-    return buildJsonObject {
-        raw.forEach { (key, value) -> if (key !in setOf("rms", "onsetRms", "audioDurationMs")) put(key, value) }
-        put("lines", JsonArray(lines))
-        put("overallConfidence", if (singing.isEmpty()) 0.0 else round(total / singing.size * 10) / 10)
-    }
-}
-
-private fun JsonObject.time(field: String) = getValue(field).jsonPrimitive.long.coerceIn(0, Int.MAX_VALUE.toLong())
-
-private fun JsonObject.words() = getValue("cells").jsonArray.map {
-    val cell = it.jsonObject
-    LyricWord(cell.time("startMs"), cell.time("endMs"), cell.getValue("text").jsonPrimitive.content)
 }
 
 /** Retain room for the final syllables when a model window straddles the next line. */

@@ -1,6 +1,9 @@
 package dev.gaboron.spwlyrics.regression
 
+import dev.gaboron.spwlyrics.application.generation.AcousticMatch
+import dev.gaboron.spwlyrics.application.generation.AlignmentTarget
 import dev.gaboron.spwlyrics.application.generation.VocalEnvelope
+import dev.gaboron.spwlyrics.application.generation.alignVocals
 import dev.gaboron.spwlyrics.application.generation.processAlignment
 import dev.gaboron.spwlyrics.application.generation.smoothSyllables
 import dev.gaboron.spwlyrics.codec.TtmlCodec
@@ -9,74 +12,81 @@ import dev.gaboron.spwlyrics.codec.TtmlXmlDocument
 import dev.gaboron.spwlyrics.codec.alignedTtml
 import dev.gaboron.spwlyrics.domain.LyricWord
 import dev.gaboron.spwlyrics.domain.LyricsSource
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.Base64
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.double
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 
 internal object GenerationTimingChecks {
     fun run() {
+        offsetAndSilence()
+        independentRetries()
         sustainAndConfidence()
         neighbouringVocals()
         smoothAndSnap()
         ttmlProjection()
     }
 
-    private fun envelope(vararg audible: IntRange, noise: Float = 0.002f): String {
-        val bytes = ByteBuffer.allocate(600 * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
-        repeat(600) { i -> bytes.putFloat(if (audible.any { i in it }) 0.25f else noise) }
-        return Base64.getEncoder().encodeToString(bytes.array())
+    private fun envelope(vararg audible: IntRange, noise: Float = 0.002f) =
+        FloatArray(600) { i -> if (audible.any { i in it }) 0.25f else noise }
+
+    private fun offsetAndSilence() {
+        val targets = listOf(AlignmentTarget("你", 1000, 3000), AlignmentTarget("好", 4000, 6000))
+        val rms = VocalEnvelope(envelope(110..209, 260..359), 20)
+        check(rms.estimateOffset(targets) == 1200L)
+        check(VocalEnvelope(envelope(0..599), 20).estimateOffset(targets) == 0L)
+        val vocals = VocalEnvelope(envelope(150..249), 20)
+        check(vocals.trim(0, 8000) == 2700L..5400L)
+        check(VocalEnvelope(envelope(150..249, noise = 0.08f), 20).trim(0, 8000) == 0L..8000L)
+        val samples = FloatArray(16_000 * 12) { if (it / 320 in 150..249) 0.25f else 0.002f }
+        check(VocalEnvelope.fromPcm(samples, 20) {}.trim(0, 8000) == 2700L..5400L)
+    }
+
+    private fun independentRetries() {
+        val lines = listOf(AlignmentTarget("第一", 1000, 2500), AlignmentTarget("第二", 3200, 4500))
+        val windows = mutableListOf<Long>()
+        val result = alignVocals(FloatArray(160000), lines, false, {}, {}) { samples, start, text ->
+            windows += start
+            val weak = text == "第一" && samples.size < 4_000 * 16
+            val words = when {
+                weak -> listOf(LyricWord(300, 315, "第"), LyricWord(320, 335, "一"))
+                text == "第一" -> listOf(LyricWord(900, 1500, "第"), LyricWord(1500, 4800, "一"))
+                else -> listOf(LyricWord(3300, 3600, "第"), LyricWord(3600, 3900, "二"))
+            }
+            AcousticMatch(words, emptyList(), if (weak) 42.0 else 92.0)
+        }
+        check(windows == listOf(200L, 0L, 2400L))
+        check(result.first().first().startMs == 900L)
+        check(result.first().last().endMs == result.last().first().startMs)
     }
 
     private fun sustainAndConfidence() {
-        val input = Json.parseToJsonElement("""
-            {"rms":"${envelope(25..129, 153..229)}","onsetRms":"","audioDurationMs":12000,
-             "headers":{"ti":"Demo"},"engineInfo":"CTC","lines":[
-             {"isMetadataLine":true,"startMs":0,"endMs":400,"cells":[{"text":"作词：甲"}]},
-             {"isMetadataLine":false,"startMs":500,"endMs":4500,"confidence":90,"translations":["Hi"],
-              "pauseAfter":[false,false,false,true,false,false],"cells":[
-                {"text":"好","startMs":500,"endMs":540},{"text":"久","startMs":660,"endMs":740},
-                {"text":"不","startMs":900,"endMs":2100},{"text":"见 ","startMs":2200,"endMs":2400},
-                {"text":"飞","startMs":3050,"endMs":3110},{"text":"近","startMs":3250,"endMs":4100}]},
-             {"startMs":4700,"endMs":5500,"confidence":80,"pauseAfter":[],"cells":[
-                {"text":"你","startMs":4700,"endMs":5300},{"text":"好","startMs":5200,"endMs":5100}]}]}
-        """).jsonObject
-        val result = processAlignment(input)
-        val rows = result.getValue("lines").jsonArray
-        check(rows.first() == input.getValue("lines").jsonArray.first())
-        check(result["headers"] == input["headers"] && result["rms"] == null)
-        val line = rows[1].jsonObject
-        check(line.getValue("translations").jsonArray.single().jsonPrimitive.content == "Hi")
-        check(line.getValue("confidence").jsonPrimitive.double == 92.8)
-        val words = line.getValue("cells").jsonArray.map {
-            val cell = it.jsonObject
-            cell.getValue("startMs").jsonPrimitive.long..cell.getValue("endMs").jsonPrimitive.long
-        }
-        check(words[0].first == 500L && words.last().last == 4600L)
-        check(words[3].last == 2600L && words[4].first == 3050L)
-        check(words.all { it.last - it.first >= 100 })
-        check(words.zipWithNext().filterIndexed { i, _ -> i != 3 }.all { (a, b) -> a.last == b.first })
-        val repaired = rows[2].jsonObject.getValue("cells").jsonArray
-        val previous = repaired[0].jsonObject.getValue("endMs").jsonPrimitive.long
-        val next = repaired[1].jsonObject
-        check(previous <= next.getValue("startMs").jsonPrimitive.long && previous < next.getValue("endMs").jsonPrimitive.long)
+        val rms = VocalEnvelope(envelope(25..129, 153..229), 20)
+        val matches = listOf(
+            AcousticMatch(
+                listOf(
+                    LyricWord(500, 540, "好"), LyricWord(660, 740, "久"), LyricWord(900, 2100, "不"),
+                    LyricWord(2200, 2400, "见 "), LyricWord(3050, 3110, "飞"), LyricWord(3250, 4100, "近"),
+                ),
+                listOf(false, false, false, true, false, false), 90.0,
+            ),
+            AcousticMatch(listOf(LyricWord(4700, 5300, "你"), LyricWord(5200, 5100, "好")), emptyList(), 80.0),
+        )
+        val lines = listOf(AlignmentTarget("好久不见 飞近", 500, 4500), AlignmentTarget("你好", 4700, 5500))
+        val (words, repaired) = processAlignment(lines, matches, 12_000, rms)
+        check(rms.confidence(words, 90.0) == 92.8)
+        check(words[0].startMs == 500L && words.last().endMs == 4600L)
+        check(words[3].endMs == 2600L && words[4].startMs == 3050L)
+        check(words.all { it.endMs - it.startMs >= 100 })
+        check(words.zipWithNext().filterIndexed { i, _ -> i != 3 }.all { (a, b) -> a.endMs == b.startMs })
+        check(repaired[0].endMs <= repaired[1].startMs && repaired[0].endMs < repaired[1].endMs)
     }
 
     private fun neighbouringVocals() {
-        val input = Json.parseToJsonElement("""
-            {"rms":"${envelope(10..279)}","onsetRms":"${envelope(10..500)}","audioDurationMs":12000,
-             "lines":[{"startMs":0,"endMs":5500,"confidence":88,"pauseAfter":[],
-                       "lowerBoundMs":1200,"upperBoundMs":3300,
-                       "cells":[{"text":"你","startMs":900,"endMs":1600},{"text":"好","startMs":2100,"endMs":3600}]}]}
-        """).jsonObject
-        val row = processAlignment(input).getValue("lines").jsonArray.single().jsonObject
-        check(row.getValue("startMs").jsonPrimitive.long == 1200L)
-        check(row.getValue("endMs").jsonPrimitive.long == 3300L)
+        val line = AlignmentTarget("你好", 0, 5500, lowerBoundMs = 1200, upperBoundMs = 3300)
+        val match = AcousticMatch(listOf(LyricWord(900, 1600, "你"), LyricWord(2100, 3600, "好")), emptyList(), 88.0)
+        val row = processAlignment(
+            listOf(line), listOf(match), 12_000,
+            VocalEnvelope(envelope(10..279), 20), VocalEnvelope(envelope(10..500), 10),
+        ).single()
+        check(row.first().startMs == 1200L)
+        check(row.last().endMs == 3300L)
     }
 
     private fun smoothAndSnap() {

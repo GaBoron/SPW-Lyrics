@@ -1,0 +1,102 @@
+package dev.gaboron.spwlyrics.application.generation
+
+import dev.gaboron.spwlyrics.domain.LyricWord
+import kotlin.math.exp
+import kotlin.math.round
+
+internal data class AcousticMatch(
+    val words: List<LyricWord>,
+    val pauseAfter: List<Boolean>,
+    val confidence: Double,
+)
+
+/** MMS-FA emits one row of log probabilities per frame for a 16 kHz mono window. */
+internal class MmsAligner(
+    private val checkActive: () -> Unit = {},
+    vocab: Map<String, Int>,
+    private val infer: (FloatArray) -> Array<FloatArray>,
+) {
+    private val blank = vocab.getValue("<blank>")
+    private val letters = vocab.filterKeys { it.length == 1 }.mapKeys { it.key.single() }
+
+    fun align(samples: FloatArray, startMs: Long, text: String, language: String? = null): AcousticMatch {
+        checkActive()
+        val units = AlignmentPronunciation.units(text, language)
+        val pauses = units.map { it.pauseAfter }
+        val durationMs = samples.size / 16.0
+        // Very short or unpronounceable windows can still be edited. A low score requests a wider retry.
+        fun approximate(): AcousticMatch {
+            fun at(index: Int) = startMs + round(durationMs * index / units.size).toLong()
+            return AcousticMatch(units.mapIndexed { i, unit -> LyricWord(at(i), at(i + 1), unit.text) }, pauses, 40.0)
+        }
+        if (samples.size < 400 || units.none { it.reading.isNotEmpty() }) return approximate()
+        val frames = infer(samples)
+        val symbols = units.sumOf { it.reading.length }
+        if (symbols > frames.size) return approximate()
+        val ids = IntArray(symbols)
+        var next = 0
+        for (unit in units) for (letter in unit.reading) {
+            ids[next++] = requireNotNull(letters[letter]) { "对齐模型词表缺少字符：$letter" }
+        }
+        val path = decode(frames, ids) ?: return approximate()
+        fun time(frame: Int) = startMs + round(frame * (durationMs / frames.size)).toLong()
+        next = 0
+        val words = units.map { unit ->
+            val start = time(path.starts[next])
+            next += unit.reading.length
+            LyricWord(start, time(path.ends[next - 1]), unit.text)
+        }
+        val confidence = round(1000 * exp(0.28 * path.meanLogProbability.coerceIn(-8.0, 0.0))) / 10
+        return AcousticMatch(words, pauses, confidence.coerceIn(15.0, 99.5))
+    }
+
+    private class Path(val starts: IntArray, val ends: IntArray, val meanLogProbability: Double)
+
+    /** Even states are blanks. A repeated letter must cross a blank; other letters may skip it. */
+    private fun decode(frames: Array<FloatArray>, ids: IntArray): Path? {
+        val repeated = (1 until ids.size).count { ids[it - 1] == ids[it] }
+        if (ids.size + repeated > frames.size) return null
+        val width = frames.first().size
+        require(blank in 0 until width && ids.all { it != blank && it in 0 until width } &&
+            frames.all { row -> row.size == width && row.all { it.isFinite() } }) { "对齐模型输出与词表不匹配。" }
+
+        val states = IntArray(2 * ids.size + 1) { s -> if (s % 2 == 0) blank else ids[s / 2] }
+        // Two score rows suffice. Remember only the 0, 1 or 2 state advance for backtracking.
+        var previous = DoubleArray(states.size) { Double.NEGATIVE_INFINITY }
+        var current = DoubleArray(states.size) { Double.NEGATIVE_INFINITY }
+        val moves = Array(frames.size) { ByteArray(states.size) }
+        previous[0] = frames[0][blank].toDouble()
+        previous[1] = frames[0][ids.first()].toDouble()
+        for (t in 1 until frames.size) {
+            if (t % 32 == 0) checkActive()
+            for (s in 0..minOf(states.lastIndex, 2 * t + 1)) {
+                var source = s
+                if (s > 0 && previous[s - 1] > previous[source]) source = s - 1
+                if (s > 1 && states[s] != states[s - 2] && previous[s - 2] > previous[source]) source = s - 2
+                current[s] = previous[source] + frames[t][states[s]]
+                moves[t][s] = (s - source).toByte()
+            }
+            val swap = current
+            current = previous
+            previous = swap
+        }
+
+        var state = states.lastIndex
+        if (previous[state - 1] > previous[state]) state--
+        val starts = IntArray(ids.size)
+        val ends = IntArray(ids.size)
+        var sum = 0.0
+        var count = 0
+        for (t in frames.indices.reversed()) {
+            if (state % 2 == 1) {
+                val index = state / 2
+                starts[index] = t
+                if (ends[index] == 0) ends[index] = t + 1
+                sum += frames[t][states[state]]
+                count++
+            }
+            state -= moves[t][state]
+        }
+        return Path(starts, ends, sum / count)
+    }
+}
