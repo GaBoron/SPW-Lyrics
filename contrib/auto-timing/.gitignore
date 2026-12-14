@@ -1,0 +1,10 @@
+.gradle/
+build/
+.idea/
+.tmp/
+*.iml
+.kotlin/
+out/
+local.properties
+worker/.venv/
+worker/__pycache__/
