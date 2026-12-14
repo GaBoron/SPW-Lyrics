@@ -1,6 +1,8 @@
 import com.xuncorp.spw.workshop.gradle.PluginPermission
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.internal.KaptGenerateStubsTask
+import java.security.MessageDigest
+import java.util.HexFormat
 
 plugins {
     id("java-library")
@@ -42,9 +44,19 @@ val generateBuildInfo = tasks.register("generateBuildInfo") {
     }
 }
 
+// Reuse the main plugin's verified extractor, not the rest of its runtime.
+val lyricsRoot = layout.projectDirectory.dir("../..")
+val stageDecoderSource = tasks.register<Sync>("stageDecoderSource") {
+    from(lyricsRoot.dir("src/main/kotlin")) {
+        include("dev/gaboron/spwlyrics/integration/BundledFfmpeg.kt")
+    }
+    into(layout.buildDirectory.dir("generated/source/decoder/kotlin"))
+}
+
 sourceSets {
     main {
         kotlin.srcDir(generateBuildInfo)
+        kotlin.srcDir(stageDecoderSource)
     }
 }
 
@@ -65,14 +77,32 @@ val generateWorkerManifest = tasks.register("generateWorkerManifest") {
         }.files.map { file ->
             workerDir.asFile.toPath().relativize(file.toPath()).toString().replace('\\', '/')
         }.sorted()
+        // A rebuilt PR can ship new Python code without changing the plugin version.
+        val digest = MessageDigest.getInstance("SHA-256")
+        relPaths.forEach { path ->
+            digest.update(path.toByteArray(Charsets.UTF_8))
+            digest.update(workerDir.file(path).asFile.readBytes())
+        }
+        val revision = HexFormat.of().formatHex(digest.digest())
         outFile.writeText(
-            (listOf("version=$pluginVersion") + relPaths).joinToString("\n") + "\n",
+            (listOf("version=$pluginVersion+$revision") + relPaths).joinToString("\n") + "\n",
             Charsets.UTF_8
         )
     }
 }
 
 tasks.processResources {
+    from(lyricsRoot.dir("src/main/resources")) {
+        include("native/ffmpeg/windows-x64/ffmpeg.exe", "native/ffmpeg/linux-x64/ffmpeg")
+    }
+    from(lyricsRoot.dir("licenses")) {
+        include("LGPL-2.1.txt", "ffmpeg/**")
+        into("licenses")
+    }
+    from(lyricsRoot.dir("native/ffmpeg")) {
+        include("build.sh", "windows-zig.patch")
+        into("licenses/ffmpeg/build")
+    }
     from(projectDir) {
         include("LICENSE", "THIRD_PARTY_NOTICES.md")
         into("META-INF")

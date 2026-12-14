@@ -16,6 +16,9 @@ def find_ffmpeg() -> str | None:
     explicit = os.environ.get("FFMPEG_PATH", "").strip()
     if explicit and Path(explicit).is_file():
         return explicit
+    bundled = os.environ.get("SPW_LT_BUNDLED_FFMPEG")
+    if bundled and Path(bundled).is_file():
+        return bundled
     return shutil.which("ffmpeg")
 
 
@@ -34,6 +37,9 @@ def decode_audio_pcm(
 
     ffmpeg = find_ffmpeg()
     if ffmpeg:
+        # The small decoder shipped with SPW Lyrics has only the pcm_s16le encoder/muxer.
+        bundled = ffmpeg == os.environ.get("SPW_LT_BUNDLED_FFMPEG")
+        fmt = "s16le" if bundled else "f32le"
         cmd = [
             ffmpeg,
             "-nostdin",
@@ -43,9 +49,9 @@ def decode_audio_pcm(
             str(path),
             "-vn",
             "-acodec",
-            "pcm_f32le",
+            f"pcm_{fmt}",
             "-f",
-            "f32le",
+            fmt,
             "-ac",
             str(channels),
             "-ar",
@@ -63,11 +69,13 @@ def decode_audio_pcm(
         if proc.returncode != 0:
             err = proc.stderr.decode("utf-8", errors="replace").strip()
             raise RuntimeError(f"FFmpeg decode failed ({proc.returncode}): {err}")
-        raw = np.frombuffer(proc.stdout, dtype=np.float32)
+        raw = np.frombuffer(proc.stdout, dtype="<i2" if bundled else "<f4")
         if raw.size == 0:
             raise RuntimeError("FFmpeg produced empty PCM stream")
         usable = (raw.size // channels) * channels
-        pcm = raw[:usable].reshape(-1, channels).T.copy()
+        pcm = raw[:usable].reshape(-1, channels).T.astype(np.float32, order="C")
+        if bundled:
+            pcm /= 32768.0
         return pcm
 
     if path.suffix.lower() == ".wav":

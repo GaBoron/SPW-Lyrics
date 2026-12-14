@@ -1,5 +1,6 @@
 package com.spw.lyrics.timing
 
+import dev.gaboron.spwlyrics.integration.BundledFfmpeg
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
@@ -63,6 +64,7 @@ internal class AlignmentWorkerManager(
                 directory(workerDir.toFile())
                 redirectErrorStream(true)
                 redirectOutput(ProcessBuilder.Redirect.to(workerLog.toFile()))
+                configureDecoder(environment())
                 environment()["PYTHONUTF8"] = "1"
                 environment()["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
                 environment()["SPW_LT_DATA_DIR"] = dataDir.toAbsolutePath().toString()
@@ -157,12 +159,34 @@ internal class AlignmentWorkerManager(
         return fileEntries.size
     }
 
+    internal fun configureDecoder(env: MutableMap<String, String>) {
+        // Keep an explicit full FFmpeg override. The bundled build supports only s16le.
+        env.remove("SPW_LT_BUNDLED_FFMPEG")
+        val explicit = env.remove("FFMPEG_PATH")?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { runCatching { Path.of(it).toAbsolutePath() }.getOrNull() }
+        if (explicit != null && Files.isRegularFile(explicit) && Files.isExecutable(explicit)) {
+            env["FFMPEG_PATH"] = explicit.toString()
+            return
+        }
+        val os = System.getProperty("os.name").lowercase()
+        if (System.getProperty("os.arch").lowercase() in setOf("amd64", "x86_64") &&
+            (os.startsWith("windows") || os == "linux")
+        ) {
+            env["SPW_LT_BUNDLED_FFMPEG"] = BundledFfmpeg(dataDir.resolve("ffmpeg")).executable().toString()
+        } else {
+            val system = findInPath(if (isWindows()) "ffmpeg.exe" else "ffmpeg")
+            check(system != null && Files.isExecutable(system)) { "当前平台需安装 FFmpeg 或设置 FFMPEG_PATH" }
+            env["FFMPEG_PATH"] = system.toAbsolutePath().toString()
+        }
+    }
+
     private fun ensureVenvPython(onStatus: (String) -> Unit): Path {
+        val workerVersion = Files.readString(workerDir.resolve(".extracted_version"), StandardCharsets.UTF_8).trim()
         val existingPython = findVenvPython(workerDir)
         val syncStamp = workerDir.resolve(".synced_version")
         if (existingPython != null) {
             val syncedOk = Files.isRegularFile(syncStamp) &&
-                runCatching { Files.readString(syncStamp, StandardCharsets.UTF_8).trim() }.getOrNull() == pluginVersion
+                runCatching { Files.readString(syncStamp, StandardCharsets.UTF_8).trim() }.getOrNull() == workerVersion
             if (syncedOk) {
                 return existingPython
             }
@@ -222,7 +246,7 @@ internal class AlignmentWorkerManager(
         }
 
         val readyPython = findVenvPython(workerDir) ?: error("环境初始化完成，但未找到虚拟环境 Python")
-        Files.writeString(syncStamp, pluginVersion, StandardCharsets.UTF_8)
+        Files.writeString(syncStamp, workerVersion, StandardCharsets.UTF_8)
         return readyPython
     }
 
