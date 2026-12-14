@@ -98,7 +98,7 @@ class TtmlCodec : LyricCodec {
                         return
                     }
                     when (child.role()) {
-                        "translation", "x-translation" -> {
+                        "translation", "x-translation", "x-rt", "x-rt-before", "x-rt-after" -> {
                             return
                         }
                         "romanization", "transliteration", "x-roman" -> {
