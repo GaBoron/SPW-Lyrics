@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
@@ -28,6 +29,8 @@ internal fun GenerationContent(controller: GenerationController, canEdit: Boolea
     var language by rememberSaveable { mutableStateOf("auto") }
     var separate by rememberSaveable { mutableStateOf(false) }
     var checked by rememberSaveable(stateSaver = checkedSongs) { mutableStateOf(emptySet<String>()) }
+    var filter by rememberSaveable { mutableStateOf("") }
+    val listState = rememberLazyListState()
     var detail by rememberSaveable { mutableStateOf(false) }
     var setup by remember { mutableStateOf(false) }
     val editable = !state.busy && !state.paused
@@ -65,7 +68,7 @@ internal fun GenerationContent(controller: GenerationController, canEdit: Boolea
         GenerationFeedback(state)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val list: @Composable (Modifier) -> Unit = { modifier ->
-                GenerationTrackList(state, checked, { checked = it }, {
+                GenerationTrackList(state, checked, { checked = it }, filter, { filter = it }, listState, {
                     controller.select(it)
                     detail = true
                 }, modifier)

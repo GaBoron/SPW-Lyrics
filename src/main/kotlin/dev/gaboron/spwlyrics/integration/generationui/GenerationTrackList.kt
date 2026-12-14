@@ -4,11 +4,10 @@ import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -24,9 +23,7 @@ import dev.gaboron.spwlyrics.integration.workspace.*
 /** Selecting a row previews it; checkboxes alone control a multi-song job. */
 @Composable
 internal fun GenerationTrackList(state: GenerationState, checked: Set<String>, check: (Set<String>) -> Unit,
-    preview: (TrackQuery) -> Unit, modifier: Modifier) {
-    var filter by rememberSaveable { mutableStateOf("") }
-    val list = rememberLazyListState()
+    filter: String, updateFilter: (String) -> Unit, list: LazyListState, preview: (TrackQuery) -> Unit, modifier: Modifier) {
     val tracks = remember(state.tracks, filter) {
         val query = filter.trim()
         if (query.isEmpty()) state.tracks else state.tracks.filter { track ->
@@ -35,10 +32,9 @@ internal fun GenerationTrackList(state: GenerationState, checked: Set<String>, c
     }
     val editable = !state.busy && !state.paused
     val allChecked = remember(tracks, checked) { tracks.isNotEmpty() && tracks.all { it.path in checked } }
-    LaunchedEffect(filter) { list.scrollToItem(0) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DesktopField(filter, { filter = it }, Modifier.weight(1f), placeholder = "搜索歌名或歌手", glyph = DesktopGlyph.Search)
+            DesktopField(filter, { updateFilter(it); list.requestScrollToItem(0) }, Modifier.weight(1f), placeholder = "搜索歌名或歌手", glyph = DesktopGlyph.Search)
             DesktopButton(if (allChecked) "取消全选" else if (filter.isBlank()) "全选" else "全选结果", {
                 val visible = tracks.mapTo(mutableSetOf()) { it.path }
                 check(if (allChecked) checked - visible else checked + visible)

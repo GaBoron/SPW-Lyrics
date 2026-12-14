@@ -21,7 +21,6 @@ import dev.gaboron.spwlyrics.application.TimingPlayback
 import dev.gaboron.spwlyrics.application.TimingAudioDecoder
 import dev.gaboron.spwlyrics.storage.TimingCalibrationStore
 import dev.gaboron.spwlyrics.integration.timingui.LyricsTimingController
-import java.nio.file.Path
 
 internal enum class LyricsToolPage(val title: String) {
     SEARCH("手动搜索"), METADATA("元数据编辑"), BATCH("批量管理"), GENERATION("自动生成歌词")
@@ -98,9 +97,9 @@ internal class LyricsWorkspaceSession(
 
     fun editGeneratedLyrics() {
         val state = generation.state
-        val track = state.selected ?: return
+        val audio = state.audioPath ?: return
         val ttml = state.result?.rawTtml ?: return
-        metadata.importGenerated(Path.of(track.path), ttml, opening = {
+        metadata.importGenerated(audio, ttml, opening = {
             select(LyricsToolPage.METADATA, initialize = false)
             selectLyricsView(MetadataLyricsView.STRUCTURED)
         }, ready = {

@@ -7,6 +7,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.Text
+import dev.gaboron.spwlyrics.application.LyricsGeneration
 import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.codec.TtmlVocalParts
 import dev.gaboron.spwlyrics.integration.composeui.*
@@ -22,7 +23,8 @@ internal fun GenerationPreview(controller: GenerationController, canEdit: Boolea
     val state = controller.state
     val track = state.selected
     val result = state.result
-    val editable = !state.busy && !state.paused
+    val audio = state.audioPath
+    val editable = audio != null && !state.busy && !state.paused
     var prompt by remember(track?.path, result) { mutableStateOf<GenerationPrompt?>(null) }
     var original by remember(track?.path, result) { mutableStateOf(false) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -69,13 +71,13 @@ internal fun GenerationPreview(controller: GenerationController, canEdit: Boolea
         }
         if (result != null && !canEdit) LyricsStatus("请先完成元数据编辑页的操作，再手动校对。")
     }
-    if (track == null || !editable) return
+    if (audio == null || !editable) return
     when (prompt) {
-        GenerationPrompt.WRITE -> GenerationWriteDialog(Path.of(track.path), { prompt = null }) { format, embedded ->
+        GenerationPrompt.WRITE -> GenerationWriteDialog(audio, { prompt = null }) { format, embedded ->
             prompt = null
             controller.save(format, embedded)
         }
-        GenerationPrompt.RESTORE -> GenerationRestoreDialog(track.path, { prompt = null }) {
+        GenerationPrompt.RESTORE -> GenerationRestoreDialog(audio.toString(), { prompt = null }) {
             prompt = null
             controller.restore()
         }
@@ -89,7 +91,7 @@ private val outputFormats = listOf(MetadataLyricsFormat.TTML, MetadataLyricsForm
 private fun GenerationWriteDialog(audio: Path, dismiss: () -> Unit, write: (MetadataLyricsFormat, Boolean) -> Unit) {
     var format by remember { mutableStateOf(MetadataLyricsFormat.TTML) }
     var embedded by remember { mutableStateOf(false) }
-    val extension = if (format == MetadataLyricsFormat.ENHANCED_LRC) "lrc" else format.storageValue
+    val extension = LyricsGeneration.extension(format)
     val path = if (embedded) audio else audio.resolveSibling(audio.fileName.toString().substringBeforeLast('.') + "." + extension)
     DesktopDialog(dismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
