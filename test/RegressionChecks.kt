@@ -20,6 +20,7 @@ object RegressionChecks {
         TimingTextChecks.run()
         AnalysisProcessChecks.run()
         BatchMetadataChecks.run()
+        GenerationPlaybackChecks.run()
         println("Replacement policy, background retry, lyric clock, manual selection, Soda Music, lyric credits, timing text, audio cancellation and batch metadata checks passed")
     }
 

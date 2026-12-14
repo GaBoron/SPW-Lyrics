@@ -41,6 +41,7 @@ data class ManualOverride(
     val embedded: Boolean = false,
     val parts: Set<LyricsPart> = LyricsPart.ALL,
     val romanizationFirst: Boolean = false,
+    val sidecarExtension: String? = null,
 ) {
     internal val content get() = LyricsPlaybackContent(parts, romanizationFirst)
 }
@@ -57,13 +58,19 @@ interface LyricsCache {
     fun removeOverride(query: TrackQuery)
 
     fun getSelection(query: TrackQuery): ManualOverride? =
-        getOverride(savedLyricsQuery(query))?.takeIf { it.local && it.embedded } ?: getOverride(query)
+        getOverride(savedLyricsQuery(query))?.takeIf { it.local && (it.embedded || it.sidecarExtension != null) } ?: getOverride(query)
 
     fun selectSavedLyrics(query: TrackQuery) = putOverride(savedLyricsQuery(query), ManualOverride(local = true, embedded = true))
 
+    fun selectSavedSidecar(query: TrackQuery, extension: String) {
+        require(extension in setOf("ttml", "spl", "lrc"))
+        putOverride(savedLyricsQuery(query), ManualOverride(local = true, sidecarExtension = extension))
+    }
+
     fun clearSavedLyrics(query: TrackQuery) {
         val saved = savedLyricsQuery(query)
-        if (getOverride(saved)?.embedded == true) putOverride(saved, ManualOverride(local = false))
+        if (getOverride(saved)?.let { it.embedded || it.sidecarExtension != null } == true)
+            putOverride(saved, ManualOverride(local = false))
     }
 }
 

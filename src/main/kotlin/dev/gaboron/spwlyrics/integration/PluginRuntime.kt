@@ -36,6 +36,8 @@ import dev.gaboron.spwlyrics.provider.AppleMusicProvider
 import dev.gaboron.spwlyrics.provider.LrcShareProvider
 import dev.gaboron.spwlyrics.provider.MusicBrainzProvider
 import dev.gaboron.spwlyrics.storage.FileLyricsCache
+import dev.gaboron.spwlyrics.integration.generationengine.GenerationEngine
+import dev.gaboron.spwlyrics.integration.generationui.GenerationController
 import dev.gaboron.spwlyrics.integration.manualui.ManualSearchOperations
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorOperations
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataFilePicker
@@ -111,6 +113,7 @@ private class PluginRuntimeSession : AutoCloseable {
     @Volatile private var batchProcessor: LyricsBatchProcessor? = null
     @Volatile private var precache: LyricsPrecache? = null
     @Volatile private var workspace: LyricsWorkspace? = null
+    private var lyricGeneration: GenerationController? = null
     @Volatile private var timingPlayback: SpwTimingPlayback? = null
     @Volatile private var hostUi: HostUiIntegration? = null
     private var lyricsReloadClock: AutoCloseable? = null
@@ -293,9 +296,29 @@ private class PluginRuntimeSession : AutoCloseable {
             override fun saveCompleted(kind: TutorialKind, value: Boolean) = uiState.rememberTutorialCompleted(kind.storageKey, value)
             override fun claimSponsorTutorial(kind: TutorialKind) = uiState.claimSponsorTutorial(kind.storageKey)
         }
+        val generation = GenerationController(
+            root.resolve("自动生成歌词"),
+            currentTrack = ::currentQuery,
+            library = libraryTracks::load,
+            engine = GenerationEngine(root.resolve("自动生成歌词").resolve("引擎")),
+            afterSaved = { query, embedded, sidecar ->
+                if (!closed) {
+                    localTtmlLyrics.invalidate(query.path)
+                    when (embedded) {
+                        true -> coordinator?.savedLyrics(query)
+                        false -> coordinator?.savedLyrics(query, requireNotNull(sidecar))
+                        null -> coordinator?.restoredLocalLyrics(query)
+                    }
+                    java.awt.EventQueue.invokeLater {
+                        workspace?.session?.manual?.localLyricsSaved(query.path)
+                    }
+                }
+            },
+            cachedDocument = { query -> cache.getLyrics(query)?.document },
+        ).also { lyricGeneration = it }
         workspace = performance.measure(Operation.WORKSPACE) {
             LyricsWorkspace({ LyricsWorkspaceSession(manualOperations, metadataOperations, tutorialPreferences, batch, describeBatchFailure,
-                timingTransport, calibration, SpwTimingAudioDecoder(ffmpeg, performance), uiState) }, ::toastWarning) {
+                timingTransport, calibration, SpwTimingAudioDecoder(ffmpeg, performance), uiState, generation) }, ::toastWarning) {
                 val selected = output.currentSelection()
                 selected?.document?.lrcRedSourceUrl()?.takeIf {
                     !closed && runCatching { isCurrentPlaybackOutput(selected.query) }.getOrDefault(false)
@@ -426,12 +449,13 @@ private class PluginRuntimeSession : AutoCloseable {
         startupRecovery?.close()
         startupRecovery = null
         maintenance.shutdownNow()
-        val resources = listOfNotNull(currentLyricsApi, hostUi, workspace, settings, batchProcessor, precache,
+        val resources = listOfNotNull(currentLyricsApi, hostUi, workspace, lyricGeneration, settings, batchProcessor, precache,
             coordinator, lyricsReloadClock)
         currentLyricsApi = null
         hostUi = null
         lyricsReloadClock = null
         workspace = null
+        lyricGeneration = null
         timingPlayback = null
         cacheFolderOpener = null
         resetTutorialState = null
@@ -462,6 +486,7 @@ private class PluginRuntimeSession : AutoCloseable {
             settings?.automaticReplacementPolicy() ?: AutomaticReplacementPolicy.ALWAYS,
             localTtml,
             { localTtmlLyrics.loadEmbedded(mediaItem.path) },
+            { extension -> localTtmlLyrics.loadSavedSidecar(mediaItem.path, extension) },
         )
         if (phase == LyricsLoadPhase.BEFORE_LOCAL) startupRecovery?.beforeLoadCompleted(query)
         precache?.trackChanged(query)

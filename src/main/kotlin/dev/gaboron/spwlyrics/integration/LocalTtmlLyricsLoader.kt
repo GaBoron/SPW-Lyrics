@@ -20,7 +20,7 @@ internal class LocalTtmlLyricsLoader(
 ) {
     private data class Stamp(val size: Long, val modified: FileTime)
     private data class Snapshot(val stamps: List<Stamp?>, val document: LyricsDocument?, val original: LyricsDocument?)
-    private data class Key(val audio: Path, val embeddedOnly: Boolean)
+    private data class Key(val audio: Path, val embeddedOnly: Boolean, val sidecarExtension: String? = null)
     private val snapshots = object : LinkedHashMap<Key, Snapshot>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Snapshot>?): Boolean = size > 64
     }
@@ -28,6 +28,21 @@ internal class LocalTtmlLyricsLoader(
     fun load(audioPath: String): LyricsDocument? = load(audioPath, embeddedOnly = false)
 
     fun loadEmbedded(audioPath: String): LyricsDocument? = load(audioPath, embeddedOnly = true)
+
+    fun loadSavedSidecar(audioPath: String, extension: String): LyricsDocument? {
+        if (extension !in setOf("ttml", "spl", "lrc")) return null
+        val audio = localMediaPath(audioPath) ?: return null
+        val stem = audio.fileName.toString().substringBeforeLast('.', audio.fileName.toString())
+        val sidecar = audio.resolveSibling("$stem.$extension")
+        val key = Key(audio, false, extension)
+        val stamps = listOf(stamp(sidecar))
+        synchronized(snapshots) { snapshots[key]?.takeIf { it.stamps == stamps }?.let { return it.document } }
+        val document = if (stamps.single() == null) null else runCatching {
+            MetadataLyricsImport.preview(MetadataLyricsImport.read(sidecar))
+        }.getOrNull()
+        synchronized(snapshots) { snapshots[key] = Snapshot(stamps, document, document) }
+        return document
+    }
 
     /** Public readers only inspect content already correlated with a playback callback. */
     fun original(audioPath: String, embeddedOnly: Boolean): LyricsDocument? {
