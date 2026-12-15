@@ -32,6 +32,10 @@ internal fun TimingPanel(controller: LyricsTimingController, controlsModifier: M
     var follow by rememberSaveable { mutableStateOf(false) }
     TimingKeyDispatch(keyboardActive && tool == TimingToolView.LYRICS, keyboard::clear, keyboard::event)
     val list = rememberLazyListState()
+    LaunchedEffect(controller, controller.generation?.background?.drafts, controller.generation?.state?.busy,
+        controller.canStartTiming, controller.audioPath, tool) {
+        if (tool == TimingToolView.LYRICS) controller.applyPendingDraft()
+    }
     LaunchedEffect(controller.selectionRevision) { follow = false }
     // Wait until pointer/button focus and navigation composition settle before enabling shortcuts.
     LaunchedEffect(tool, focusRequest) {

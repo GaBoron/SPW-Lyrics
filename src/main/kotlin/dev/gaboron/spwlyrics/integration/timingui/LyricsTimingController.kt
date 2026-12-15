@@ -5,6 +5,7 @@ import dev.gaboron.spwlyrics.application.*
 import dev.gaboron.spwlyrics.codec.LyricEditTime
 import dev.gaboron.spwlyrics.codec.TtmlEditCodec
 import dev.gaboron.spwlyrics.integration.generationui.GenerationController
+import dev.gaboron.spwlyrics.integration.generationui.DraftSource
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorState
 import dev.gaboron.spwlyrics.codec.TimingTextChange
 import dev.gaboron.spwlyrics.codec.TimingTextFormatting
@@ -203,7 +204,20 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
             return
         }
         pressing.clear()
-        generation?.alignEditor(track, before.preview) { replaceLyrics(before, it) }
+        val loaded = before.loaded ?: return
+        val source = DraftSource(loaded.path, loaded.revision, before.draft.lyrics)
+        generation?.alignEditor(track, before.preview, source) { lyrics ->
+            source.matches(editor.state) && replaceLyrics(editor.state, lyrics)
+        }
+    }
+
+    // Retry once the editor is ready, including when the user reopened the same document.
+    fun applyPendingDraft() {
+        val controller = generation ?: return
+        if (!canStartTiming || controller.state.busy) return
+        val current = editor.state
+        val pending = controller.background.drafts.lastOrNull { it.source?.matches(current) == true } ?: return
+        if (replaceLyrics(current, pending.lyrics)) controller.applied(pending)
     }
 
     fun searchTimingLyrics() {

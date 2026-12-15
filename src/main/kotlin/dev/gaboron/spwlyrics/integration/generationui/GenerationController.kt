@@ -190,7 +190,12 @@ internal class GenerationController(
         }
     }
 
-    fun alignEditor(track: TrackQuery, source: LyricsDocument?, apply: (EditableLyrics) -> Boolean) {
+    fun alignEditor(
+        track: TrackQuery,
+        source: LyricsDocument?,
+        origin: DraftSource? = null,
+        apply: (EditableLyrics) -> Boolean,
+    ) {
         if (!editable) return
         val settings = options
         background.dismiss()
@@ -200,7 +205,7 @@ internal class GenerationController(
             val path = audio(track)
             val input = generation.editorInput(track, path, source)
             post(id) {
-                whenReady(settings.separate, single = true) { generateEditor(path, input, settings) }
+                whenReady(settings.separate, single = true) { generateEditor(path, input, settings, origin) }
             }
         }
     }
@@ -209,6 +214,7 @@ internal class GenerationController(
         path: Path,
         input: GenerationDraft,
         settings: AutoTimingOptions,
+        origin: DraftSource?,
     ) {
         run(GenerationPhase.EDITING) { id ->
             val generated = generation.generate(path, input) {
@@ -218,10 +224,17 @@ internal class GenerationController(
             val result = TtmlEditCodec.openRaw(checkNotNull(lyrics.rawTtml))
             val unresolved = lyrics.lines.count { !it.sourceCredit && !it.background && it.text.isNotBlank() && it.words.isEmpty() }
             post(id) {
-                if (background.deliver(path, result)) idle(if (unresolved == 0) "已补齐逐字时间，请试听校对。"
+                if (background.deliver(path, result, origin)) idle(if (unresolved == 0) "已补齐逐字时间，请试听校对。"
                     else "已生成逐字时间，仍有 $unresolved 行保留原时间，请手动校对。")
-                else idle("已生成独立草稿，请从右下角打开校对。")
+                else idle("已保留独立草稿，可在后台打轴面板打开。")
             }
+        }
+    }
+
+    fun applied(draft: BackgroundDraft) {
+        background.opened(draft)
+        if (state.single && !state.busy && state.editorPath == draft.audio.toString()) {
+            idle("已应用逐字草稿，请试听校对。")
         }
     }
 

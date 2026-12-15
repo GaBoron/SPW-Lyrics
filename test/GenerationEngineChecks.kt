@@ -31,6 +31,16 @@ internal object GenerationEngineChecks {
         val background = dev.gaboron.spwlyrics.integration.generationui.BackgroundTiming()
         val path = java.nio.file.Path.of("song.flac")
         val lyrics = dev.gaboron.spwlyrics.domain.EditableLyrics("<tt/>", emptyList())
+        val revision = dev.gaboron.spwlyrics.storage.AudioFileRevision(10, java.nio.file.attribute.FileTime.fromMillis(2), "song")
+        val source = dev.gaboron.spwlyrics.integration.generationui.DraftSource(path, revision, lyrics.raw)
+        val tags = dev.gaboron.spwlyrics.domain.AudioMetadata(lyrics = lyrics.raw)
+        val loaded = dev.gaboron.spwlyrics.storage.AudioMetadataSnapshot(path, revision, tags)
+        val state = dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorState(
+            loaded = loaded.copy(), draft = tags.copy(), structured = lyrics.copy())
+        check(source.matches(state))
+        check(!source.matches(state.copy(validating = true)))
+        check(!source.matches(state.copy(draft = tags.copy(lyrics = "edited"))))
+        check(!source.matches(state.copy(loaded = loaded.copy(revision = revision.copy(size = 11)))))
         background.attach { error("A detached editor must not receive results") }
         background.detach()
         check(!background.deliver(path, lyrics))

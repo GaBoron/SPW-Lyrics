@@ -22,15 +22,17 @@ import dev.gaboron.spwlyrics.integration.workspace.LyricsToolPage
 import dev.gaboron.spwlyrics.integration.workspace.LyricsWorkspace
 
 /** Lives outside the workspace transition, above the reserved player controls. */
-@Composable
-internal fun GenerationDock(workspace: LyricsWorkspace, modifier: Modifier) {
-    val controller = workspace.generation
+internal fun LyricsWorkspace.dockTitle(): String? {
+    val controller = generation
     val state = controller.state
     val background = controller.background
     val notice = background.notice
     val drafts = background.drafts
-    val title = when {
-        state.phase == GenerationPhase.CONFIRM -> return
+    val active = session
+    if (active?.timingFocused == true && state.single && drafts.isEmpty() &&
+        state.editorPath == active.timing.audioPath?.toString() && state.editorPath != null) return null
+    return when {
+        state.phase == GenerationPhase.CONFIRM -> null
         state.phase == GenerationPhase.PREPARING -> "准备模型"
         state.paused -> "打轴已暂停"
         state.phase == GenerationPhase.GENERATING -> "批量打轴 · ${state.completed}/${state.completed + state.remaining}"
@@ -38,8 +40,17 @@ internal fun GenerationDock(workspace: LyricsWorkspace, modifier: Modifier) {
         notice?.failed == true -> "打轴异常"
         drafts.isNotEmpty() -> "待校对 · ${drafts.size}"
         notice != null -> "打轴消息"
-        else -> return
+        else -> null
     }
+}
+
+@Composable
+internal fun GenerationDock(workspace: LyricsWorkspace, title: String, modifier: Modifier) {
+    val controller = workspace.generation
+    val state = controller.state
+    val background = controller.background
+    val notice = background.notice
+    val drafts = background.drafts
     val running = state.phase == GenerationPhase.PREPARING || state.phase == GenerationPhase.EDITING ||
         state.phase == GenerationPhase.GENERATING || state.paused
     var expanded by remember { mutableStateOf(false) }

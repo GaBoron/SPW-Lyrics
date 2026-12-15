@@ -3,6 +3,9 @@ package dev.gaboron.spwlyrics.integration.hostui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
+import dev.gaboron.spwlyrics.integration.generationui.dockTitle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.currentComposer
 import androidx.compose.ui.Modifier
@@ -35,10 +38,13 @@ internal fun HostLyricsSurface(bridge: HostUiBridge, workspace: LyricsWorkspace)
             bridge.HostPage()
             bridge.capture(currentComposer)
         }
-        LyricsTransition(visibleSession, Modifier.fillMaxSize(), initialValue = null) { session ->
+        val task = workspace.dockTitle()
+        // Keep the collapsed task control in its own row above the player, outside editor actions.
+        val clearance = if (active && task != null) 64.dp else 0.dp
+        LyricsTransition(visibleSession, Modifier.fillMaxSize().padding(bottom = clearance), initialValue = null) { session ->
             if (session != null) HostLyricsPage(workspace, session, bridge::back)
         }
-        GenerationDock(workspace, Modifier.align(Alignment.BottomEnd))
+        if (task != null) GenerationDock(workspace, task, Modifier.align(Alignment.BottomEnd))
         GenerationSetup(workspace.generation)
     }
 }
