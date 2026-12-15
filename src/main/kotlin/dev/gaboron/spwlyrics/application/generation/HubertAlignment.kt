@@ -31,15 +31,22 @@ internal class HubertLexicon(
             pronunciationEdges(units, i).mapNotNull { edge ->
                 val lang = when (script) {
                     Character.UnicodeScript.LATIN -> "en"
+                    Character.UnicodeScript.HANGUL -> "ko"
                     Character.UnicodeScript.HAN -> if (japanese && edge.spelling == unit.reading) "ja" else "zh"
                     Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> "ja"
                     else -> return null
                 }
-                val dict = dictionaries.getValue(lang)
-                val raw = if (lang == "ja") kana(edge.spelling, dict) else dict[edge.spelling]
+                val phones = if (lang == "ko") "en" else lang
+                val dict = dictionaries.getValue(phones)
+                val raw = when (lang) {
+                    "ko" -> koreanPhones(edge.spelling)
+                    "ja" -> kana(edge.spelling, dict)
+                    else -> dict[edge.spelling]
+                }
                 val symbols = StringBuilder()
                 for (phone in raw?.split(' ') ?: return@mapNotNull null) {
-                    val id = vocab["$lang/$phone"] ?: return@mapNotNull null
+                    if (phone == "cl") continue
+                    val id = vocab["$phones/$phone"] ?: return@mapNotNull null
                     if (id != 0) symbols.append(id.toChar())
                 }
                 if (symbols.isEmpty()) null else ReadingEdge(symbols.toString(), edge.penalty)
@@ -72,4 +79,23 @@ internal class HubertLexicon(
         val japanese = language == "ja" || (language == null && TimingPronunciation.containsKana(text))
         return units to (graph(units, japanese) ?: return null)
     }
+}
+
+// The model has no Korean head. Approximate the contextual Hangul reading with its
+// closest available phones. The ordinary acoustic rejection rules still apply.
+private val hangulReading = Regex("(kk|tt|pp|ss|jj|ch|[gndrmbsjktphl]?)(yae|yeo|wae|ae|ya|eo|ye|wa|oe|yo|wo|we|wi|yu|eu|ui|[aeoui])(ng|[kntlmp]?)")
+private val consonants = mapOf(
+    "kk" to "k", "tt" to "t", "pp" to "p", "ss" to "s", "jj" to "jh", "j" to "jh", "h" to "hh",
+)
+private val nuclei = mapOf(
+    "a" to "aa", "ae" to "ae", "ya" to "y aa", "yae" to "y ae", "eo" to "ah", "e" to "eh",
+    "yeo" to "y ah", "ye" to "y eh", "o" to "ow", "wa" to "w aa", "wae" to "w ae", "oe" to "w eh",
+    "yo" to "y ow", "u" to "uw", "wo" to "w ah", "we" to "w eh", "wi" to "w iy", "yu" to "y uw",
+    "eu" to "uh", "ui" to "uh iy", "i" to "iy",
+)
+
+private fun koreanPhones(reading: String): String? {
+    val (initial, vowel, final) = hangulReading.matchEntire(reading)?.destructured ?: return null
+    return listOf(consonants[initial] ?: initial, nuclei.getValue(vowel), final)
+        .filter(String::isNotEmpty).joinToString(" ")
 }

@@ -13,13 +13,13 @@ import java.nio.file.Path
 internal object SingingAlignmentChecks {
     fun run() {
         val lexicon = HubertLexicon(
-            mapOf("SP" to 0, "zh/a" to 1, "en/ay" to 2, "ja/a" to 3),
+            mapOf("SP" to 0, "zh/a" to 1, "en/ay" to 2, "ja/a" to 3, "en/hh" to 4, "en/aa" to 5, "en/n" to 6),
             mapOf("zh" to mapOf("a" to "a"), "en" to mapOf("i" to "ay"), "ja" to mapOf("a" to "a")),
         )
         check(lexicon.prepare("啊 I", "zh")!!.second.map { it.single().spelling.single().code } == listOf(1, 2))
         check(lexicon.prepare("あ", null)!!.second.single().single().spelling.single().code == 3)
         check(lexicon.prepare("啊 unknown", "zh") == null)
-        check(lexicon.prepare("한", null) == null)
+        check(lexicon.prepare("한", null)!!.second.single().single().spelling.map { it.code } == listOf(4, 5, 6))
         val (units, graph) = checkNotNull(lexicon.prepare("啊啊", "zh"))
         val frames = Array(40) { floatArrayOf(-9f, 0f, -9f, -9f) }
         fun decode(split: Int) = decodePronunciations(

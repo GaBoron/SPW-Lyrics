@@ -32,8 +32,8 @@ internal fun GenerationSetup(controller: GenerationController) {
             if (downloading) LyricsStatus(state.progress.ifBlank { "正在校验本地模型…" })
             else {
                 state.missing.forEach { Text("${it.label} · ${byteSize(it.size)}") }
-                LyricsStatus("MMS-FA INT8 仅限非商业用途（CC BY-NC 4.0）。音频和歌词只在本机处理。")
-                LyricsStatus(if (controller.options.mirrorFirst) "优先使用 ghfast.top 和 hf-mirror.net，失败后尝试官方源。"
+                LyricsStatus("音频和歌词只在本机处理。")
+                LyricsStatus(if (controller.options.mirrorFirst) "优先使用 ghfast.top，失败后尝试官方源。"
                     else "优先使用官方源，失败后尝试镜像。")
             }
             LyricsActionBar {

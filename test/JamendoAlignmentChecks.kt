@@ -3,7 +3,7 @@ package dev.gaboron.spwlyrics.regression
 import dev.gaboron.spwlyrics.application.generation.AlignmentTarget
 import dev.gaboron.spwlyrics.domain.LyricWord
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationJob
-import dev.gaboron.spwlyrics.integration.generationengine.GenerationModel
+import dev.gaboron.spwlyrics.integration.generationengine.verifyFile
 import dev.gaboron.spwlyrics.integration.generationengine.MmsSession
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -29,7 +29,10 @@ internal object JamendoAlignmentChecks {
 
     fun run(directory: Path) {
         val job = GenerationJob(preferGpu = false)
-        check(GenerationModel.VOCAB.verify(directory, job) && GenerationModel.ALIGNMENT.verify(directory, job))
+        check(verifyFile(directory.resolve("vocab.json"), job,
+            "0ff83fc9d044537f7c72d92db15b04917f1e50cada799957963bca61e4305971"))
+        check(verifyFile(directory.resolve("model_int8.onnx"), job,
+            "2eb5c3d2f6db2ef476aa7a7e1e5800145973e9064eb5292b1b9b8ada1207712a"))
         val vocab = Json.decodeFromString<Map<String, Int>>(Files.readString(directory.resolve("vocab.json")))
         val annotations = Files.readAllLines(directory.resolve("metadata.jsonl"))
             .map { Json.parseToJsonElement(it).jsonObject }.associateBy { it.getValue("name").jsonPrimitive.content }

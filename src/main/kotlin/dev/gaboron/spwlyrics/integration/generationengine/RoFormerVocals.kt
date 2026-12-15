@@ -25,8 +25,9 @@ internal class RoFormerVocals(private val job: GenerationJob) {
         require(stereo.size > 0 && stereo.size % 2 == 0)
         val mono = FloatArray(stereo.size / 2)
         val spectrum = ByteBuffer.allocateDirect(SIZE * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
-        // Complementary fades sum to one, including the reflected half chunks at both ends.
-        for (start in -STEP until mono.size step STEP) {
+        val chunks = separationChunks(mono.size)
+        for (chunk in 0 until chunks) {
+            val start = chunk * STEP
             for (t in 0 until FRAMES) {
                 if (t % 16 == 0) job.checkActive()
                 for (channel in 0..1) {
@@ -62,12 +63,15 @@ internal class RoFormerVocals(private val job: GenerationJob) {
                 for (i in work.indices) {
                     val n = t * HOP + i - N / 2
                     if (n !in norm.indices || start + n !in mono.indices) continue
-                    val weight = if (n < STEP) minOf(n, FADE).toFloat() / FADE
-                        else 1f - minOf(n - STEP, FADE).toFloat() / FADE
+                    val weight = when {
+                        chunk > 0 && n < FADE -> n.toFloat() / FADE
+                        chunk < chunks - 1 && n >= STEP -> (CHUNK - n).toFloat() / FADE
+                        else -> 1f
+                    }
                     mono[start + n] += work[i] * window[i] * weight / norm[n]
                 }
             }
-            progress("分离人声 · ${(start + STEP) * 100L / (mono.lastIndex / STEP * STEP + STEP)}%")
+            progress("分离人声 · ${(chunk + 1) * 100L / chunks}%")
         }
         return mono
     }
@@ -80,19 +84,24 @@ internal class RoFormerVocals(private val job: GenerationJob) {
         return minOf(position, period - position)
     }
 
-    private companion object {
+    companion object {
         const val N = 2048
         const val HOP = 441
         const val FRAMES = 801
         const val SIZE = 2050 * FRAMES * 2
         const val CHUNK = HOP * (FRAMES - 1)
-        const val STEP = CHUNK / 2
-        const val FADE = CHUNK / 10
+        // The fixed graph still sees eight seconds. Share one second at each join.
+        private const val FADE = 44_100
+        private const val STEP = CHUNK - FADE
+
+        fun separationChunks(samples: Int) = 1 + (samples - CHUNK).coerceAtLeast(0).let {
+            (it + STEP - 1) / STEP
+        }
     }
 }
 
 // Zero-phase 44.1 kHz → 16 kHz polyphase FIR. No quantization or encoder round trip
-// before signal analysis and MMS compatibility decoding. Kaiser β=5, ten zero crossings per side.
+// before signal analysis. Kaiser β=5, ten zero crossings per side.
 private const val UP = 160
 private const val DOWN = 441
 private const val RADIUS = 10 * DOWN

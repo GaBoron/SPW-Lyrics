@@ -5,14 +5,6 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.round
 
-internal data class AcousticMatch(
-    val words: List<LyricWord>,
-    val pauseAfter: List<Boolean>,
-    val confidence: Double,
-    val readings: List<String> = emptyList(),
-    val cost: Double = 0.0,
-)
-
 /** MMS-FA emits one row of log probabilities per frame for a 16 kHz mono window. */
 internal class MmsAligner(
     private val checkActive: () -> Unit = {},
@@ -71,60 +63,11 @@ internal class MmsAligner(
             // Test the actual best reading. The default dictionary spelling may be wrong
             // (polyphones, linked words), so it cannot veto a winning pronunciation.
             val support = if (ranked.isEmpty() || ranked.maxOf { it.confidence } >= 85.0) 1.0
-                else orderSupport(frames, ranked.first().readings)
+                else orderSupport(letters, blank, checkActive, frames, ranked.first().readings)
             if (support == 1.0) ranked else ranked.map {
                 it.copy(confidence = it.confidence * support, cost = 1 - (1 - it.cost) * support)
             }
         }
-    }
-
-    /**
-     * A forced alignment may find a few common letters in completely unrelated singing.
-     * Contrast ordered label peaks with the same labels in five different orders, so neither
-     * line length nor a plentiful vowel can win by itself. This diagnostic emits no boundaries.
-     * The max-plus scan uses a single score row and cannot consume a frame twice.
-     */
-    private fun orderSupport(
-        frames: Array<FloatArray>, readings: List<String>,
-    ): Double {
-        val n = readings.sumOf { it.length }
-        if (n < 6 || n > frames.size || n.toLong() * frames.size > 1_200_000L) return 1.0
-        val ids = IntArray(n)
-        var index = 0
-        for (reading in readings) for (c in reading) {
-            val id = letters[c] ?: return 1.0
-            if (id !in frames.first().indices || id == blank) return 1.0
-            ids[index++] = id
-        }
-        val labels = letters.values.filter { it in frames.first().indices && it != blank }
-        val best = DoubleArray(frames.size) { t -> 0.5 * labels.maxOf { frames[t][it].toDouble() } }
-        fun score(order: IntArray): Double {
-            val row = DoubleArray(n + 1) { if (it == 0) 0.0 else Double.NEGATIVE_INFINITY }
-            for (t in frames.indices) {
-                if (t % 128 == 0) checkActive()
-                for (j in minOf(t, n - 1) downTo maxOf(0, n - frames.size + t)) {
-                    row[j + 1] = maxOf(row[j + 1], row[j] + frames[t][order[j]] - best[t])
-                }
-            }
-            return row[n] / n
-        }
-        fun interleave(step: Int, first: Int): IntArray {
-            val order = IntArray(n)
-            var k = 0
-            for (offset in 0 until step) for (j in (offset + first) % step until n step step) order[k++] = ids[j]
-            return order
-        }
-        val ordered = score(ids)
-        val controls = doubleArrayOf(
-            score(ids.reversedArray()), score(interleave(2, 1)), score(interleave(2, 0)),
-            score(IntArray(n) { ids[(it + n / 2) % n] }), score(interleave(3, 2)),
-        )
-        controls.sort()
-        val contrast = ordered - controls[2]
-        // A soft penalty when the order is contradicted or weak peaks cannot beat chance
-        // over even a three-label fragment. Neither a short line nor an exact match needs this.
-        val debt = maxOf(-3.0 * (contrast + 0.03), kotlin.math.ln(0.1) - ordered - 3.0 * contrast)
-        return exp((-3.0 * debt).coerceIn(-1.5, 0.0))
     }
 
     /** Seed the joint solver with legal CTC paths on the whole window and, when available,

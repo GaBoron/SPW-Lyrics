@@ -3,8 +3,8 @@ package dev.gaboron.spwlyrics.integration.generationengine
 import ai.onnxruntime.OnnxTensor
 import dev.gaboron.spwlyrics.application.generation.AlignmentWindowDecoder
 import dev.gaboron.spwlyrics.application.generation.HubertLexicon
-import dev.gaboron.spwlyrics.application.generation.MmsAligner
 import dev.gaboron.spwlyrics.application.generation.PhoneEvidence
+import dev.gaboron.spwlyrics.application.generation.orderSupport
 import dev.gaboron.spwlyrics.application.generation.decodePronunciations
 import java.nio.FloatBuffer
 import java.nio.file.Files
@@ -72,17 +72,8 @@ internal class SingingAlignment(
 ) : AutoCloseable {
     private val lexicon by lazy { loadLexicon(models, job) }
     private var hubert: AcousticSession? = null
-    private var compatibility: MmsSession? = null
-    private val mms by lazy {
-        val vocabulary = Json.decodeFromString<Map<String, Int>>(Files.readString(models.resolve(GenerationModel.VOCAB.nameOnDisk)))
-        val session = MmsSession(models, job).also { compatibility = it }
-        MmsAligner(job::checkActive, vocabulary, session::predict)
-    }
-
     fun prepare(samples: FloatArray, start: Long, text: String): AlignmentWindowDecoder {
-        val pronunciation = if (language == "ko") null else lexicon.prepare(text, language)
-        if (pronunciation == null) return mms.prepareWindow(samples, start, text, language)
-        val (units, graph) = pronunciation
+        val (units, graph) = lexicon.prepare(text, language) ?: return { _, _, _, _ -> emptyList() }
         val end = start + samples.size / 16
         if (end - start < 100) return { _, _, _, _ -> emptyList() }
         val audioEnd = vocals.size * 10L / 441
@@ -101,9 +92,18 @@ internal class SingingAlignment(
         val edges = block.edges.copyOfRange(left, right)
         val origin = block.start + left * 10L
         val phones = PhoneEvidence(graph, lexicon.kinds, edges, LongArray(frames.size + 1) { origin + it * 10L })
-        return { expected, signal, tempo, _ ->
-            decodePronunciations(frames, 0, lexicon.labels, units, origin, frames.size * 10.0,
+        return { expected, signal, tempo, range ->
+            val matches = decodePronunciations(frames, 0, lexicon.labels, units, origin, frames.size * 10.0,
                 expected, job::checkActive, signal, tempo, phones = phones)
+            val support = if (matches.isEmpty() || matches.first().confidence >= 85) 1.0 else
+                orderSupport(lexicon.labels, 0, job::checkActive, frames, matches.first().readings)
+            matches.map { match ->
+                val outside = if (range == null) 0L else
+                    (range.first - match.words.first().startMs).coerceAtLeast(0) +
+                        (match.words.last().endMs - range.last).coerceAtLeast(0)
+                match.copy(confidence = match.confidence * support,
+                    cost = 1 - (1 - match.cost) * support + minOf(0.08, outside / 8000.0))
+            }.sortedBy { it.cost }
         }
     }
 
@@ -155,10 +155,6 @@ internal class SingingAlignment(
     }
 
     override fun close() {
-        try {
-            hubert?.close()
-        } finally {
-            compatibility?.close()
-        }
+        hubert?.close()
     }
 }

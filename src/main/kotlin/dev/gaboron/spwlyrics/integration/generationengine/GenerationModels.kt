@@ -17,16 +17,6 @@ internal enum class GenerationModel(
     val size: Long,
     private val sha256: String,
 ) {
-    VOCAB(
-        "词表", "vocab.json",
-        "onnx-community/mms-300m-1130-forced-aligner-ONNX/resolve/2100fb247d8e43962eef24491597fbeb8b469531/vocab.json",
-        351, "0ff83fc9d044537f7c72d92db15b04917f1e50cada799957963bca61e4305971",
-    ),
-    ALIGNMENT(
-        "MMS-FA 兼容模型", "model_int8.onnx",
-        "onnx-community/mms-300m-1130-forced-aligner-ONNX/resolve/2100fb247d8e43962eef24491597fbeb8b469531/onnx/model_int8.onnx",
-        317341664, "2eb5c3d2f6db2ef476aa7a7e1e5800145973e9064eb5292b1b9b8ada1207712a",
-    ),
     HUBERT(
         "HubertFA 歌声对齐与词典", "1218_hfa_model_new_dict.zip",
         "wolfgitpr/HubertFA/releases/download/v0.0.7/1218_hfa_model_new_dict.zip",
@@ -49,10 +39,7 @@ internal enum class GenerationModel(
     fun install(directory: Path, job: GenerationJob, mirrorFirst: Boolean, progress: (String) -> Unit) {
         if (verify(directory, job)) return
         Files.createDirectories(directory)
-        val hosts = when (this) {
-            HUBERT, VOCALS -> listOf("ghfast.top/https://github.com", "github.com")
-            VOCAB, ALIGNMENT -> listOf("hf-mirror.net", "huggingface.co")
-        }
+        val hosts = listOf("ghfast.top/https://github.com", "github.com")
         val ordered = if (mirrorFirst) hosts else hosts.reversed()
         try {
             download(directory, job, ordered.first(), progress)

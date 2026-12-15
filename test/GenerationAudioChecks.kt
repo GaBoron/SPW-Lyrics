@@ -61,7 +61,7 @@ internal object GenerationAudioChecks {
     }
 
     private fun roFormerOverlap() {
-        // Four RoFormer windows with an off-grid tail. Identity prediction must reproduce
+        // Two RoFormer windows with an off-grid tail. Identity prediction must reproduce
         // a low-frequency stereo downmix without phase shifts, seams or gain changes.
         val count = 400 * 1024 + 173
         val input = ByteBuffer.allocate(count * 4).order(ByteOrder.LITTLE_ENDIAN)
@@ -79,7 +79,9 @@ internal object GenerationAudioChecks {
             calls++
             identity
         }
-        check(calls == 4)
+        check(calls == 2)
+        check(RoFormerVocals.separationChunks(8 * 44100) == 1)
+        check(RoFormerVocals.separationChunks(180 * 44100) == 26)
         check(vocals.size == count && vocals.indices.all { abs(vocals[it] - reference[it]) < 1e-4f })
         val result = resampleVocals(vocals, job)
         val expected = resampleVocals(reference, job)
