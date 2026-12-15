@@ -91,14 +91,30 @@ internal class AcousticSession(private val path: Path, private val job: Generati
     fun <T> predictOutputs(samples: FloatBuffer, shape: LongArray, read: (OrtSession.Result) -> T): T {
         job.checkActive()
         return OnnxTensor.createTensor(environment, samples, shape).use { tensor ->
-            runWithFallback(tensor).use {
+            runWithFallback(mapOf(model.session.inputNames.single() to tensor)).use {
                 job.checkActive()
                 read(it)
             }
         }
     }
 
-    private fun runWithFallback(tensor: OnnxTensor): OrtSession.Result {
+    fun predictPair(
+        waveform: FloatBuffer, waveformShape: LongArray,
+        spectrum: FloatBuffer, spectrumShape: LongArray,
+        read: (OrtSession.Result) -> Unit,
+    ) {
+        job.checkActive()
+        OnnxTensor.createTensor(environment, waveform, waveformShape).use { mix ->
+            OnnxTensor.createTensor(environment, spectrum, spectrumShape).use { frequencies ->
+                runWithFallback(mapOf("input" to mix, "x" to frequencies)).use {
+                    job.checkActive()
+                    read(it)
+                }
+            }
+        }
+    }
+
+    private fun runWithFallback(tensor: Map<String, OnnxTensor>): OrtSession.Result {
         while (true) {
             try {
                 return run(tensor)
@@ -114,7 +130,7 @@ internal class AcousticSession(private val path: Path, private val job: Generati
         }
     }
 
-    private fun run(input: OnnxTensor): OrtSession.Result {
+    private fun run(input: Map<String, OnnxTensor>): OrtSession.Result {
         val options = OrtSession.RunOptions()
         // cancel() dispatches on another thread. Never touch a released JNI handle.
         var active = true
@@ -123,7 +139,7 @@ internal class AcousticSession(private val path: Path, private val job: Generati
                 synchronized(options) { if (active) options.setTerminate(true) }
             }) {
                 val session = model.session
-                session.run(mapOf(session.inputNames.single() to input), options)
+                session.run(input, options)
             }
         } finally {
             synchronized(options) {

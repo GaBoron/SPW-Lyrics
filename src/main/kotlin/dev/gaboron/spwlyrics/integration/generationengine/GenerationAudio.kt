@@ -29,12 +29,7 @@ internal fun decodeVocals(
     if (!vocalSeparation) return FloatArray(pcm.size) { pcm[it] }
     progress("正在分离人声…")
     return AcousticSession(models.resolve(GenerationModel.VOCALS.nameOnDisk), job).use { model ->
-        RoFormerVocals(job).separate(pcm, progress) { spectrum ->
-            model.predict(spectrum, longArrayOf(1, 2050, 801, 2)) {
-                check(it.info.shape.contentEquals(longArrayOf(1, 1, 2050, 801, 2)))
-                it.floatBuffer
-            }
-        }
+        DemucsVocals(job).separate(pcm, progress, model::predictVocals)
     }
 }
 

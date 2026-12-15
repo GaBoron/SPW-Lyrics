@@ -30,7 +30,7 @@ internal fun GenerationSetup(controller: GenerationController) {
             Text("下载自动打轴模型？")
             state.missing.forEach { Text("${it.label} · ${byteSize(it.size)}") }
             LyricsStatus("音频和歌词只在本机处理。下载与打轴进度可在页面右下角查看。")
-            LyricsStatus(if (controller.options.mirrorFirst) "优先使用 ghfast.top，失败后尝试官方源。"
+            LyricsStatus(if (controller.options.mirrorFirst) "优先使用 ghfast.top 和 hf-mirror.net，失败后尝试官方源。"
                 else "优先使用官方源，失败后尝试镜像。")
             LyricsActionBar {
                 DesktopButton("取消", controller::cancel)

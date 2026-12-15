@@ -23,9 +23,9 @@ internal enum class GenerationModel(
         256589553, "48bd6dbcc293e47cc6cbcc556baf575e3d91d61d0ac88ddeccd6098f8f346fa2",
     ),
     VOCALS(
-        "Mel-Band RoFormer 人声分离", "mel_band_roformer_kim_T801.onnx",
-        "santiquiroz/port-bs-roformer-onnx/releases/download/models-v1.0/mel_band_roformer_kim_T801.onnx",
-        931054408, "1b8afd7780d8a234527748821dee6bc746d346f2088751c12fd48e8c873f625a",
+        "HTDemucs 人声分离", "htdemucs_embedded.onnx",
+        "timcsy/demucs-web-onnx/resolve/92e33df61cfc9eb820272aaa62d2ef6dcf4d950d/htdemucs_embedded.onnx",
+        180534758, "e5e425c17683f163a472462eb5f5a4ffcd11c31858d57fbd0833b012d8b88077",
     );
 
     fun installedAt(directory: Path): Boolean {
@@ -39,7 +39,10 @@ internal enum class GenerationModel(
     fun install(directory: Path, job: GenerationJob, mirrorFirst: Boolean, progress: (String) -> Unit) {
         if (verify(directory, job)) return
         Files.createDirectories(directory)
-        val hosts = listOf("ghfast.top/https://github.com", "github.com")
+        val hosts = when (this) {
+            HUBERT -> listOf("ghfast.top/https://github.com", "github.com")
+            VOCALS -> listOf("hf-mirror.net", "huggingface.co")
+        }
         val ordered = if (mirrorFirst) hosts else hosts.reversed()
         try {
             download(directory, job, ordered.first(), progress)

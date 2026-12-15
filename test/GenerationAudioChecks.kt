@@ -2,7 +2,8 @@ package dev.gaboron.spwlyrics.regression
 
 import dev.gaboron.spwlyrics.integration.BundledFfmpeg
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationJob
-import dev.gaboron.spwlyrics.integration.generationengine.RoFormerVocals
+import dev.gaboron.spwlyrics.integration.generationengine.DemucsVocals
+import dev.gaboron.spwlyrics.integration.generationengine.VocalEstimate
 import dev.gaboron.spwlyrics.integration.generationengine.PcmSamples
 import dev.gaboron.spwlyrics.integration.generationengine.decodeVocals
 import dev.gaboron.spwlyrics.integration.generationengine.logSoftmax
@@ -22,7 +23,7 @@ internal object GenerationAudioChecks {
     fun run() {
         bundledDecoder()
         waveformAndProbabilities()
-        roFormerOverlap()
+        demucsOverlap()
     }
 
     private fun bundledDecoder() {
@@ -60,8 +61,8 @@ internal object GenerationAudioChecks {
         check(abs(frame[1] - frame[0] - 1f) < 1e-6)
     }
 
-    private fun roFormerOverlap() {
-        // Two RoFormer windows with an off-grid tail. Identity prediction must reproduce
+    private fun demucsOverlap() {
+        // Two HTDemucs windows with an off-grid tail. Identity prediction must reproduce
         // a low-frequency stereo downmix without phase shifts, seams or gain changes.
         val count = 400 * 1024 + 173
         val input = ByteBuffer.allocate(count * 4).order(ByteOrder.LITTLE_ENDIAN)
@@ -73,21 +74,26 @@ internal object GenerationAudioChecks {
         val job = GenerationJob()
         val samples = PcmSamples.read(input.array().inputStream(), job)
         var calls = 0
-        val identity = java.nio.FloatBuffer.allocate(2050 * 801 * 2)
-        for (i in 0 until identity.capacity() step 2) identity.put(i, 1f)
-        val vocals = RoFormerVocals(job).separate(samples, {}) {
-            calls++
-            identity
+        val vocals = DemucsVocals(job).separate(samples, {}) { wave, spectrum ->
+            check(wave.capacity() == 2 * 343980 && spectrum.capacity() == 4 * 2048 * 336)
+            if (calls++ == 0) {
+                check(abs(wave[100] * 2 - wave[343980 + 100]) < 1e-6f)
+            } else {
+                check(wave[343979] == 0f && wave[2 * 343980 - 1] == 0f)
+            }
+            // Split the signal across both branches, then require their sum at the original offset.
+            for (i in 0 until wave.capacity()) wave.put(i, wave[i] * 0.25f)
+            for (i in 0 until spectrum.capacity()) spectrum.put(i, spectrum[i] * 0.75f)
+            VocalEstimate(wave, spectrum)
         }
-        check(calls == 2)
-        check(RoFormerVocals.separationChunks(8 * 44100) == 1)
-        check(RoFormerVocals.separationChunks(180 * 44100) == 26)
-        check(vocals.size == count && vocals.indices.all { abs(vocals[it] - reference[it]) < 1e-4f })
+        check(calls == 2 && vocals.size == count)
+        // The first and last two spectral frames in the model's inverse transform are zero.
+        check((2048 until count - 2048).all { abs(vocals[it] - reference[it]) < 0.0002f })
         val result = resampleVocals(vocals, job)
         val expected = resampleVocals(reference, job)
         check(result.size == (count * 160 + 440) / 441 && result.size == expected.size)
-        check((32 until result.size - 32).all { abs(result[it] - expected[it]) < 1e-4f })
-        check(abs(result[100] + 0.375f) < 0.001f)
+        check((800 until result.size - 800).all { abs(result[it] - expected[it]) < 1e-4f })
+        check(abs(result[1700] + 0.375f) < 0.001f)
         val ultrasonic = FloatArray(44_100) { sin(it * 2 * PI * 15_000 / 44_100).toFloat() }
         val filtered = resampleVocals(ultrasonic, job)
         check((32 until filtered.size - 32).all { abs(filtered[it]) < 0.001f })

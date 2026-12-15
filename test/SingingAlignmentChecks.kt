@@ -7,6 +7,7 @@ import dev.gaboron.spwlyrics.integration.generationengine.AcousticSession
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationJob
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationModel
 import dev.gaboron.spwlyrics.integration.generationengine.SingingAlignment
+import dev.gaboron.spwlyrics.integration.generationengine.predictVocals
 import java.nio.FloatBuffer
 import java.nio.file.Path
 
@@ -53,10 +54,9 @@ internal object SingingAlignmentChecks {
             if (GenerationModel.VOCALS.installedAt(directory)) {
                 check(GenerationModel.VOCALS.verify(directory, job))
                 AcousticSession(directory.resolve(GenerationModel.VOCALS.nameOnDisk), job).use { model ->
-                    model.predict(FloatBuffer.allocate(2050 * 801 * 2), longArrayOf(1, 2050, 801, 2)) {
-                        check(it.info.shape.contentEquals(longArrayOf(1, 1, 2050, 801, 2)))
-                        check(it.floatBuffer.get(0).isFinite())
-                    }
+                    val result = model.predictVocals(FloatBuffer.allocate(2 * 343980), FloatBuffer.allocate(4 * 2048 * 336))
+                    check(result.time.remaining() == 2 * 343980 && result.frequency.remaining() == 4 * 2048 * 336)
+                    check(result.time[0].isFinite() && result.frequency[0].isFinite())
                 }
             }
         }
