@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.gaboron.spwlyrics.integration.batchui.*
 import dev.gaboron.spwlyrics.integration.composeui.*
-import dev.gaboron.spwlyrics.integration.generationui.GenerationSetup
 import dev.gaboron.spwlyrics.integration.manualui.*
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataDiscardDialog
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataEditorContent
@@ -41,7 +40,6 @@ internal fun LyricsWorkspaceContent(session: LyricsWorkspaceSession, close: () -
             }
         }
     }
-    GenerationSetup(session.generation)
     MetadataDiscardDialog(session.metadata)
     MetadataDiscardDialog(session.batchMetadata)
     MetadataWriteDialog(session.metadata)

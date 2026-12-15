@@ -68,6 +68,8 @@ internal class GenerationController(
         private set
     var options by mutableStateOf(preferences.autoTiming())
         private set
+    val background = BackgroundTiming()
+
     private var afterDownload: (() -> Unit)? = null
 
     fun configure(value: AutoTimingOptions) {
@@ -174,6 +176,7 @@ internal class GenerationController(
 
     fun prepare() {
         if (closed || state.phase != GenerationPhase.CONFIRM && !editable) return
+        background.dismiss()
         val continuation = afterDownload
         afterDownload = null
         val separate = if (state.paused) queue?.separate ?: options.separate else options.separate
@@ -181,8 +184,8 @@ internal class GenerationController(
         run(GenerationPhase.PREPARING) { id ->
             engine.prepare(separate, mirror) { progress(id, it) }
             post(id) {
-                idle("本地模型已就绪。")
-                continuation?.invoke()
+                if (continuation == null) idle("本地模型已就绪。")
+                else continuation()
             }
         }
     }
@@ -190,12 +193,14 @@ internal class GenerationController(
     fun alignEditor(track: TrackQuery, source: LyricsDocument?, apply: (EditableLyrics) -> Boolean) {
         if (!editable) return
         val settings = options
+        background.dismiss()
+        background.attach(apply)
         state = state.copy(single = true, editorPath = track.path, line = null, device = "")
         run(GenerationPhase.EDITING) { id ->
             val path = audio(track)
             val input = generation.editorInput(track, path, source)
             post(id) {
-                whenReady(settings.separate, single = true) { generateEditor(path, input, settings, apply) }
+                whenReady(settings.separate, single = true) { generateEditor(path, input, settings) }
             }
         }
     }
@@ -204,7 +209,6 @@ internal class GenerationController(
         path: Path,
         input: GenerationDraft,
         settings: AutoTimingOptions,
-        apply: (EditableLyrics) -> Boolean,
     ) {
         run(GenerationPhase.EDITING) { id ->
             val generated = generation.generate(path, input) {
@@ -214,9 +218,9 @@ internal class GenerationController(
             val result = TtmlEditCodec.openRaw(checkNotNull(lyrics.rawTtml))
             val unresolved = lyrics.lines.count { !it.sourceCredit && !it.background && it.text.isNotBlank() && it.words.isEmpty() }
             post(id) {
-                if (apply(result)) idle(if (unresolved == 0) "已补齐逐字时间，请试听校对。"
+                if (background.deliver(path, result)) idle(if (unresolved == 0) "已补齐逐字时间，请试听校对。"
                     else "已生成逐字时间，仍有 $unresolved 行保留原时间，请手动校对。")
-                else idle(error = "歌曲或歌词草稿已更改，请重新打轴。")
+                else idle("已生成独立草稿，请从右下角打开校对。")
             }
         }
     }
@@ -249,6 +253,7 @@ internal class GenerationController(
     }
 
     private fun start(pending: GenerationQueue) {
+        background.dismiss()
         val keys = pending.keys
         queue = pending
         failures = 0
@@ -419,6 +424,11 @@ internal class GenerationController(
     }
 
     private fun idle(progress: String = "", error: String? = null) {
+        if (state.phase in listOf(GenerationPhase.EDITING, GenerationPhase.PREPARING,
+                GenerationPhase.GENERATING, GenerationPhase.CONFIRM)) {
+            background.finish(progress, error, batch = !state.single)
+            if (state.single) background.detach()
+        }
         state = state.copy(phase = GenerationPhase.IDLE, progress = progress, error = error)
     }
 
@@ -432,6 +442,7 @@ internal class GenerationController(
     override fun close() {
         if (closed) return
         afterDownload = null
+        background.detach()
         closed = true
         engine.cancel()
         worker.shutdown()

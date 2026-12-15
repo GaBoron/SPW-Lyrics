@@ -4,6 +4,8 @@ import androidx.compose.runtime.*
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.integration.metadataui.MetadataLyricsView
+import dev.gaboron.spwlyrics.integration.generationui.GenerationController
+import dev.gaboron.spwlyrics.integration.generationui.BackgroundDraft
 import java.awt.EventQueue
 import java.awt.Desktop
 import java.net.URI
@@ -11,6 +13,7 @@ import java.net.URI
 /** Owns the host page session. Hook integration supplies readiness and navigation activation. */
 internal class LyricsWorkspace(private val createSession: () -> LyricsWorkspaceSession,
     private val onFailure: (String) -> Unit,
+    val generation: GenerationController,
     val currentLyricsSourceUrl: () -> String?,
 ) : AutoCloseable {
     var session by mutableStateOf<LyricsWorkspaceSession?>(null)
@@ -59,6 +62,15 @@ internal class LyricsWorkspace(private val createSession: () -> LyricsWorkspaceS
                 active.manual.searchMetadata(query)
             }
         }
+    }
+
+    fun openDraft(draft: BackgroundDraft) = onEdt {
+        val active = session ?: openSession() ?: return@onEdt
+        if (active.metadata.state.busy || active.metadata.state.onlineImport != null) {
+            onFailure("请等待元数据编辑器完成当前操作。")
+            return@onEdt
+        }
+        active.openTimingDraft(draft.audio, draft.ttml) { generation.background.opened(draft) }
     }
 
     fun resetTutorials() = onEdt { session?.resetTutorials() }

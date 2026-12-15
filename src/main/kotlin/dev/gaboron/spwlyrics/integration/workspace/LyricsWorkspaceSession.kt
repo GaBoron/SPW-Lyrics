@@ -124,12 +124,13 @@ internal class LyricsWorkspaceSession(
         }
     }
 
-    private fun openTimingDraft(audio: Path, ttml: String) {
+    fun openTimingDraft(audio: Path, ttml: String, onImported: () -> Unit = {}) {
         metadata.importGenerated(audio, ttml, opening = {
             select(LyricsToolPage.METADATA, initialize = false)
             selectLyricsView(MetadataLyricsView.STRUCTURED)
         }, ready = {
             if (page == LyricsToolPage.METADATA) selectLyricsView(MetadataLyricsView.TIMING)
+            onImported()
         })
     }
 
@@ -138,7 +139,7 @@ internal class LyricsWorkspaceSession(
         metadata.requestDiscard { batchMetadata.requestDiscard(close) }
     }
     override fun close() {
-        if (generation.state.single && generation.state.busy) generation.cancel()
+        generation.background.detach()
         timing.close()
         manual.close()
         metadata.close()

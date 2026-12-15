@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.currentComposer
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import dev.gaboron.spwlyrics.integration.generationui.GenerationDock
+import dev.gaboron.spwlyrics.integration.generationui.GenerationSetup
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -35,5 +38,7 @@ internal fun HostLyricsSurface(bridge: HostUiBridge, workspace: LyricsWorkspace)
         LyricsTransition(visibleSession, Modifier.fillMaxSize(), initialValue = null) { session ->
             if (session != null) HostLyricsPage(workspace, session, bridge::back)
         }
+        GenerationDock(workspace, Modifier.align(Alignment.BottomEnd))
+        GenerationSetup(workspace.generation)
     }
 }

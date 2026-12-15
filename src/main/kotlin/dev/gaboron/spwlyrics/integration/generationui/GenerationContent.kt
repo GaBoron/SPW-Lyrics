@@ -24,21 +24,17 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun GenerationSetup(controller: GenerationController) {
     val state = controller.state
-    if (state.phase != GenerationPhase.CONFIRM && state.phase != GenerationPhase.PREPARING) return
-    val downloading = state.phase == GenerationPhase.PREPARING
+    if (state.phase != GenerationPhase.CONFIRM) return
     DesktopDialog(controller::cancel) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(if (downloading) "准备自动打轴模型" else "下载自动打轴模型？")
-            if (downloading) LyricsStatus(state.progress.ifBlank { "正在校验本地模型…" })
-            else {
-                state.missing.forEach { Text("${it.label} · ${byteSize(it.size)}") }
-                LyricsStatus("音频和歌词只在本机处理。")
-                LyricsStatus(if (controller.options.mirrorFirst) "优先使用 ghfast.top，失败后尝试官方源。"
-                    else "优先使用官方源，失败后尝试镜像。")
-            }
+            Text("下载自动打轴模型？")
+            state.missing.forEach { Text("${it.label} · ${byteSize(it.size)}") }
+            LyricsStatus("音频和歌词只在本机处理。下载与打轴进度可在页面右下角查看。")
+            LyricsStatus(if (controller.options.mirrorFirst) "优先使用 ghfast.top，失败后尝试官方源。"
+                else "优先使用官方源，失败后尝试镜像。")
             LyricsActionBar {
-                DesktopButton(if (downloading) "取消下载" else "取消", controller::cancel)
-                if (!downloading) DesktopButton("下载并继续", controller::prepare, primary = true)
+                DesktopButton("取消", controller::cancel)
+                DesktopButton("下载并继续", controller::prepare, primary = true)
             }
         }
     }
@@ -47,7 +43,7 @@ internal fun GenerationSetup(controller: GenerationController) {
 @Composable
 internal fun GenerationFeedback(controller: GenerationController) {
     val state = controller.state
-    val queue = state.phase == GenerationPhase.GENERATING || state.paused
+    val queue = state.phase == GenerationPhase.GENERATING || state.paused && !state.busy
     val editing = state.phase == GenerationPhase.EDITING
     val message = state.error ?: state.progress.ifBlank {
         when {
@@ -79,6 +75,7 @@ internal fun GenerationFeedback(controller: GenerationController) {
             }
             if (queue) DesktopButton(if (state.paused) "继续" else "暂停",
                 { if (state.paused) controller.resume() else controller.pause() }, enabled = !state.paused || !state.busy)
+            if (state.phase == GenerationPhase.PREPARING) DesktopButton("取消下载", controller::cancel)
             if (queue || editing) DesktopButton("停止打轴", controller::cancel)
         }
         if (editing || queue || state.single && state.error == null && showLast) {

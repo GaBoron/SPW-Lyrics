@@ -21,9 +21,30 @@ import java.util.concurrent.TimeUnit
 
 internal object GenerationEngineChecks {
     fun run() {
+        backgroundDrafts()
         preservedRows()
         noImplicitSetup()
         cancellation()
+    }
+
+    private fun backgroundDrafts() {
+        val background = dev.gaboron.spwlyrics.integration.generationui.BackgroundTiming()
+        val path = java.nio.file.Path.of("song.flac")
+        val lyrics = dev.gaboron.spwlyrics.domain.EditableLyrics("<tt/>", emptyList())
+        background.attach { error("A detached editor must not receive results") }
+        background.detach()
+        check(!background.deliver(path, lyrics))
+        val first = background.drafts.single()
+        check(first.audio == path && first.ttml == lyrics.raw)
+        background.attach { false }
+        check(!background.deliver(path, lyrics))
+        background.finish("已生成", null, false)
+        background.opened(first)
+        check(background.drafts.size == 1 && background.notice != null)
+        background.attach { it == lyrics }
+        check(background.deliver(path, lyrics))
+        background.opened(background.drafts.single())
+        check(background.drafts.isEmpty() && background.notice == null)
     }
 
     private fun preservedRows() {
@@ -83,7 +104,9 @@ internal object GenerationEngineChecks {
                 }
                 EventQueue.invokeAndWait {
                     check(phase == GenerationPhase.CONFIRM && controller.state.single)
-                    check(GenerationModel.VOCALS !in controller.state.missing)
+                    check(controller.state.missing == listOf(GenerationModel.HUBERT))
+                    controller.background.detach()
+                    check(controller.state.phase == GenerationPhase.CONFIRM)
                     controller.cancel()
                 }
             }
