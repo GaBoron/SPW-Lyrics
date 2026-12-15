@@ -3,6 +3,8 @@ package dev.gaboron.spwlyrics.regression
 import dev.gaboron.spwlyrics.application.generation.HubertLexicon
 import dev.gaboron.spwlyrics.application.generation.PhoneEvidence
 import dev.gaboron.spwlyrics.application.generation.decodePronunciations
+import dev.gaboron.spwlyrics.application.generation.recoverSungLine
+import dev.gaboron.spwlyrics.application.generation.ReadingEdge
 import dev.gaboron.spwlyrics.integration.generationengine.AcousticSession
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationJob
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationModel
@@ -20,6 +22,11 @@ internal object SingingAlignmentChecks {
         check(lexicon.prepare("啊 I", "zh")!!.second.map { it.single().spelling.single().code } == listOf(1, 2))
         check(lexicon.prepare("あ", null)!!.second.single().single().spelling.single().code == 3)
         check(lexicon.prepare("啊 unknown", "zh") == null)
+        val compounds = HubertLexicon(mapOf("en/ay" to 1, "en/aa" to 2, "en/v" to 3),
+            mapOf("en" to mapOf("moon" to "ay", "rise" to "aa", "i" to "ay")))
+        val (text, pronunciations) = checkNotNull(compounds.prepare("Moonrise I've", "en"))
+        check(text.joinToString("") { it.text } == "Moonrise I've")
+        check(pronunciations.map { it.first().spelling.map(Char::code) } == listOf(listOf(1, 2), listOf(1, 3)))
         check(lexicon.prepare("한", null)!!.second.single().single().spelling.map { it.code } == listOf(4, 5, 6))
         val (units, graph) = checkNotNull(lexicon.prepare("啊啊", "zh"))
         val frames = Array(40) { floatArrayOf(-9f, 0f, -9f, -9f) }
@@ -37,6 +44,16 @@ internal object SingingAlignmentChecks {
             it[1] = -20f
         }
         check(decode(15).isEmpty())
+        val reduced = PhoneEvidence(listOf(listOf(ReadingEdge("\u0002\u0001", 0.0)), graph.last()),
+            lexicon.kinds, DoubleArray(40), LongArray(41) { 900L + it * 10 })
+        fun recover() = recoverSungLine(frames, lexicon.labels, units, reduced, 950L, 950L..1250L, null, 1.0) {}
+        check(recover().isEmpty())
+        for (t in 6..14) frames[t] = floatArrayOf(-12f, 0f, -20f, -20f)
+        for (t in 23..32) frames[t] = floatArrayOf(-12f, 0f, -20f, -20f)
+        val recovered = recover().first().words
+        check(recovered.joinToString("") { it.text } == "啊啊")
+        check(recovered.first().startMs >= 950 && recovered.last().endMs <= 1250)
+        check(recovered.first().endMs <= recovered.last().startMs)
         System.getenv("SLR_MODEL_CHECK")?.let { checkInstalled(Path.of(it)) }
     }
 

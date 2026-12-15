@@ -38,7 +38,9 @@ internal class HubertLexicon(
                 }
                 val phones = if (lang == "ko") "en" else lang
                 val dict = dictionaries.getValue(phones)
+                val inferred = lang == "en" && edge.spelling !in dict
                 val raw = when (lang) {
+                    "en" -> dict[edge.spelling] ?: englishVariant(edge.spelling, dict)
                     "ko" -> koreanPhones(edge.spelling)
                     "ja" -> kana(edge.spelling, dict)
                     else -> dict[edge.spelling]
@@ -49,10 +51,35 @@ internal class HubertLexicon(
                     val id = vocab["$phones/$phone"] ?: return@mapNotNull null
                     if (id != 0) symbols.append(id.toChar())
                 }
-                if (symbols.isEmpty()) null else ReadingEdge(symbols.toString(), edge.penalty)
+                if (symbols.isEmpty()) null else ReadingEdge(symbols.toString(), edge.penalty + if (inferred) 0.8 else 0.0)
             }.distinctBy { it.spelling }.ifEmpty { return null }
         }
         return graph.takeIf { it.isNotEmpty() }
+    }
+
+    // Keep contractions and compounds as one display unit. Only use known dictionary
+    // components, and let the decoder prefer a recorded pronunciation when available.
+    private fun englishVariant(word: String, dict: Map<String, String>): String? {
+        if (word.length !in 3..48) return null
+        if (word.endsWith("in'")) dict[word.dropLast(1) + "g"]?.let { return it.removeSuffix(" ng") + " n" }
+        val suffix = word.substringAfterLast('\'', "")
+        val ending = when (suffix) {
+            "ve" -> "v"
+            "ll" -> "l"
+            "d" -> "d"
+            "re" -> "r"
+            "s" -> "z"
+            else -> null
+        }
+        if (ending != null) dict[word.substringBeforeLast('\'')]?.let { return "$it $ending" }
+        val plain = word.replace("'", "")
+        dict[plain]?.let { return it }
+        for (split in 3..plain.length - 3) {
+            val left = dict[plain.take(split)] ?: continue
+            val right = dict[plain.drop(split)] ?: continue
+            return "$left $right"
+        }
+        return null
     }
 
     private fun kana(reading: String, dict: Map<String, String>): String? {
@@ -98,4 +125,35 @@ private fun koreanPhones(reading: String): String? {
     val (initial, vowel, final) = hangulReading.matchEntire(reading)?.destructured ?: return null
     return listOf(consonants[initial] ?: initial, nuclei.getValue(vowel), final)
         .filter(String::isNotEmpty).joinToString(" ")
+}
+
+/** Search the lyric interval again before abandoning a line or consuming a neighbour.
+ * Uses the same tensor and the original clock. No resampling or interpolated timestamps.
+ */
+internal fun recoverSungLine(
+    frames: Array<FloatArray>,
+    labels: Map<Char, Int>,
+    units: List<AlignmentUnit>,
+    phones: PhoneEvidence,
+    expected: Long?,
+    range: LongRange?,
+    signal: GenerationSignal?,
+    tempo: Double,
+    checkActive: () -> Unit,
+): List<AcousticMatch> {
+    val start = phones.times.indexOfFirst { it >= (range?.first ?: Long.MIN_VALUE) }
+    val end = phones.times.indexOfLast { it <= (range?.last ?: Long.MAX_VALUE) }
+    if (start < 0 || end - start < units.size) return emptyList()
+    val local = phones.copy(edges = phones.edges.copyOfRange(start, end), times = phones.times.copyOfRange(start, end + 1))
+    val samples = frames.copyOfRange(start, end)
+    val matches = decodePronunciations(samples, 0, labels, units, local.times.first(),
+        (local.times.last() - local.times.first()).toDouble(), expected, checkActive, signal, tempo,
+        phones = local, completeLine = true)
+    if (matches.isEmpty()) return emptyList()
+    val order = orderSupport(labels, 0, checkActive, samples, matches.first().readings)
+    return matches.map { match ->
+        val confidence = match.confidence * (0.65 + 0.35 * order)
+        match.copy(confidence = confidence, cost = (1 - confidence / 100 + 0.07 +
+            (match.cost - matches.first().cost).coerceAtLeast(0.0)).coerceIn(0.0, 1.0))
+    }
 }

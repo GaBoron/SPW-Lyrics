@@ -5,6 +5,7 @@ import dev.gaboron.spwlyrics.application.generation.AlignmentWindowDecoder
 import dev.gaboron.spwlyrics.application.generation.HubertLexicon
 import dev.gaboron.spwlyrics.application.generation.PhoneEvidence
 import dev.gaboron.spwlyrics.application.generation.orderSupport
+import dev.gaboron.spwlyrics.application.generation.recoverSungLine
 import dev.gaboron.spwlyrics.application.generation.decodePronunciations
 import java.nio.FloatBuffer
 import java.nio.file.Files
@@ -97,13 +98,20 @@ internal class SingingAlignment(
                 expected, job::checkActive, signal, tempo, phones = phones)
             val support = if (matches.isEmpty() || matches.first().confidence >= 85) 1.0 else
                 orderSupport(lexicon.labels, 0, job::checkActive, frames, matches.first().readings)
-            matches.map { match ->
+            val ranked = matches.map { match ->
                 val outside = if (range == null) 0L else
                     (range.first - match.words.first().startMs).coerceAtLeast(0) +
                         (match.words.last().endMs - range.last).coerceAtLeast(0)
                 match.copy(confidence = match.confidence * support,
                     cost = 1 - (1 - match.cost) * support + minOf(0.08, outside / 8000.0))
             }.sortedBy { it.cost }
+            val best = ranked.firstOrNull()
+            if (best == null || best.cost > 0.36 || range != null &&
+                (best.words.first().startMs < range.first || best.words.last().endMs > range.last)) {
+                val additional = recoverSungLine(frames, lexicon.labels, units, phones, expected, range,
+                    signal, tempo, job::checkActive)
+                (ranked + additional).sortedBy { it.cost }.distinctBy { it.words to it.readings }
+            } else ranked
         }
     }
 

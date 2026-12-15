@@ -166,6 +166,7 @@ internal fun decodePronunciations(
     useVariants: Boolean = true,
     useDuration: Boolean = true,
     phones: PhoneEvidence? = null,
+    completeLine: Boolean = false,
 ): List<AcousticMatch> {
     checkActive()
     if (frames.isEmpty() || units.isEmpty() || units.size > frames.size || frames.size > (if (phones == null) 1_600 else 2_800)) return emptyList()
@@ -186,7 +187,7 @@ internal fun decodePronunciations(
     if (graph.any { it.isEmpty() } || graph.sumOf { edges -> edges.sumOf { it.spelling.length.toLong() } } *
         frames.size > 1_200_000L) return emptyList()
     val search = DurationSearch(frames, blank, startMs, durationMs, expectedOnsetMs, checkActive, signal, useDuration,
-        LabelEvidence(frames, blank, letters.values.filter { it in 0 until width && it != blank }), phones)
+        LabelEvidence(frames, blank, letters.values.filter { it in 0 until width && it != blank }), phones, completeLine)
     var current = Array(frames.size + 1) { Beam() }
     current[0].offer(Path(rate = tempoScale.coerceIn(0.65, 1.6)))
     for ((i, edges) in graph.withIndex()) {
@@ -195,7 +196,7 @@ internal fun decodePronunciations(
         // An epsilon edge represents an unsung unit. It competes for the whole line, but a winning
         // skip sends the source line to review instead of removing text or inventing word times.
         val skipCost = 2.5 + 5.5 * edges.minOf { it.spelling.length }
-        for (t in current.indices) {
+        if (!completeLine) for (t in current.indices) {
             val p = current[t].firstOrNull() ?: continue
             next[t].offer(p.copy(score = p.score - skipCost, missing = true))
         }
@@ -225,6 +226,7 @@ private class DurationSearch(
     private val useDuration: Boolean,
     private val evidence: LabelEvidence,
     private val phones: PhoneEvidence?,
+    private val completeLine: Boolean,
 ) {
     private val ms = phones?.times ?: frameTimes(startMs, durationMs, frames.size)
     private val onset = DoubleArray(frames.size) { signal?.onset(ms[it]) ?: 0.0 }
@@ -273,9 +275,13 @@ private class DurationSearch(
             if (t % 128 == 0) checkActive()
             val duration = ms[t + 1] - ms[t]
             val raw = frames[t][id].toDouble()
-            val gain = raw - background[t]
-            val peak = evidence.peak(t, raw)
-            val supported = evidence.supports(t, raw)
+            // Reduced consonants may be nearly absent from the tensor. A second pass
+            // caps their cost, but every display unit still needs an actual supported phone.
+            val gain = if (completeLine) maxOf(-3.0, raw - background[t]) else raw - background[t]
+            val acousticPeak = evidence.peak(t, raw)
+            val peak = if (completeLine) maxOf(-5.0, acousticPeak) else acousticPeak
+            val supported = evidence.supports(t, raw) &&
+                (!completeLine || raw > frames[t][blank] && raw >= frames[t][peakId[t]] - 3.5)
             val entering = if (t == 0) 0.0 else (raw - frames[t - 1][id]).coerceIn(-4.0, 4.0) * 0.035
             val next = output[t + 1]
             // Waiting paths have consumed at least one intervening frame. Equal adjacent CTC
