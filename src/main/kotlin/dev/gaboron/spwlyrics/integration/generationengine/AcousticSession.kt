@@ -75,7 +75,9 @@ internal class AcousticSession(private val path: Path, private val job: Generati
                 job.preferGpu -> "CPU（$fallback）"
                 else -> "CPU"
             }
-            val session = environment.createSession(path.toAbsolutePath().toString(), options)
+            val session = if (gpu != null && path.fileName.toString() == GenerationModel.VOCALS.nameOnDisk) {
+                environment.createSession(demucsDirectMl(path, job), options)
+            } else environment.createSession(path.toAbsolutePath().toString(), options)
             job.reportDevice(device)
             return Model(session, options)
         } catch (failure: Throwable) {
