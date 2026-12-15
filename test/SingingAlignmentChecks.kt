@@ -1,0 +1,64 @@
+package dev.gaboron.spwlyrics.regression
+
+import dev.gaboron.spwlyrics.application.generation.HubertLexicon
+import dev.gaboron.spwlyrics.application.generation.PhoneEvidence
+import dev.gaboron.spwlyrics.application.generation.decodePronunciations
+import dev.gaboron.spwlyrics.integration.generationengine.AcousticSession
+import dev.gaboron.spwlyrics.integration.generationengine.GenerationJob
+import dev.gaboron.spwlyrics.integration.generationengine.GenerationModel
+import dev.gaboron.spwlyrics.integration.generationengine.SingingAlignment
+import java.nio.FloatBuffer
+import java.nio.file.Path
+
+internal object SingingAlignmentChecks {
+    fun run() {
+        val lexicon = HubertLexicon(
+            mapOf("SP" to 0, "zh/a" to 1, "en/ay" to 2, "ja/a" to 3),
+            mapOf("zh" to mapOf("a" to "a"), "en" to mapOf("i" to "ay"), "ja" to mapOf("a" to "a")),
+        )
+        check(lexicon.prepare("啊 I", "zh")!!.second.map { it.single().spelling.single().code } == listOf(1, 2))
+        check(lexicon.prepare("あ", null)!!.second.single().single().spelling.single().code == 3)
+        check(lexicon.prepare("啊 unknown", "zh") == null)
+        check(lexicon.prepare("한", null) == null)
+        val (units, graph) = checkNotNull(lexicon.prepare("啊啊", "zh"))
+        val frames = Array(40) { floatArrayOf(-9f, 0f, -9f, -9f) }
+        fun decode(split: Int) = decodePronunciations(
+            frames, 0, lexicon.labels, units, 900, 400.0, null,
+            phones = PhoneEvidence(graph, lexicon.kinds, DoubleArray(40) { if (it == split) 1.0 else 0.0 },
+                LongArray(41) { 900L + it * 10 }),
+        )
+        for (split in listOf(14, 24)) {
+            val words = decode(split).first().words
+            check(words.first().endMs == 900L + split * 10 && words.last().startMs == words.first().endMs) { words }
+        }
+        frames.forEach {
+            it[0] = 0f
+            it[1] = -20f
+        }
+        check(decode(15).isEmpty())
+        System.getenv("SLR_MODEL_CHECK")?.let { checkInstalled(Path.of(it)) }
+    }
+
+    // Optional local smoke test. Uses an existing verified bundle and a writable model cache.
+    private fun checkInstalled(directory: Path) {
+        for (gpu in listOf(false, true)) {
+            val job = GenerationJob(gpu) { println("Singing model device $it") }
+            check(GenerationModel.HUBERT.verify(directory, job))
+            SingingAlignment(directory, job, FloatArray(44100 * 13), null).use { alignment ->
+                for ((index, text) in listOf("你好", "あい", "hello").withIndex()) {
+                    val decode = alignment.prepare(FloatArray(16000), 3L + index * 3100, text)
+                    check(decode(0, null, 1.0, null).isEmpty()) { "Matched silence: $text" }
+                }
+            }
+            if (GenerationModel.VOCALS.installedAt(directory)) {
+                check(GenerationModel.VOCALS.verify(directory, job))
+                AcousticSession(directory.resolve(GenerationModel.VOCALS.nameOnDisk), job).use { model ->
+                    model.predict(FloatBuffer.allocate(2050 * 801 * 2), longArrayOf(1, 2050, 801, 2)) {
+                        check(it.info.shape.contentEquals(longArrayOf(1, 1, 2050, 801, 2)))
+                        check(it.floatBuffer.get(0).isFinite())
+                    }
+                }
+            }
+        }
+    }
+}

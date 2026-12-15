@@ -19,7 +19,7 @@ internal fun decodeVocals(
     val decoder = ProcessBuilder(
         ffmpeg.toString(), "-nostdin", "-v", "error",
         "-i", audio.toAbsolutePath().toString(), "-map", "0:a:0", "-vn", "-sn", "-dn",
-        "-ac", if (vocalSeparation) "2" else "1", "-ar", if (vocalSeparation) "44100" else "16000",
+        "-ac", if (vocalSeparation) "2" else "1", "-ar", "44100",
         "-f", "s16le", "pipe:1",
     ).redirectError(ProcessBuilder.Redirect.DISCARD)
     val pcm = job.runProcess(decoder) { child ->
@@ -29,9 +29,11 @@ internal fun decodeVocals(
     if (!vocalSeparation) return FloatArray(pcm.size) { pcm[it] }
     progress("正在分离人声…")
     return AcousticSession(models.resolve(GenerationModel.VOCALS.nameOnDisk), job).use { model ->
-        val mdx = MdxVocals(job)
-        mdx.separate(pcm, progress) { spectrum ->
-            model.predict(spectrum, longArrayOf(1, 4, 3072, 256)) { it.floatBuffer }
+        RoFormerVocals(job).separate(pcm, progress) { spectrum ->
+            model.predict(spectrum, longArrayOf(1, 2050, 801, 2)) {
+                check(it.info.shape.contentEquals(longArrayOf(1, 1, 2050, 801, 2)))
+                it.floatBuffer
+            }
         }
     }
 }

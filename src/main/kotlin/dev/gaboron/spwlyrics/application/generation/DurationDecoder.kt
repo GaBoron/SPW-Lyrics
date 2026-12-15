@@ -114,9 +114,9 @@ internal enum class Dwell(val usualMs: Int, private val tailMs: Int, private val
  * measured on aligned dwell frames, not on intervening gaps. Neither bonus nor penalty
  * can require even spacing, or move a sustained vowel just to match a previous note.
  */
-internal class SyllableShape(spelling: String) {
-    val expectedMs = spelling.sumOf { Dwell.of(it).usualMs }.toDouble()
-    private val vowelShare = spelling.count { Dwell.of(it) == Dwell.VOWEL } * Dwell.VOWEL.usualMs / expectedMs
+internal class SyllableShape(spelling: String, kinds: Map<Char, Dwell> = emptyMap()) {
+    val expectedMs = spelling.sumOf { (kinds[it] ?: Dwell.of(it)).usualMs }.toDouble()
+    private val vowelShare = spelling.count { (kinds[it] ?: Dwell.of(it)) == Dwell.VOWEL } * Dwell.VOWEL.usualMs / expectedMs
 
     fun cost(spanMs: Long, voicedMs: Long, nucleusMs: Long, scale: Double, gain: Double): Double {
         val relative = spanMs / (expectedMs * scale)
@@ -165,16 +165,17 @@ internal fun decodePronunciations(
     tempoScale: Double = 1.0,
     useVariants: Boolean = true,
     useDuration: Boolean = true,
+    phones: PhoneEvidence? = null,
 ): List<AcousticMatch> {
     checkActive()
-    if (frames.isEmpty() || units.isEmpty() || units.size > frames.size || frames.size > 1_600) return emptyList()
+    if (frames.isEmpty() || units.isEmpty() || units.size > frames.size || frames.size > (if (phones == null) 1_600 else 2_800)) return emptyList()
     val width = frames.first().size
     require(blank in 0 until width && frames.all { row -> row.size == width && row.all { it.isFinite() } }) {
         "对齐模型输出与词表不匹配。"
     }
     require(durationMs.isFinite() && durationMs > 0 && tempoScale.isFinite()) { "对齐音频时间无效。" }
     if (units.any { it.reading.isEmpty() || it.reading.length > frames.size * 2 }) return emptyList()
-    val graph = units.indices.map { i ->
+    val graph = phones?.graph ?: units.indices.map { i ->
         val alternatives = if (useVariants) pronunciationEdges(units, i)
         else listOf(ReadingEdge(units[i].reading, 0.0))
         alternatives.filter { edge ->
@@ -185,7 +186,7 @@ internal fun decodePronunciations(
     if (graph.any { it.isEmpty() } || graph.sumOf { edges -> edges.sumOf { it.spelling.length.toLong() } } *
         frames.size > 1_200_000L) return emptyList()
     val search = DurationSearch(frames, blank, startMs, durationMs, expectedOnsetMs, checkActive, signal, useDuration,
-        LabelEvidence(frames, blank, letters.values.filter { it in 0 until width && it != blank }))
+        LabelEvidence(frames, blank, letters.values.filter { it in 0 until width && it != blank }), phones)
     var current = Array(frames.size + 1) { Beam() }
     current[0].offer(Path(rate = tempoScale.coerceIn(0.65, 1.6)))
     for ((i, edges) in graph.withIndex()) {
@@ -202,7 +203,7 @@ internal fun decodePronunciations(
             var layer = current
             for ((position, symbol) in edge.spelling.withIndex()) {
                 layer = search.advance(
-                    layer, letters.getValue(symbol), Dwell.of(symbol), position == 0,
+                    layer, letters.getValue(symbol), phones?.kinds?.get(symbol) ?: Dwell.of(symbol), position == 0,
                     units.getOrNull(i - 1), edge.penalty,
                 )
             }
@@ -223,8 +224,9 @@ private class DurationSearch(
     signal: GenerationSignal?,
     private val useDuration: Boolean,
     private val evidence: LabelEvidence,
+    private val phones: PhoneEvidence?,
 ) {
-    private val ms = frameTimes(startMs, durationMs, frames.size)
+    private val ms = phones?.times ?: frameTimes(startMs, durationMs, frames.size)
     private val onset = DoubleArray(frames.size) { signal?.onset(ms[it]) ?: 0.0 }
     private val release = DoubleArray(frames.size + 1) { signal?.offset(ms[it]) ?: 0.0 }
     private val sustain = DoubleArray(frames.size) {
@@ -285,10 +287,10 @@ private class DurationSearch(
             if (gain >= -BEAM_MARGIN || localPeak) for (source in 0..1) {
                 val entries = if (source == 0) input[t] else waiting
                 for (p in entries) {
-                    if (source == 0 && p.lastId == id) continue
+                    if (source == 0 && p.lastId == id && phones == null) continue
                     val startCost = if (!first) 0.0 else penalty + (if (p.tail == null) prior[t] else 0.0) - 0.45 * onset[t]
                     val separation = if (source == 1) toll else 0.0
-                    val score = p.score + gain + entering - startCost - separation
+                    val score = p.score + gain + entering + boundary(t) - startCost - separation
                     if (!next.accepts(score)) continue
                     next.offer(p.copy(
                         score = score, lastId = id,
@@ -305,7 +307,7 @@ private class DurationSearch(
                 val elapsed = (ms[t] - ms[p.phoneStart]) / p.rate
                 val after = (ms[t + 1] - ms[p.phoneStart]) / p.rate
                 val durationCost = if (useDuration) kind.continuation(elapsed, after, sustain[t]) else 0.0
-                val score = p.score + gain - durationCost
+                val score = p.score + gain - durationCost - (phones?.edges?.get(t) ?: 0.0)
                 if (!p.holding && gain >= -BEAM_MARGIN && next.accepts(score)) next.offer(p.copy(
                     score = score, peak = maxOf(p.peak, peak), supported = supported || p.supported,
                     unitGain = p.unitGain + gain,
@@ -339,8 +341,13 @@ private class DurationSearch(
         return output
     }
 
+    private fun boundary(t: Int): Double {
+        val probability = phones?.edges?.getOrNull(t) ?: return 0.0
+        return (probability - 0.5) * 1.6
+    }
+
     fun finish(input: Array<Beam>, output: Array<Beam>, spelling: String) {
-        val shape = SyllableShape(spelling)
+        val shape = SyllableShape(spelling, phones?.kinds.orEmpty())
         for (t in 1..frames.size) {
             for (p in input[t]) {
                 val span = ms[t] - ms[p.wordStart]
@@ -355,7 +362,7 @@ private class DurationSearch(
                 val rate = if (useDuration && p.unitGain > 1.5 && ratio in 0.35..2.0 && p.voicedMs >= span * 0.5) {
                     (0.8 * p.rate + 0.2 * ratio).coerceIn(0.65, 1.6)
                 } else p.rate
-                val score = p.score + ending + 0.45 * release[t] - durationCost
+                val score = p.score + ending + 0.5 * boundary(t) + 0.45 * release[t] - durationCost
                 if (!output[t].accepts(score)) continue
                 output[t].offer(p.copy(
                     tail = Segment(p.tail, spelling, p.wordStart, t), score = score,

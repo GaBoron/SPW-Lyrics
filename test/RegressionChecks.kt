@@ -25,6 +25,7 @@ object RegressionChecks {
         GenerationChecks.run()
         GenerationEngineChecks.run()
         GenerationAudioChecks.run()
+        SingingAlignmentChecks.run()
         MmsAlignmentChecks.run()
         GenerationInputChecks.run()
         GenerationSignalChecks.run()

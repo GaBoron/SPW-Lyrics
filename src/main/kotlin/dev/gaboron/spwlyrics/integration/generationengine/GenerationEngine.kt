@@ -1,14 +1,12 @@
 package dev.gaboron.spwlyrics.integration.generationengine
 
 import dev.gaboron.spwlyrics.application.generation.AlignmentPreview
-import dev.gaboron.spwlyrics.application.generation.MmsAligner
 import dev.gaboron.spwlyrics.application.generation.alignJoint
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.integration.BundledFfmpeg
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
-import kotlinx.serialization.json.Json
 
 /** Blocking entry points for the workspace executor. Only explicit preparation can access the network. */
 internal class GenerationEngine(
@@ -47,16 +45,15 @@ internal class GenerationEngine(
         for (model in requiredModels(vocalSeparation)) {
             check(model.verify(models, job)) { "${model.label}缺失或校验失败，请重新准备本地引擎。" }
         }
-        val vocabulary = Json.decodeFromString<Map<String, Int>>(Files.readString(models.resolve(GenerationModel.VOCAB.nameOnDisk)))
-        val pcm = decodeVocals(audio, ffmpeg.executable(), models, vocalSeparation, job, onProgress)
+        val vocals = decodeVocals(audio, ffmpeg.executable(), models, vocalSeparation, job, onProgress)
+        val pcm = resampleVocals(vocals, job)
         job.checkActive()
         input.checkAnchors(pcm.size / 16L)
         onProgress("正在加载逐字对齐模型…")
-        MmsSession(models, job).use { session ->
-            val aligner = MmsAligner(job::checkActive, vocabulary, session::predict)
-            val hint = language.takeUnless { it.isBlank() || it == "auto" }
+        val hint = language.takeUnless { it.isBlank() || it == "auto" }
+        SingingAlignment(models, job, vocals, hint).use { aligner ->
             val words = alignJoint(pcm, input.targets, vocalSeparation, job::checkActive, onProgress, onLine,
-                prepareWindow = { samples, start, text -> aligner.prepareWindow(samples, start, text, hint) })
+                prepareWindow = aligner::prepare)
             input.project(words, pcm.size / 16L)
         }
     }

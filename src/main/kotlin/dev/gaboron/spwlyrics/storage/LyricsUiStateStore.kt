@@ -31,7 +31,7 @@ internal class LyricsUiStateStore(private val path: Path) {
     @Synchronized
     fun autoTiming() = AutoTimingOptions(
         language = values.getProperty("timing.language")?.takeIf { it in AutoTimingOptions.languages } ?: "auto",
-        separate = values.getProperty("timing.separate", "false").toBoolean(),
+        separate = values.getProperty("timing.separate", "true").toBoolean(),
         gpu = values.getProperty("timing.gpu", "true").toBoolean(),
         mirrorFirst = values.getProperty("timing.mirrorFirst", "true").toBoolean(),
     )

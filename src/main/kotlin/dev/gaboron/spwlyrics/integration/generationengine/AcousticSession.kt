@@ -86,11 +86,15 @@ internal class AcousticSession(private val path: Path, private val job: Generati
     }
 
     fun <T> predict(samples: FloatBuffer, shape: LongArray, read: (OnnxTensor) -> T): T {
+        return predictOutputs(samples, shape) { read(it[0] as OnnxTensor) }
+    }
+
+    fun <T> predictOutputs(samples: FloatBuffer, shape: LongArray, read: (OrtSession.Result) -> T): T {
         job.checkActive()
         return OnnxTensor.createTensor(environment, samples, shape).use { tensor ->
             runWithFallback(tensor).use {
                 job.checkActive()
-                read(it[0] as OnnxTensor)
+                read(it)
             }
         }
     }

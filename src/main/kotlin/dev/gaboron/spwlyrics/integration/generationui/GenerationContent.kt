@@ -33,8 +33,8 @@ internal fun GenerationSetup(controller: GenerationController) {
             else {
                 state.missing.forEach { Text("${it.label} · ${byteSize(it.size)}") }
                 LyricsStatus("MMS-FA INT8 仅限非商业用途（CC BY-NC 4.0）。音频和歌词只在本机处理。")
-                LyricsStatus(if (controller.options.mirrorFirst) "优先使用大陆镜像，失败后尝试官方源。"
-                    else "优先使用官方源，失败后尝试大陆镜像。")
+                LyricsStatus(if (controller.options.mirrorFirst) "优先使用 ghfast.top 和 hf-mirror.net，失败后尝试官方源。"
+                    else "优先使用官方源，失败后尝试镜像。")
             }
             LyricsActionBar {
                 DesktopButton(if (downloading) "取消下载" else "取消", controller::cancel)

@@ -2,7 +2,7 @@ package dev.gaboron.spwlyrics.regression
 
 import dev.gaboron.spwlyrics.integration.BundledFfmpeg
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationJob
-import dev.gaboron.spwlyrics.integration.generationengine.MdxVocals
+import dev.gaboron.spwlyrics.integration.generationengine.RoFormerVocals
 import dev.gaboron.spwlyrics.integration.generationengine.PcmSamples
 import dev.gaboron.spwlyrics.integration.generationengine.decodeVocals
 import dev.gaboron.spwlyrics.integration.generationengine.logSoftmax
@@ -22,7 +22,7 @@ internal object GenerationAudioChecks {
     fun run() {
         bundledDecoder()
         waveformAndProbabilities()
-        mdxOverlap()
+        roFormerOverlap()
     }
 
     private fun bundledDecoder() {
@@ -40,7 +40,7 @@ internal object GenerationAudioChecks {
             ))
             val ffmpeg = BundledFfmpeg(temp).executable()
             val pcm = decodeVocals(flac, ffmpeg, temp, false, GenerationJob()) {}
-            check(pcm.size == 160 && pcm[4] == 4095 / 32768f && pcm[12] == -4095 / 32768f)
+            check(pcm.size == 441 && pcm[11] > 0.12f && pcm[33] < -0.12f)
             val job = GenerationJob()
             val interrupted = runCatching { decodeVocals(flac, ffmpeg, temp, false, job) { job.cancel() } }
             check(interrupted.exceptionOrNull() is CancellationException)
@@ -60,8 +60,8 @@ internal object GenerationAudioChecks {
         check(abs(frame[1] - frame[0] - 1f) < 1e-6)
     }
 
-    private fun mdxOverlap() {
-        // Three MDX windows with an off-grid tail. Identity prediction must reproduce
+    private fun roFormerOverlap() {
+        // Four RoFormer windows with an off-grid tail. Identity prediction must reproduce
         // a low-frequency stereo downmix without phase shifts, seams or gain changes.
         val count = 400 * 1024 + 173
         val input = ByteBuffer.allocate(count * 4).order(ByteOrder.LITTLE_ENDIAN)
@@ -73,8 +73,15 @@ internal object GenerationAudioChecks {
         val job = GenerationJob()
         val samples = PcmSamples.read(input.array().inputStream(), job)
         var calls = 0
-        val result = MdxVocals(job).separate(samples, {}) { calls++; it }
-        check(calls == 3)
+        val identity = java.nio.FloatBuffer.allocate(2050 * 801 * 2)
+        for (i in 0 until identity.capacity() step 2) identity.put(i, 1f)
+        val vocals = RoFormerVocals(job).separate(samples, {}) {
+            calls++
+            identity
+        }
+        check(calls == 4)
+        check(vocals.size == count && vocals.indices.all { abs(vocals[it] - reference[it]) < 1e-4f })
+        val result = resampleVocals(vocals, job)
         val expected = resampleVocals(reference, job)
         check(result.size == (count * 160 + 440) / 441 && result.size == expected.size)
         check((32 until result.size - 32).all { abs(result[it] - expected[it]) < 1e-4f })

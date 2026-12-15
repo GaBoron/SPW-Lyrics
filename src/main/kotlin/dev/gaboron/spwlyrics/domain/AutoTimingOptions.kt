@@ -2,7 +2,7 @@ package dev.gaboron.spwlyrics.domain
 
 internal data class AutoTimingOptions(
     val language: String = "auto",
-    val separate: Boolean = false,
+    val separate: Boolean = true,
     val gpu: Boolean = true,
     val mirrorFirst: Boolean = true,
 ) {

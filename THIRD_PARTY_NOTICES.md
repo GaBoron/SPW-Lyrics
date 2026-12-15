@@ -60,4 +60,4 @@ Jaudiotagger 以未经修改的独立 JAR 发行。可获取 [v3.0.1 源码和�
 
 - 自动对齐功能基于 [Justmeowmeow 的贡献](https://github.com/GaBoron/SPW-Lyrics/pull/30)。随包附带 [MIT 许可与版权声明](licenses/auto-generation/Justmeowmeow-MIT.txt)。
 - [MMS 300M Forced Aligner ONNX](https://huggingface.co/onnx-community/mms-300m-1130-forced-aligner-ONNX) 的模型许可为 CC BY-NC 4.0。模型权重不随插件分发，由用户确认下载或修复时获取，许可独立于此插件。
-- 可选人声分离权重 [Kim Vocal 2](https://huggingface.co/Derur/UVR-models) 不随插件分发。启用前请确认模型来源和许可适用于你的用途。
+- [HubertFA v0.0.7 歌声对齐模型与词典](https://github.com/wolfgitpr/HubertFA/releases/tag/v0.0.7) 和 [Mel-Band RoFormer](https://huggingface.co/KimberleyJSN/melbandroformer) 的 [ONNX 转换版](https://github.com/santiquiroz/port-bs-roformer-onnx/releases/tag/models-v1.0) 由用户确认后下载，不随插件分发。Mel-Band RoFormer 原始权重标注为 MIT，作者为 KimberleyJensen。HubertFA 的代码许可与模型、词典的使用范围需分别确认。

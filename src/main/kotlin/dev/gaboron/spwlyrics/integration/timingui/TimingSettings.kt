@@ -43,9 +43,9 @@ internal fun TimingSettings(controller: LyricsTimingController, openCalibration:
                 ItemSwitcher(options.gpu, { generation.configure(options.copy(gpu = it)) },
                     "优先使用 GPU", enabled = enabled, sub = "Windows 使用 DirectML，无法启用时自动改用 CPU。")
                 ItemSwitcher(options.separate, { generation.configure(options.copy(separate = it)) },
-                    "人声分离", enabled = enabled, sub = "伴奏较响时可尝试开启，需额外下载约 64 MiB。")
+                    "人声分离", enabled = enabled, sub = "另需下载约 888 MiB。内存不足或处理较慢时可关闭。")
                 ItemSwitcher(options.mirrorFirst, { generation.configure(options.copy(mirrorFirst = it)) },
-                    "优先使用大陆镜像", enabled = enabled, sub = "hf-mirror.net 与 Hugging Face 下载失败时自动切换。")
+                    "优先使用大陆镜像", enabled = enabled, sub = "GitHub 使用 ghfast.top，Hugging Face 使用 hf-mirror.net，失败时切换来源。")
                 ItemContainer {
                     DesktopButton("校验并修复模型", generation::requestRepair, enabled = enabled)
                 }
