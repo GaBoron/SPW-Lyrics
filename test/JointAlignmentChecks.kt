@@ -14,16 +14,17 @@ import java.util.concurrent.CancellationException
 
 object JointAlignmentChecks {
     fun run() {
-        jointPassPreservesVoiceBoundsAndAbstains()
+        jointPassPreservesVoiceBoundsAndCompletes()
+        simultaneousHintsAndProtectedIntervals()
         cancelledBeforeInference()
         cachedRetryKeepsModelBudget()
         learnedPaceShrinksAndIgnoresUncertainRows()
-        inferenceBudgetLeavesRowsUnchanged()
+        completeEvenWhenInferenceBudgetRunsOut()
         refinementPreservesLegalIncumbent()
         weakWideTieDoesNotMoveAnInteriorBoundary()
     }
 
-    private fun jointPassPreservesVoiceBoundsAndAbstains() {
+    private fun jointPassPreservesVoiceBoundsAndCompletes() {
         val rows = listOf(
             AlignmentTarget("lead", 1_000, 1_500, 900, 2_000, "v1"),
             AlignmentTarget("duet", 1_100, 1_500, 1_000, 2_000, "v2"),
@@ -32,7 +33,7 @@ object JointAlignmentChecks {
         )
         val count = mutableMapOf<String, Int>()
         val displayed = mutableListOf<AlignmentPreview>()
-        val pcm = FloatArray(64_000) // Flat input: do not let an energy prior create timings.
+        val pcm = FloatArray(64_000) // Flat input isolates time-map calibration.
         val words = alignJoint(pcm, rows, isolated = false, checkActive = {}, progress = {}, preview = displayed::add) {
             _, _, text, _, _, _ ->
             if (text == "duet") check(displayed.single().text == "lead") // Live preview before the next inference.
@@ -49,10 +50,37 @@ object JointAlignmentChecks {
                 AcousticMatch(listOf(LyricWord(start - 600, start + 510, text)), listOf(false), 99.0, cost = .01),
             )
         }
-        check(words.map { it.firstOrNull()?.startMs } == listOf(1_020L, 1_140L, null, 3_020L))
+        check(listOf(0, 1, 3).map { words[it].single().startMs } == listOf(1_020L, 1_140L, 3_020L))
+        val filled = words[2].single()
+        check(filled.text == "missing" && filled.startMs in 2100L..2300L && filled.endMs in 2600L..2800L)
         check(words[0].single().endMs > words[1].single().startMs)
         check(count.getValue("lead") == 1 && count.getValue("tail") == 1 && count.getValue("missing") in 1..2)
-        check(displayed.map { it.words } == words)
+        check(displayed.associateBy { it.index }.values.map { it.words } == words)
+    }
+
+    private fun simultaneousHintsAndProtectedIntervals() {
+        val lines = listOf(
+            AlignmentTarget("I feel it rising within me", 100, 1300, 100, 1700, "a"),
+            AlignmentTarget("唱  123！", 100, 1300, 100, 1700, "a"),
+            AlignmentTarget("副歌", 100, 1300, 100, 1700, "b"),
+            AlignmentTarget("🫶", 1850, 2200, 1800, 2000, "a"),
+        )
+        var estimated = emptyList<Int>()
+        val result = alignJoint(FloatArray(32000), lines, false, {}, {}, onEstimated = { estimated = it }) {
+            _, _, _, _, _, _ -> emptyList()
+        }
+        check(estimated == lines.indices.toList())
+        check(result.map { it.size } == listOf(6, 2, 2, 1))
+        result.forEachIndexed { index, words ->
+            val line = lines[index]
+            check(words.joinToString("") { it.text } == line.text)
+            check(words.first().startMs >= line.lowerBoundMs && words.last().endMs <= line.upperBoundMs)
+            check(words.all { it.startMs < it.endMs })
+            check(words.zipWithNext().all { (left, right) -> left.endMs <= right.startMs })
+        }
+        check(result[0].last().endMs <= result[1].first().startMs)
+        check(result[2].first().startMs == 100L && result[2].last().endMs == 1300L)
+        check(result[3].single().endMs == 2000L)
     }
 
     private fun cachedRetryKeepsModelBudget() {
@@ -103,7 +131,7 @@ object JointAlignmentChecks {
         check(learnSongPace(sample, disputed, selected, silence).pausePadAt(sample.first()) == 0L)
     }
 
-    private fun inferenceBudgetLeavesRowsUnchanged() {
+    private fun completeEvenWhenInferenceBudgetRunsOut() {
         val lines = List(48) { i ->
             AlignmentTarget("missing", 1_000L * i + 500, 1_000L * i + 900, voice = "v1")
         }
@@ -113,7 +141,9 @@ object JointAlignmentChecks {
             evidenceCalls++
             emptyList()
         }
-        check(result.size == lines.size && result.all { it.isEmpty() })
+        check(result.size == lines.size && result.indices.all {
+            result[it].single() == LyricWord(lines[it].startMs, lines[it].endMs, "missing")
+        })
         check(evidenceCalls in (lines.size + 1)..(lines.size + 12))
     }
 

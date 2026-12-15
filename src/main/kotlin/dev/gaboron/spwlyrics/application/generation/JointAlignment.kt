@@ -15,6 +15,7 @@ internal data class JointAblations(
     val timeMap: Boolean = true,
     val uncertainty: Boolean = true,
     val retries: Boolean = true,
+    val completeDraft: Boolean = true,
 )
 
 private data class Window(val first: Long, val last: Long) {
@@ -36,6 +37,8 @@ internal fun alignJoint(
     preview: (AlignmentPreview) -> Unit = {},
     prepareWindow: ((FloatArray, Long, String) -> AlignmentWindowDecoder)? = null,
     ablations: JointAblations = JointAblations(),
+    language: String? = null,
+    onEstimated: (List<Int>) -> Unit = {},
     recognize: ((FloatArray, Long, String, Long, GenerationSignal, Double) -> List<AcousticMatch>)? = null,
 ): List<List<LyricWord>> {
     require(prepareWindow != null || recognize != null) { "缺少歌词对齐解码器。" }
@@ -240,16 +243,23 @@ internal fun alignJoint(
 
     checkActive()
     progress("正在联合求解时间轴…")
-    if (retries.isEmpty() && !ablations.structure && !ablations.rhythm) return firstPath
+    if (!ablations.completeDraft && retries.isEmpty() && !ablations.structure && !ablations.rhythm) return firstPath
     val preliminary = if (retries.isEmpty()) initialRows else score(timing).rows
     val finalTiming = if (retries.isEmpty()) timing else fit(preliminary)
     val ranked = withStructurePriors(targets, preliminary, signal, checkActive,
         repeats = ablations.structure, rhythm = ablations.rhythm)
     val result = solve(if (ablations.uncertainty) ranked.map(::discountUnsupportedInteriorDrift) else ranked, finalTiming)
     checkActive()
-    val unresolved = result.count { it.isEmpty() }
-    if (unresolved > 0) progress("有 $unresolved 行缺少可靠匹配，已保留原时间，请手动校对。")
-    return result
+    if (!ablations.completeDraft) return result
+    val estimated = result.indices.filter { result[it].isEmpty() }
+    if (estimated.isEmpty()) return result
+    progress("正在补齐 ${estimated.size} 行逐字时间…")
+    val complete = completeAlignment(targets, result, ranked, finalTiming, audible, duration, checkActive, language)
+    onEstimated(estimated)
+    for (index in estimated) {
+        preview(AlignmentPreview(index, targets.size, targets[index].text, complete[index]))
+    }
+    return complete
 }
 
 /** A wider near-tie must earn a large move inside an otherwise stable phrase. */

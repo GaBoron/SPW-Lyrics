@@ -19,6 +19,7 @@ internal class GenerationInput(private val source: LyricsDocument) {
     private val indices = mutableListOf<Int>()
     private val anchors: List<Row>
     val targets: List<AlignmentTarget>
+    fun sourceRows(targetIndices: List<Int>) = targetIndices.map { indices[it] + 1 }
 
     init {
         val base = source.rawTtml?.let(TtmlEditCodec::openRaw)
@@ -71,7 +72,8 @@ internal class GenerationInput(private val source: LyricsDocument) {
                 val previous = intervals.getOrNull(cursor - 1)
                 val blockedAtHint = next?.takeIf { row.start > it.first && row.start < it.last }
                 val lower = blockedAtHint?.last ?: previous?.last ?: 0L
-                val upper = blockedAtHint?.last ?: next?.first ?: Long.MAX_VALUE
+                val upper = if (blockedAtHint == null) next?.first ?: Long.MAX_VALUE
+                    else intervals.getOrNull(cursor + 1)?.first ?: Long.MAX_VALUE
                 val line = source.lines[row.index]
                 val start = row.start
                 val end = line.endMs?.takeIf { it > start } ?: nextStart[start] ?: (start + 5_000)

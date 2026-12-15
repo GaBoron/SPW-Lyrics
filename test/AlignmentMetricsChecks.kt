@@ -121,7 +121,7 @@ internal object AlignmentMetricsChecks {
             var retryInference = 0L
             val decoded: List<List<LyricWord>>
             val elapsed = measureNanoTime {
-                decoded = alignJoint(pcm, targets, isolated, {}, {}, ablations = arm.flags,
+                decoded = alignJoint(pcm, targets, isolated, {}, {}, ablations = arm.flags.copy(completeDraft = false),
                     prepareWindow = { samples, start, text ->
                         val window = Window(start, samples.size)
                         val index = reads++

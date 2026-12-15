@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.application
 
+import dev.gaboron.spwlyrics.application.generation.retimeWords
 import dev.gaboron.spwlyrics.codec.MetadataLyricsExport
 import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.codec.MetadataLyricsImport
@@ -26,6 +27,7 @@ internal data class GenerationDraft(
     val sourceName: String,
     val source: LyricsDocument,
     val result: LyricsDocument? = null,
+    val estimatedRows: List<Int> = emptyList(),
 )
 
 internal class GenerationSkipped(message: String) : IllegalStateException(message)
@@ -109,27 +111,29 @@ internal class LyricsGeneration(
                 (!(previous.sourceCredit || previous.background || previous.words.isNotEmpty()) || previous == next)
         }) { "生成结果改变了原歌词的文本、声部或已有逐字时间。" }
         check(aligned.lines.indices.any { source.lines[it].words.isEmpty() && aligned.lines[it].words.isNotEmpty() }) {
-            "没有找到可靠的逐字匹配，已保留原歌词和时间，请手动校对。"
+            "没有可新增的逐字时间，请检查原歌词时间标记。"
         }
         val ttml = if (source.rawTtml == null) MetadataLyricsExport.encode(aligned, MetadataLyricsFormat.TTML)
         else {
             try {
                 alignedTtml(source, aligned)
             } catch (conflict: SecondaryTimingConflict) {
-                // Undo conflicted cues and immediate contenders, then validate the whole document
-                // once more. Unrelated phrases remain timed; the source XML stays unchanged.
+                // Standalone translations bind to paragraph starts. Restore those clocks
+                // without dropping the new timed spans from the affected or adjacent lines.
                 val affected = conflict.affected.toSet()
-                val clocks = conflict.affected.flatMap { i -> listOfNotNull(source.lines[i].startMs, aligned.lines[i].startMs) }.sorted()
-                fun closeToConflict(at: Long?): Boolean {
-                    if (at == null) return false
-                    val i = clocks.binarySearch(at - 1_200).let { if (it >= 0) it else -it - 1 }
-                    return clocks.getOrNull(i)?.let { it <= at + 1_200 } == true
-                }
+                val clocks = affected.flatMap { i -> listOfNotNull(source.lines[i].startMs, aligned.lines[i].startMs) }
                 val revised = aligned.lines.mapIndexed { i, line ->
                     val before = source.lines[i]
-                    if (line != before && (i in affected || closeToConflict(line.startMs) || closeToConflict(before.startMs))) before else line
+                    val start = before.startMs ?: return@mapIndexed line
+                    if (line == before || line.words.isEmpty() || i !in affected && clocks.none {
+                            kotlin.math.abs(start - it) <= 1200 || kotlin.math.abs(line.words.first().startMs - it) <= 1200
+                        }) return@mapIndexed line
+                    val end = line.words.last().endMs
+                    if (end - start < line.words.size) throw conflict
+                    val words = if (line.words.first().startMs >= start) line.words
+                        else retimeWords(line.words, start, end)
+                    line.copy(startMs = start, words = words)
                 }
-                if (revised == aligned.lines || revised == source.lines) throw conflict
                 aligned = aligned.copy(lines = revised)
                 alignedTtml(source, aligned)
             }

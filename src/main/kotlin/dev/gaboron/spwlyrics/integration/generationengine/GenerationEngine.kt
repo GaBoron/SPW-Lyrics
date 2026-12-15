@@ -37,6 +37,7 @@ internal class GenerationEngine(
         preferGpu: Boolean = true,
         onDevice: (String) -> Unit = {},
         onLine: (AlignmentPreview) -> Unit = {},
+        onEstimated: (List<Int>) -> Unit = {},
         onProgress: (String) -> Unit,
     ): LyricsDocument = runExclusive(GenerationJob(preferGpu, onDevice)) { job ->
         require(Files.isRegularFile(audio)) { "找不到本地音频文件。" }
@@ -53,7 +54,9 @@ internal class GenerationEngine(
         val hint = language.takeUnless { it.isBlank() || it == "auto" }
         SingingAlignment(models, job, vocals, hint).use { aligner ->
             val words = alignJoint(pcm, input.targets, vocalSeparation, job::checkActive, onProgress, onLine,
-                prepareWindow = aligner::prepare)
+                prepareWindow = aligner::prepare, language = hint,
+                onEstimated = { onEstimated(input.sourceRows(it)) })
+            check(words.size == input.targets.size && words.none { it.isEmpty() }) { "逐字时间轴不完整，请检查原歌词时间。" }
             input.project(words, pcm.size / 16L)
         }
     }

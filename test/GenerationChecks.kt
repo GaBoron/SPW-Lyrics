@@ -158,9 +158,10 @@ internal object GenerationChecks {
                 cue.copy(startMs = begin, endMs = begin + 300, words = listOf(LyricWord(begin, begin + 300, cue.text)))
             })
         }.result)
-        check(result.lines.first() == source.lines.first() && result.lines.last().words.isNotEmpty())
+        check(result.lines.first().startMs == source.lines.first().startMs)
+        check(result.lines.all { it.words.isNotEmpty() } && result.lines.first().words.first().startMs == 4000L)
         val imported = checkNotNull(MetadataLyricsImport.preview(checkNotNull(result.rawTtml)))
-        check(imported.lines.first().translation == "first" && imported.lines.last().words.isNotEmpty())
+        check(imported.lines.first().translation == "first" && imported.lines.all { it.words.isNotEmpty() })
     }
 
     private fun align(source: LyricsDocument) = source.copy(lines = source.lines.map { line ->

@@ -260,34 +260,45 @@ internal fun solveSongPath(
 /** Subtract cumulative sung duration to turn non-overlap into ordinary isotonic order.
  * Pool adjacent violators with reliability weights and intersected hard bounds. */
 private fun projectPhrases(path: List<Phrase>, result: MutableList<List<LyricWord>>) {
+    var prefix = 0L
+    val placements = path.map { phrase ->
+        val stability = phrase.candidate.reliability
+        val point = Placement(phrase.start - prefix, phrase.earliest - prefix, phrase.latest - prefix,
+            1 + 8 * stability * stability)
+        prefix += phrase.length
+        point
+    }
+    val times = orderedTimes(placements)
+    prefix = 0L
+    for ((i, p) in path.withIndex()) {
+        val shift = times[i] + prefix - p.start
+        val words = p.candidate.match.words
+        result[p.index] = if (shift == 0L) words else words.map {
+            it.copy(startMs = it.startMs + shift, endMs = it.endMs + shift)
+        }
+        prefix += p.length
+    }
+}
+
+internal data class Placement(val time: Long, val lower: Long, val upper: Long, val weight: Double)
+
+internal fun orderedTimes(points: List<Placement>): LongArray {
     class Block(val first: Int, val lower: Long, val upper: Long, val sum: Double, val weight: Double) {
         val mean = (sum / weight).coerceIn(lower.toDouble(), upper.toDouble())
     }
     val blocks = mutableListOf<Block>()
-    var prefix = 0L
-    for ((i, p) in path.withIndex()) {
-        val stability = p.candidate.reliability
-        val weight = 1 + 8 * stability * stability
-        var block = Block(i, p.earliest - prefix, p.latest - prefix, (p.start - prefix) * weight, weight)
+    for ((i, p) in points.withIndex()) {
+        var block = Block(i, p.lower, p.upper, p.time * p.weight, p.weight)
         while (blocks.isNotEmpty() && blocks.last().mean > block.mean) {
             val left = blocks.removeAt(blocks.lastIndex)
             block = Block(left.first, maxOf(left.lower, block.lower), minOf(left.upper, block.upper),
                 left.sum + block.sum, left.weight + block.weight)
         }
         blocks += block
-        prefix += p.length
     }
-    prefix = 0L
+    val result = LongArray(points.size)
     for ((i, block) in blocks.withIndex()) {
-        val stop = blocks.getOrNull(i + 1)?.first ?: path.size
-        for (j in block.first until stop) {
-            val p = path[j]
-            val shift = block.mean.roundToLong() + prefix - p.start
-            val words = p.candidate.match.words
-            result[p.index] = if (shift == 0L) words else words.map {
-                it.copy(startMs = it.startMs + shift, endMs = it.endMs + shift)
-            }
-            prefix += p.length
-        }
+        result.fill(block.mean.roundToLong(), block.first, blocks.getOrNull(i + 1)?.first ?: points.size)
     }
+    return result
 }

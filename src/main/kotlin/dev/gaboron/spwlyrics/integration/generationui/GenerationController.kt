@@ -35,6 +35,7 @@ internal data class GenerationState(
     val source: LyricsDocument? = null,
     val sourceName: String = "",
     val result: LyricsDocument? = null,
+    val estimatedRows: List<Int> = emptyList(),
     val missing: List<GenerationModel> = emptyList(),
     val device: String = "",
     val line: AlignmentPreview? = null,
@@ -217,16 +218,16 @@ internal class GenerationController(
         origin: DraftSource?,
     ) {
         run(GenerationPhase.EDITING) { id ->
+            var estimates = emptyList<Int>()
             val generated = generation.generate(path, input) {
-                align(id, path, it, settings.language, settings.separate, settings.gpu)
+                align(id, path, it, settings.language, settings.separate, settings.gpu) { rows -> estimates = rows }
             }
             val lyrics = checkNotNull(generated.result)
             val result = TtmlEditCodec.openRaw(checkNotNull(lyrics.rawTtml))
             val unresolved = lyrics.lines.count { !it.sourceCredit && !it.background && it.text.isNotBlank() && it.words.isEmpty() }
             post(id) {
-                if (background.deliver(path, result, origin)) idle(if (unresolved == 0) "已补齐逐字时间，请试听校对。"
-                    else "已生成逐字时间，仍有 $unresolved 行保留原时间，请手动校对。")
-                else idle("已保留独立草稿，可在后台打轴面板打开。")
+                if (background.deliver(path, result, origin)) idle(timingSummary(estimates, unresolved))
+                else idle("已保留独立草稿，可在后台打轴面板打开。" + timingSummary(estimates, unresolved))
             }
         }
     }
@@ -238,8 +239,12 @@ internal class GenerationController(
         }
     }
 
-    private fun align(id: Long, audio: Path, document: LyricsDocument, language: String, separate: Boolean, gpu: Boolean) =
+    private fun align(
+        id: Long, audio: Path, document: LyricsDocument, language: String, separate: Boolean,
+        gpu: Boolean, onEstimated: (List<Int>) -> Unit,
+    ) =
         engine.align(audio, document, language, separate, gpu,
+            onEstimated = onEstimated,
             onDevice = { device -> post(id) { state = state.copy(device = device) } },
             onLine = { line -> post(id) { state = state.copy(line = line) } },
             onProgress = { progress(id, it) })
@@ -293,11 +298,12 @@ internal class GenerationController(
             val attempt = runCatching {
                 val audio = audio(track)
                 val restore = generation.canRestore(audio)
+                var estimates = emptyList<Int>()
                 val generated = generation.generate(track, audio) { document ->
                     check(active(id))
-                    align(id, audio, document, pending.language, pending.separate, pending.gpu)
+                    align(id, audio, document, pending.language, pending.separate, pending.gpu) { estimates = it }
                 }
-                generated to restore
+                generated.copy(estimatedRows = estimates) to restore
             }
             // Linearize acceptance on the EDT. A stopped worker never schedules a draft or queue update.
             post(id) {
@@ -423,7 +429,7 @@ internal class GenerationController(
         val statuses = if (value?.result == null && status in listOf(GenerationStatus.GENERATED, GenerationStatus.SAVED))
             state.statuses - track.key else state.statuses
         state = state.copy(selected = track, audioPath = audio, source = value?.source, sourceName = value?.sourceName.orEmpty(),
-            result = value?.result, canRestore = restore, statuses = statuses)
+            result = value?.result, estimatedRows = value?.estimatedRows.orEmpty(), canRestore = restore, statuses = statuses)
     }
 
     private fun run(phase: GenerationPhase, task: (Long) -> Unit) {
@@ -460,4 +466,14 @@ internal class GenerationController(
         engine.cancel()
         worker.shutdown()
     }
+}
+
+internal fun timingSummary(estimated: List<Int>, retained: Int): String = buildString {
+    append("已生成逐字时间。")
+    if (estimated.isNotEmpty()) {
+        append("其中 ${estimated.size} 行为估算，请重点校对第 ")
+        append(estimated.take(8).joinToString("、"))
+        append(if (estimated.size > 8) " 等行。" else " 行。")
+    }
+    if (retained > 0) append("另有 $retained 行保留原时间标记。")
 }

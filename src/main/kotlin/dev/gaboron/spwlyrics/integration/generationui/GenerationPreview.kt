@@ -74,7 +74,9 @@ internal fun GenerationPreview(controller: GenerationController, canEdit: Boolea
         val unresolved = remember(result) {
             result?.lines?.count { !it.sourceCredit && !it.background && it.text.isNotBlank() && it.words.isEmpty() } ?: 0
         }
-        if (unresolved > 0 && !original) LyricsStatus("有 $unresolved 行缺少可靠匹配，已保留原时间，请手动校对。")
+        if (result != null && !original && (unresolved > 0 || state.estimatedRows.isNotEmpty())) {
+            LyricsStatus(timingSummary(state.estimatedRows, unresolved))
+        }
         if (result != null && !canEdit) LyricsStatus("请先完成元数据编辑页的操作，再手动校对。")
     }
     if (audio == null || !editable) return
