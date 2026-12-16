@@ -80,3 +80,24 @@ internal fun learnSongPace(
     }
     PaceObservation(line.voice, line.startMs, rates, pauses)
 })
+
+/**
+ * A next cue can be across an instrumental break, especially for alternating singers.
+ * Estimate a conservative phrase length from the faster half of the song. A spare beat
+ * and the decoder's search padding leave room for sustained endings and slower sections.
+ * This is a search prior only. Never move an explicit release or a protected bound.
+ */
+internal fun phraseWindows(lines: List<AlignmentTarget>, language: String?): List<AlignmentTarget> {
+    if (lines.all { it.explicitEnd }) return lines
+    val sizes = lines.map { line -> AlignmentPronunciation.units(line.text, language).size + 1 }
+    val rates = lines.indices.mapNotNull { i ->
+        val span = lines[i].endMs - lines[i].startMs
+        if (sizes[i] < 4 || span < 500) null else span / sizes[i]
+    }.sorted()
+    // A small number of long gaps must not set the tempo for the entire recording.
+    val beat = if (rates.size < 6) 420L else rates[rates.size / 3].coerceIn(220L, 550L)
+    return lines.mapIndexed { i, line ->
+        val limit = line.startMs + maxOf(2_000L, beat * sizes[i] * 5 / 4)
+        if (line.explicitEnd || line.endMs <= limit) line else line.copy(endMs = limit)
+    }
+}

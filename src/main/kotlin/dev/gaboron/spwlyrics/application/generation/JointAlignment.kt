@@ -30,7 +30,7 @@ private data class CachedWindow(val decoder: AlignmentWindowDecoder, val priorit
  */
 internal fun alignJoint(
     pcm: FloatArray,
-    targets: List<AlignmentTarget>,
+    sourceTargets: List<AlignmentTarget>,
     isolated: Boolean,
     checkActive: () -> Unit,
     progress: (String) -> Unit,
@@ -44,7 +44,8 @@ internal fun alignJoint(
     require(prepareWindow != null || recognize != null) { "缺少歌词对齐解码器。" }
     val duration = pcm.size / 16L
     require(duration > 0) { "无法读取音频时长。" }
-    if (targets.isEmpty()) return emptyList()
+    if (sourceTargets.isEmpty()) return emptyList()
+    val targets = phraseWindows(sourceTargets, language)
     progress("正在分析声学特征…")
     val signal = GenerationSignal.analyze(if (ablations.signals) pcm else FloatArray(0), isolated, checkActive)
     val audible = signal.takeIf { ablations.signals }

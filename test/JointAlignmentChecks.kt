@@ -14,6 +14,7 @@ import java.util.concurrent.CancellationException
 
 object JointAlignmentChecks {
     fun run() {
+        instrumentalGapDoesNotStretchDraft()
         jointPassPreservesVoiceBoundsAndCompletes()
         simultaneousHintsAndProtectedIntervals()
         cancelledBeforeInference()
@@ -22,6 +23,20 @@ object JointAlignmentChecks {
         completeEvenWhenInferenceBudgetRunsOut()
         refinementPreservesLegalIncumbent()
         weakWideTieDoesNotMoveAnInteriorBoundary()
+    }
+
+    private fun instrumentalGapDoesNotStretchDraft() {
+        val weak = AlignmentTarget("春天来了", 500, 14_000, upperBoundMs = 15_000, explicitEnd = false)
+        val explicit = weak.copy(explicitEnd = true)
+        fun draft(line: AlignmentTarget) = alignJoint(
+            FloatArray(16_000 * 16), listOf(line), false, {}, {},
+        ) { _, _, _, _, _, _ -> emptyList() }.single()
+
+        val estimated = draft(weak)
+        check(estimated.joinToString("") { it.text } == weak.text)
+        check(estimated.first().startMs == weak.startMs && estimated.last().endMs in 2_000..4_000)
+        check(draft(explicit).last().endMs == explicit.endMs)
+        check(draft(weak.copy(endMs = 1_800)).last().endMs == 1_800L)
     }
 
     private fun jointPassPreservesVoiceBoundsAndCompletes() {
