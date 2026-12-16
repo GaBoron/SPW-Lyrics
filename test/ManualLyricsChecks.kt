@@ -21,7 +21,9 @@ import dev.gaboron.spwlyrics.domain.LyricsPlaybackContent
 import dev.gaboron.spwlyrics.domain.LyricsPreferences
 import dev.gaboron.spwlyrics.domain.LyricsQuality
 import dev.gaboron.spwlyrics.domain.LyricsSource
+import dev.gaboron.spwlyrics.domain.MatchEngine
 import dev.gaboron.spwlyrics.domain.TrackQuery
+import dev.gaboron.spwlyrics.integration.manualui.CandidateColumn
 import dev.gaboron.spwlyrics.provider.LyricsProvider
 import dev.gaboron.spwlyrics.provider.LrcRedClient
 import dev.gaboron.spwlyrics.provider.ProviderHttp
@@ -58,12 +60,22 @@ internal object ManualLyricsChecks {
     """.trimIndent(), source)
 
     fun run() {
+        durationSortHandlesMissingValues()
         projectionPreservesTtml()
         playbackEncodesSeparateSecondaryLines()
         automaticContentChangesReuseFullCache()
         manualSelectionSurvivesRefetch()
         lrcRedAttributionStaysOutsideLyrics()
         ManualPlaybackChecks.run()
+    }
+
+    private fun durationSortHandlesMissingValues() {
+        val unknown = MatchEngine.score(query, candidate)
+        val longer = MatchEngine.score(query, candidate.copy(remoteId = "2", durationMs = 600_000L))
+        val shorter = MatchEngine.score(query, candidate.copy(remoteId = "3", durationMs = 120_000L))
+
+        val rows = CandidateColumn.DURATION.rows(listOf(unknown, longer, shorter), automatic = null, applied = null)
+        check(rows == listOf(unknown, shorter, longer))
     }
 
     private fun playbackEncodesSeparateSecondaryLines() {

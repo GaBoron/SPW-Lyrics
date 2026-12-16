@@ -40,7 +40,7 @@ internal enum class CandidateColumn(val title: String) {
 
     fun comparator(): Comparator<CandidateScore> = when (this) {
         SCORE -> compareBy { it.score }
-        DURATION -> compareBy { it.candidate.durationMs ?: -1 }
+        DURATION -> compareBy { it.candidate.durationMs ?: -1L }
         else -> compareBy { text(it) }
     }
 
