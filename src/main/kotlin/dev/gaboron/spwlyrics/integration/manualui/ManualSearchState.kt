@@ -15,7 +15,7 @@ internal data class ManualSearchState(
     val importTiming: ((LyricsDocument) -> Unit)? = null,
     val keywords: String = "",
     val source: LyricsSource? = null,
-    val sort: CandidateColumn = CandidateColumn.PREFERENCE,
+    val sort: CandidateSort = CandidateSort(),
     val typeFilter: CandidateType = CandidateType.ALL,
     val candidates: List<CandidateScore> = emptyList(),
     val automatic: CandidateScore? = null,

@@ -44,14 +44,39 @@ internal enum class CandidateColumn(val title: String) {
         else -> compareBy { text(it) }
     }
 
+}
+
+internal data class CandidateSort(
+    val column: CandidateColumn = CandidateColumn.PREFERENCE,
+    val descending: Boolean = column == CandidateColumn.SCORE,
+) {
+    val arrow get() = if (descending) "↓" else "↑"
+    val storedValue get() = column.name + if (descending) ":desc" else ":asc"
+
+    fun select(choice: CandidateColumn): CandidateSort =
+        if (choice == column) copy(descending = !descending) else CandidateSort(choice)
+
+    companion object {
+        fun restore(value: String): CandidateSort {
+            val column = CandidateColumn.entries.firstOrNull { it.name == value.substringBefore(':') }
+                ?: return CandidateSort()
+            return when (value.substringAfter(':', "")) {
+                "desc" -> CandidateSort(column, descending = true)
+                "asc" -> CandidateSort(column, descending = false)
+                else -> CandidateSort(column)
+            }
+        }
+    }
+
     /** Applied and automatic results stay pinned in that order across sorting, keywords, and source filtering. */
     fun rows(candidates: List<CandidateScore>, automatic: CandidateScore?, applied: CandidateScore?): List<CandidateScore> {
         val pinned = listOfNotNull(applied, automatic).distinctBy { it.candidate.source to it.candidate.remoteId }
         val manual = candidates.filterNot { row -> pinned.any { sameCandidate(it.candidate, row.candidate) } }
-        val sorted = when (this) {
-            PREFERENCE -> manual
-            SCORE -> manual.sortedWith(comparator().reversed())
-            else -> manual.sortedWith(comparator())
+        val sorted = if (column == CandidateColumn.PREFERENCE) {
+            if (descending) manual.reversed() else manual
+        } else {
+            val comparator = column.comparator()
+            manual.sortedWith(if (descending) comparator.reversed() else comparator)
         }
         return pinned + sorted
     }

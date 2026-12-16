@@ -25,7 +25,7 @@ import java.util.concurrent.Future
 /** Owns asynchronous requests and presentation state; domain rules stay behind operations. */
 internal class ManualSearchController(private val operations: ManualSearchOperations, initialState: ManualSearchState? = null) : AutoCloseable {
     var state by mutableStateOf(initialState ?: ManualSearchState(
-        sort = CandidateColumn.entries.firstOrNull { it.name == operations.candidateSort() } ?: CandidateColumn.PREFERENCE,
+        sort = CandidateSort.restore(operations.candidateSort()),
         source = LyricsSource.entries.firstOrNull { it.name == operations.searchSource() },
     ))
         private set
@@ -117,9 +117,10 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
     }
 
     fun sort(value: CandidateColumn) {
-        if (closed || value == state.sort) return
-        state = state.copy(sort = value)
-        runCatching { check(operations.saveCandidateSort(value.name)) { "排序已切换，但未能记住本次选择，请检查本地数据目录权限。" } }
+        if (closed) return
+        val sort = state.sort.select(value)
+        state = state.copy(sort = sort)
+        runCatching { check(operations.saveCandidateSort(sort.storedValue)) { "排序已切换，但未能记住本次选择，请检查本地数据目录权限。" } }
             .onFailure(::reportFailure)
     }
 

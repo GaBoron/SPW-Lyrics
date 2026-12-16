@@ -13,6 +13,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.*
+import com.moriafly.salt.ui.popup.PopupActionMenu
 import dev.gaboron.spwlyrics.domain.CandidateScore
 import dev.gaboron.spwlyrics.integration.composeui.*
 import dev.gaboron.spwlyrics.integration.workspace.*
@@ -34,7 +35,7 @@ internal fun ManualCandidateList(state: ManualSearchState, select: (CandidateSco
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("搜索结果  ${rows.size}" + if (state.matchingAutomatic) " · 正在自动搜索…" else "",
                 Modifier.weight(1f), color = SaltTheme.colors.subText, style = SaltTheme.textStyles.sub)
-            LyricsMenu("排序：${sort.title}", CandidateColumn.entries.toList(), sort, { it.title }, selectSort)
+            CandidateSortMenu(sort, selectSort)
         }
         LyricsSection(Modifier.weight(1f)) {
             Box(Modifier.fillMaxSize().focusRequester(focus).onPreviewKeyEvent { event ->
@@ -70,6 +71,27 @@ internal fun ManualCandidateList(state: ManualSearchState, select: (CandidateSco
                         VerticalScrollbar(rememberScrollbarAdapter(list), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+@OptIn(UnstableSaltUiApi::class)
+private fun CandidateSortMenu(sort: CandidateSort, select: (CandidateColumn) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        DesktopButton("排序：${sort.column.title} ${sort.arrow}", { expanded = true })
+        PopupActionMenu(expanded, { expanded = false }) {
+            CandidateColumn.entries.forEach { column ->
+                item(
+                    text = { Text(column.title) },
+                    trailingContent = {
+                        if (column == sort.column) Text(sort.arrow, color = SaltTheme.colors.highlight)
+                    },
+                    onClick = { select(column) },
+                    closeOnClick = false,
+                )
             }
         }
     }

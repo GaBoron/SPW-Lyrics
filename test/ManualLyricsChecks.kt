@@ -24,6 +24,7 @@ import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.MatchEngine
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.integration.manualui.CandidateColumn
+import dev.gaboron.spwlyrics.integration.manualui.CandidateSort
 import dev.gaboron.spwlyrics.provider.LyricsProvider
 import dev.gaboron.spwlyrics.provider.LrcRedClient
 import dev.gaboron.spwlyrics.provider.ProviderHttp
@@ -74,8 +75,17 @@ internal object ManualLyricsChecks {
         val longer = MatchEngine.score(query, candidate.copy(remoteId = "2", durationMs = 600_000L))
         val shorter = MatchEngine.score(query, candidate.copy(remoteId = "3", durationMs = 120_000L))
 
-        val rows = CandidateColumn.DURATION.rows(listOf(unknown, longer, shorter), automatic = null, applied = null)
-        check(rows == listOf(unknown, shorter, longer))
+        val input = listOf(unknown, longer, shorter)
+        val ascending = CandidateSort().select(CandidateColumn.DURATION)
+        check(ascending.rows(input, null, null) == listOf(unknown, shorter, longer))
+        val descending = ascending.select(CandidateColumn.DURATION)
+        check(descending.rows(input, null, null) == listOf(longer, shorter, unknown))
+        check(CandidateSort.restore(descending.storedValue) == descending)
+        check(descending.select(CandidateColumn.DURATION) == ascending)
+        check(CandidateSort.restore("SCORE").descending)
+        val preference = descending.select(CandidateColumn.PREFERENCE)
+        check(preference.rows(input, null, null) == input)
+        check(preference.select(CandidateColumn.PREFERENCE).rows(input, null, longer) == listOf(longer, shorter, unknown))
     }
 
     private fun playbackEncodesSeparateSecondaryLines() {
