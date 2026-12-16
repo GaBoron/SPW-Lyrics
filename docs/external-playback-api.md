@@ -36,7 +36,7 @@ source.close();
 ### 歌曲身份与元数据
 
 - provider ID 长度为 1–128，字符范围为英文字母、数字、点、下划线和连字符，首字符为字母或数字。每个 ID 在同一 SPW 进程中注册一个实例。
-- 当 `provider` 为 `spotify`，且 `uri` 为 `spotify:track:` 加 22 位歌曲 ID 时，自动匹配会使用 AMLL 索引中的 Spotify ID。手动选择仍然优先。
+- 可选快照字段 `recordingIds` 类型为 `String[]`，最多 32 项，每项格式为 `平台键=录音ID`，例如 `spotifyId=0123456789ABCDEFGHIJKL`。键使用 AMLL 索引的平台名，首字符为英文字母，后续允许字母、数字、下划线、点和连字符，最长 64 位，忽略大小写且不可重复。值区分大小写且最长 255 位。只填写当前录音的公开 ID，不要传歌单、专辑或账号 ID。缺省时继续按元数据匹配。精确 ID 可辅助确认不同语言的歌手名，仍会检查曲名、版本、时长和歧义，手动选择优先。
 - `uri` 是每个歌曲条目稳定的绝对标识，最长 2048 字符。可使用 `urn:example:track:123`。它会参与歌词缓存身份，应去除账号凭据、查询参数和片段。带签名的播放 URL 保留在音源自己的播放器中。
 - `title`、`artist`、`album` 各最长 4096 字符，未知值使用空字符串。`coverUrl` 可为空，或提供无用户名和密码的 HTTP(S) 图片地址，最长 4096 字符。
 - 时长和进度使用毫秒，范围为 0–一年。时长 0 表示未知；已知时长时进度会被限制在时长内。音量范围为 0–100，有限播放倍率范围为 0.1–8。
@@ -71,6 +71,17 @@ void connectPlayer() {
 | `play`、`pause`、`previous`、`next` | 0 |
 | `seek` | 目标毫秒，限制在有效进度范围内 |
 | `volume` | 0–100 |
+| `mode` | 0 顺序播放、1 列表循环、2 单曲循环、3 随机播放 |
+| `queue` | 播放指定的后续条目，传入该条目的正整数令牌 |
+
+### 可选播放能力
+
+调用 `publish(track, active, playing, positionMs, volumePercent, playbackSpeed, ids, mode)` 可同时发布录音 ID 映射与已生效的播放顺序。快照 `playbackMode` 的字符串按上表顺序依次为 `sequential`、`repeatAll`、`repeatOne` 和 `shuffle`。缺失、空串或未知值均表示不支持。状态以来源回报为准。
+
+第三个构造参数 `ExternalPlayback.Extras` 可提供两项独立能力。快照中的 `queueAvailable` 和 `spectrumAvailable` 为布尔值，默认关闭。插件可直接实现以下 JMX 方法，参数与控制接口的前三项相同，身份失效或尚无数据时返回 `null`。回调在来源锁内执行，仅返回内存快照或触发异步刷新。
+
+- `String[][] queue(String sessionId, long trackRevision, String uri)` 返回实际播放顺序中的后续歌曲，最多 500 行。每行为十进制令牌、曲名、歌手。令牌是正 long，队列变化时应使旧令牌失效，重复歌曲也应有独立令牌。空数组表示没有后续歌曲。
+- `Object[] spectrum(String sessionId, long trackRevision, String uri)` 返回采样率 Integer 和线性 FFT 幅值 float[]，可选第三项为短窗口幅值 float[]。采样率 8000–384000 Hz，每个数组 16–32768 项，数值必须有限且非负。仅在播放并显示频谱时按需读取，暂停或无人读取时应释放分析资源。
 
 ## 来源歌词与匹配结果
 

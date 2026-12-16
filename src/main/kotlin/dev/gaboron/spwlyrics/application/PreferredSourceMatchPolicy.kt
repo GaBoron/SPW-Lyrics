@@ -11,7 +11,7 @@ internal object PreferredSourceMatchPolicy {
         if (candidate.versionConflict) return false
         if (candidate.durationScore != null && candidate.durationScore < MatchEngine.MIN_DURATION) return false
         // Localized artist credits can differ even for the same indexed recording.
-        if (candidate.sameSpotifyTrack && candidate.titleScore >= MatchEngine.STRONG_TITLE) return true
+        if (candidate.sameRecording && candidate.titleScore >= MatchEngine.STRONG_TITLE) return true
         if (candidate.artistConflict) return false
         return when (candidate.candidate.source) {
             LyricsSource.AMLL -> candidate.titleScore >= 0.76 &&

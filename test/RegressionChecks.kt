@@ -7,7 +7,7 @@ import dev.gaboron.spwlyrics.integration.preservePausedLyricsClock
 import dev.gaboron.spwlyrics.application.PreferredSourceMatchPolicy
 import dev.gaboron.spwlyrics.domain.MatchEngine
 import dev.gaboron.spwlyrics.domain.TrackQuery
-import dev.gaboron.spwlyrics.integration.externalTrackIds
+import dev.gaboron.spwlyrics.integration.recordingIds
 import dev.gaboron.spwlyrics.provider.AmllRecord
 import dev.gaboron.spwlyrics.provider.AmllSearchIndex
 import java.util.concurrent.CountDownLatch
@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 
 object RegressionChecks {
     @JvmStatic fun main(args: Array<String>) {
-        spotifyRecording()
+        externalRecording()
         replacementPolicy()
         backgroundRetry()
         concurrentCallbacks()
@@ -45,22 +45,21 @@ object RegressionChecks {
         println("Replacement policy, background retry, lyric clock, manual selection, Soda Music, lyric credits, timing text, audio cancellation and batch metadata checks passed")
     }
 
-    private fun spotifyRecording() {
+    private fun externalRecording() {
         val id = "0123456789ABCDEFGHIJKL"
-        val uri = "spotify:track:$id"
-        check(externalTrackIds("other", uri).isEmpty())
-        check(externalTrackIds("spotify", "spotify:episode:$id").isEmpty())
-        check(externalTrackIds("spotify", uri + "x").isEmpty())
+        check(recordingIds(null).isEmpty())
+        check(recordingIds(arrayOf<Any>("serviceId=", "bad name=x", 123)).isEmpty())
+        check(recordingIds(arrayOf("serviceId=x", "SERVICEID=y")).isEmpty())
         val query = TrackQuery("Track", listOf("Singer", "Band"), "", durationMs = 190000,
-            externalIds = externalTrackIds("spotify", uri))
+            externalIds = recordingIds(arrayOf("serviceId=$id")))
         val index = AmllSearchIndex(listOf(AmllRecord("entry", listOf("Track"), listOf("歌手", "乐队"),
-            emptyList(), mapOf("spotifyId" to listOf("other", id)), null)))
+            emptyList(), mapOf("serviceId" to listOf("other", id)), null)))
         check(index.search(query, "unrelated", 5, manual = true).isEmpty())
         val match = index.search(query, "unrelated", 5, manual = false).single()
         fun accepts(candidate: dev.gaboron.spwlyrics.domain.LyricsCandidate) =
             MatchEngine.decide(query, listOf(candidate), PreferredSourceMatchPolicy::accepts).winner != null
         check(accepts(match))
-        check(!accepts(match.copy(externalIds = mapOf("spotifyId" to id.lowercase()))))
+        check(!accepts(match.copy(externalIds = mapOf("serviceId" to id.lowercase()))))
         check(!accepts(match.copy(title = "Track (Live)")))
         check(!accepts(match.copy(durationMs = 210000)))
     }

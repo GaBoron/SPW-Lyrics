@@ -21,6 +21,7 @@ internal class ExternalPlaybackClient {
         if (updated != 0L && System.nanoTime() - updated !in 0..15_000_000_000L) return null
         ExternalPlayback(
             sourceName = name, activatedAtNanos = value.number("activatedAtNanos"),
+            recordingIds = recordingIds(if (value.containsKey("recordingIds")) value["recordingIds"] else null),
             provider = value.text("provider"), sessionId = value.text("sessionId"),
             revision = value.number("revision"), trackRevision = value.number("trackRevision"),
             uri = value.text("uri"), title = value.text("title"), artist = value.text("artist"),
@@ -64,7 +65,7 @@ internal data class ExternalPlayback(
     val provider: String, val sessionId: String, val revision: Long, val trackRevision: Long,
     val uri: String, val title: String, val artist: String, val album: String, val coverUrl: String,
     val durationMs: Long, val positionMs: Long, val sampledAtNanos: Long, val playing: Boolean,
-    val volumePercent: Int, val playbackSpeed: Double,
+    val volumePercent: Int, val playbackSpeed: Double, val recordingIds: Map<String, String>,
 ) {
     val identity: String get() = listOf(sourceName.canonicalName, provider, sessionId, trackRevision.toString(), uri)
         .joinToString("") { "${it.length}:$it" }
@@ -81,10 +82,19 @@ internal data class ExternalLyrics(val format: String, val content: String, val 
 private fun CompositeData.text(key: String): String = if (containsKey(key)) get(key) as? String ?: "" else ""
 private fun CompositeData.number(key: String): Long = if (containsKey(key)) (get(key) as? Number)?.toLong() ?: 0 else 0
 
-private val spotifyTrack = Regex("spotify:track:([A-Za-z0-9]{22})")
+private val namespace = Regex("[a-zA-Z][a-zA-Z0-9_.-]{0,63}")
 
-internal fun externalTrackIds(provider: String, uri: String): Map<String, String> {
-    if (provider != "spotify") return emptyMap()
-    val id = spotifyTrack.matchEntire(uri)?.groupValues?.get(1) ?: return emptyMap()
-    return mapOf("spotifyId" to id)
+internal fun recordingIds(value: Any?): Map<String, String> {
+    val fields = value as? Array<*> ?: return emptyMap()
+    if (fields.size > 32) return emptyMap()
+    val result = mutableMapOf<String, String>()
+    for (field in fields) {
+        if (field !is String || field.length > 320) continue
+        val key = field.substringBefore('=')
+        val id = field.substringAfter('=', "")
+        if (!key.matches(namespace) || id.isBlank() || id.length > 255 || id.any(Char::isISOControl)) continue
+        if (result.keys.any { it.equals(key, true) }) return emptyMap()
+        result[key] = id
+    }
+    return result
 }

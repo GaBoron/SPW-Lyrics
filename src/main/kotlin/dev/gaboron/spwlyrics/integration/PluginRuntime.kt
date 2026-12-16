@@ -366,7 +366,8 @@ private class PluginRuntimeSession : AutoCloseable {
                 if (next != null && (next.identity != previous?.identity || selected?.playbackSessionId != next.sessionId ||
                     selected.playbackTrackRevision != next.trackRevision || selected.playbackUri != next.uri ||
                     next.title != previous.title || next.artist != previous.artist || next.album != previous.album ||
-                    next.durationMs != previous.durationMs || sourceRevision != externalSourceRevision)) loadExternal(next)
+                    next.durationMs != previous.durationMs || next.recordingIds != previous.recordingIds ||
+                    sourceRevision != externalSourceRevision)) loadExternal(next)
                 else if (next == null) {
                     if (previous != null) hostRestorePending = true
                     if (selected != null && !selected.isExternalPlayback) hostRestorePending = false
@@ -525,7 +526,7 @@ private class PluginRuntimeSession : AutoCloseable {
     }
 
     private fun ExternalPlayback.toQuery() = TrackQuery(title, TrackQuery.splitArtists(artist), album,
-        durationMs = durationMs.takeIf { it > 0 }, trackId = uri, externalIds = externalTrackIds(provider, uri),
+        durationMs = durationMs.takeIf { it > 0 }, trackId = uri, externalIds = recordingIds,
         playbackProvider = provider, playbackUri = uri, playbackSessionId = sessionId, playbackTrackRevision = trackRevision,
         playbackObjectName = sourceName.canonicalName)
 
