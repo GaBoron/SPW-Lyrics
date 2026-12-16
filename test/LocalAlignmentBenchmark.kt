@@ -27,6 +27,8 @@ internal object LocalAlignmentBenchmark {
     fun main(args: Array<String>) {
         val first = System.getenv("SPW_FIRST")?.toInt() ?: 0
         val count = System.getenv("SPW_COUNT")?.toInt() ?: Int.MAX_VALUE
+        val jitter = System.getenv("SPW_JITTER_MS")?.toInt() ?: 0
+        require(jitter in 0..1000)
         val models = path("SPW_MODELS")
         val job = GenerationJob { println(it) }
         val cases = Files.readAllLines(path("SPW_CASES")).withIndex().drop(first).take(count)
@@ -41,9 +43,13 @@ internal object LocalAlignmentBenchmark {
                     .filter { !it.background && !it.sourceCredit && it.words.isNotEmpty() && it.text.isNotBlank() }
                     .sortedBy { it.startMs }
                 require(rows.isNotEmpty())
+                val noise = kotlin.random.Random(id)
+                var previous = 0L
                 val lines = rows.map {
                     val start = (requireNotNull(it.startMs) + 50) / 100 * 100
-                    LyricLine(start, text = it.text, agent = it.agent)
+                    // Preserve row order even when nearby cues jitter across each other.
+                    previous = maxOf(previous, start + noise.nextInt(-jitter, jitter + 1))
+                    LyricLine(previous, text = it.text, agent = it.agent)
                 }
                 val input = GenerationInput(LyricsDocument(LyricsSource.LOCAL, LyricsFormat.LRC, lines))
                 val vocals = decodeVocals(Path.of(file), ffmpeg, models, false, job) {}
