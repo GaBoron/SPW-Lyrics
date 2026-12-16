@@ -166,3 +166,12 @@ tasks.test {
     // Assertions execute above; there are no JUnit tests to discover.
     enabled = false
 }
+
+tasks.register<JavaExec>("localAlignment") {
+    group = "verification"
+    description = "Benchmark HubertFA against private embedded TTML references"
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath + sourceSets["main"].compileClasspath
+    mainClass.set("dev.gaboron.spwlyrics.regression.LocalAlignmentBenchmark")
+    maxHeapSize = "4g"
+}
