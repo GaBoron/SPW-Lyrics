@@ -96,8 +96,10 @@ internal fun phraseWindows(lines: List<AlignmentTarget>, language: String?): Lis
     }.sorted()
     // A small number of long gaps must not set the tempo for the entire recording.
     val beat = if (rates.size < 6) 420L else rates[rates.size / 3].coerceIn(220L, 550L)
+    // Brief phrases can still carry several seconds of melisma. Preserve ordinary
+    // short cue intervals before treating the next cue as a distant upper bound.
     return lines.mapIndexed { i, line ->
-        val limit = line.startMs + maxOf(2_000L, beat * sizes[i] * 5 / 4)
+        val limit = line.startMs + maxOf(4_500L, beat * sizes[i] * 5 / 4)
         if (line.explicitEnd || line.endMs <= limit) line else line.copy(endMs = limit)
     }
 }

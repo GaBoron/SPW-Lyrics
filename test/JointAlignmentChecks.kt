@@ -34,9 +34,9 @@ object JointAlignmentChecks {
 
         val estimated = draft(weak)
         check(estimated.joinToString("") { it.text } == weak.text)
-        check(estimated.first().startMs == weak.startMs && estimated.last().endMs in 2_000..4_000)
+        check(estimated.first().startMs == weak.startMs && estimated.last().endMs in 4_000..6_000)
         check(draft(explicit).last().endMs == explicit.endMs)
-        check(draft(weak.copy(endMs = 1_800)).last().endMs == 1_800L)
+        check(draft(weak.copy(endMs = 4_700)).last().endMs == 4_700L)
     }
 
     private fun jointPassPreservesVoiceBoundsAndCompletes() {
