@@ -3,11 +3,25 @@ package dev.gaboron.spwlyrics.codec
 import dev.gaboron.spwlyrics.domain.LyricLine
 import dev.gaboron.spwlyrics.domain.LyricWord
 import dev.gaboron.spwlyrics.domain.LyricsDocument
+import dev.gaboron.spwlyrics.domain.LyricsGranularityClassifier
 import dev.gaboron.spwlyrics.domain.LyricsQuality
-import kotlin.math.max
+import java.util.Locale
 
 object SpwLyricsEncoder {
-    const val VERSION = 11
+    const val VERSION = 12
+
+    /** SPW builds the Together snapshot from the parsed playback document, even when AMLL accepts TTML. */
+    internal fun playbackSpl(source: LyricsDocument, delayMs: Int, durationMs: Long?, encoded: String? = null): String {
+        val text = if (delayMs == 0 && encoded != null) encoded else encode(source, delayMs)
+        if (text.isBlank() || source.quality != LyricsQuality.PLAIN) return text
+
+        // SPW drops untimed text and ends a lone cue after three seconds. Keep the rows together
+        // for the track's duration, using the full two-digit minute range if duration is unknown.
+        val end = durationMs?.takeIf { it > 0 }?.let(::timestamp) ?: "[99:59.999]"
+        return text.lineSequence().filter(String::isNotBlank).mapIndexed { index, row ->
+            "[00:00.000]" + row + if (index == 0) end else ""
+        }.joinToString("\n")
+    }
 
     fun encode(source: LyricsDocument, delayMs: Int = 0): String {
         if (source.isInstrumental) return ""
@@ -25,7 +39,8 @@ object SpwLyricsEncoder {
                 .forEach { line ->
                     val originalStart = line.startMs?.coerceAtLeast(0) ?: return@forEach
                     val start = displayStart(originalStart, line.effectiveEndMs(), occupiedStarts)
-                    val main = if (document.quality == LyricsQuality.KARAOKE_SYNCED && line.words.isNotEmpty()) {
+                    // Quality ranks whole candidates. Mixed documents still carry useful timed rows.
+                    val main = if (LyricsGranularityClassifier.hasValidWordTiming(line)) {
                         encodeWords(line, start)
                     } else {
                         timestamp(start) + line.text + line.effectiveEndMs()?.takeIf { it > start }?.let(::timestamp).orEmpty()
@@ -53,7 +68,12 @@ object SpwLyricsEncoder {
         append(timestamp(lineStart))
         val segments = timedTextSegments(line)
         line.words.forEachIndexed { index, word ->
-            if (index > 0 || word.startMs > lineStart) append(inlineTimestamp(max(word.startMs, lineStart)))
+            val previous = line.words.getOrNull(index - 1)
+            // In SPL consecutive inline markers end the previous cell before the next one starts.
+            if (previous != null && previous.endMs > maxOf(previous.startMs, lineStart) && previous.endMs < word.startMs) {
+                append(inlineTimestamp(previous.endMs))
+            }
+            append(inlineTimestamp(maxOf(word.startMs, lineStart)))
             append(segments[index])
         }
         line.effectiveEndMs()?.takeIf { it > lineStart }?.let { append(timestamp(it)) }
@@ -84,6 +104,6 @@ object SpwLyricsEncoder {
         val minutes = safe / 60_000
         val seconds = safe % 60_000 / 1_000
         val millis = safe % 1_000
-        return "%c%02d:%02d.%03d%c".format(open, minutes, seconds, millis, close)
+        return "%c%02d:%02d.%03d%c".format(Locale.ROOT, open, minutes, seconds, millis, close)
     }
 }

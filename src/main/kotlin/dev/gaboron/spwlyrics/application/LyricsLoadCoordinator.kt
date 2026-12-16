@@ -398,8 +398,7 @@ class LyricsLoadCoordinator(
         if (!isCurrent(query)) return null
         val delay = delays?.get(query) ?: 0
         if (output != null) return output.render(query, document, delay, encoded)
-        if (document.isInstrumental) return ""
-        return if (delay == 0 && encoded != null) encoded else SpwLyricsEncoder.encode(document, delay)
+        return SpwLyricsEncoder.playbackSpl(document, delay, query.durationMs, encoded)
     }
 
     private fun offer(query: TrackQuery, document: LyricsDocument) {

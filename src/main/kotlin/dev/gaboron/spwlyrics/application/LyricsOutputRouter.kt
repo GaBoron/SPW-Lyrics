@@ -42,7 +42,7 @@ class LyricsOutputRouter(
     private var revision = 0L
     private var processedRevision = -1L
     private var receiverState: Any? = null
-    private var fallback: String? = null
+    private var hostSpl: String? = null
     private var closed = false
 
     init {
@@ -55,20 +55,20 @@ class LyricsOutputRouter(
 
     fun render(query: TrackQuery, document: LyricsDocument, delayMs: Int, encoded: String? = null): String? {
         val expected = Selection(query, document, delayMs)
-        offer(query, document, delayMs, encoded)
+        offer(query, document, delayMs)
         synchronized(lock) {
             if (closed || selection != expected) return null
-            fallback?.let { return it }
+            hostSpl?.let { return it }
         }
-        val result = SpwLyricsEncoder.encode(document, delayMs)
+        val result = SpwLyricsEncoder.playbackSpl(document, delayMs, query.durationMs, encoded)
         return synchronized(lock) {
             if (closed || selection != expected) null
-            else result.also { fallback = it }
+            else result.also { hostSpl = it }
         }
     }
 
     /** A newly fetched result can negotiate native output before the host requests its lyrics. */
-    fun offer(query: TrackQuery, document: LyricsDocument, delayMs: Int, encoded: String? = null) {
+    fun offer(query: TrackQuery, document: LyricsDocument, delayMs: Int) {
         val expected = Selection(query, document, delayMs)
         synchronized(lock) {
             if (closed) return
@@ -77,7 +77,7 @@ class LyricsOutputRouter(
                 revision++
                 val empty = document.isInstrumental || document.lines.isEmpty()
                 delivery = if (empty || document.rawTtml == null) Delivery.FALLBACK else Delivery.PENDING
-                fallback = if (empty) "" else if (delayMs == 0) encoded else null
+                hostSpl = if (empty) "" else null
                 worker.execute(::reconcileSafely)
             }
         }
@@ -95,7 +95,7 @@ class LyricsOutputRouter(
             val expected = Selection(query, null, 0)
             if (selection == expected) return
             selection = expected
-            fallback = null
+            hostSpl = null
             delivery = Delivery.FALLBACK
             revision++
             worker.execute(::reconcileSafely)
@@ -107,7 +107,7 @@ class LyricsOutputRouter(
         synchronized(lock) {
             if (closed) return
             selection = null
-            fallback = null
+            hostSpl = null
             revision++
             worker.execute { clearOutputs(query) }
         }

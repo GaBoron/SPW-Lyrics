@@ -3,8 +3,10 @@ package dev.gaboron.spwlyrics.regression
 import dev.gaboron.spwlyrics.application.AutomaticReplacementPolicy
 import dev.gaboron.spwlyrics.application.LyricsLoadCoordinator
 import dev.gaboron.spwlyrics.application.LyricsLoadPhase
+import dev.gaboron.spwlyrics.application.LyricsOutputRouter
 import dev.gaboron.spwlyrics.application.LyricsRefreshBridge
 import dev.gaboron.spwlyrics.application.LyricsResolver
+import dev.gaboron.spwlyrics.application.NativeTtmlReceiver
 import dev.gaboron.spwlyrics.application.ResolvedLyrics
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
 import dev.gaboron.spwlyrics.codec.TtmlCodec
@@ -12,6 +14,7 @@ import dev.gaboron.spwlyrics.codec.lrcRedSourceUrl
 import dev.gaboron.spwlyrics.codec.removeLegacyLrcRedCredit
 import dev.gaboron.spwlyrics.codec.selectParts
 import dev.gaboron.spwlyrics.domain.LyricLine
+import dev.gaboron.spwlyrics.domain.LyricWord
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsContentMode
 import dev.gaboron.spwlyrics.domain.LyricsDocument
@@ -64,6 +67,7 @@ internal object ManualLyricsChecks {
         durationSortHandlesMissingValues()
         projectionPreservesTtml()
         playbackEncodesSeparateSecondaryLines()
+        togetherUsesPlaybackSplWithNativeTtml()
         automaticContentChangesReuseFullCache()
         manualSelectionSurvivesRefetch()
         lrcRedAttributionStaysOutsideLyrics()
@@ -92,6 +96,12 @@ internal object ManualLyricsChecks {
         val row = LyricLine(text = "Original", translation = "Translation\n\nMore translation", romanization = "Romanized")
         val plain = LyricsDocument(source, LyricsFormat.PLAIN, listOf(row))
         check(SpwLyricsEncoder.encode(plain) == "Original\nTranslation\nMore translation\nRomanized")
+        check(SpwLyricsEncoder.playbackSpl(plain, 0, 120_500, SpwLyricsEncoder.encode(plain)).lines() == listOf(
+            "[00:00.000]Original[02:00.500]",
+            "[00:00.000]Translation",
+            "[00:00.000]More translation",
+            "[00:00.000]Romanized",
+        ))
 
         val timed = LyricsDocument(source, LyricsFormat.LRC, listOf(row.copy(startMs = 1_000L, endMs = 3_000L)))
         check(SpwLyricsEncoder.encode(timed, delayMs = 250).lines() == listOf(
@@ -100,6 +110,48 @@ internal object ManualLyricsChecks {
             "[00:01.250]More translation",
             "[00:01.250]Romanized",
         ))
+    }
+
+    private fun togetherUsesPlaybackSplWithNativeTtml() {
+        val song = query.copy(trackId = "41")
+        val document = LyricsDocument(source, LyricsFormat.TTML, listOf(
+            LyricLine(1000, 3000, "一二", listOf(LyricWord(1000, 1400, "一"), LyricWord(2000, 3000, "二")),
+                translation = "one two", romanization = "yi er"),
+            LyricLine(4000, 5000, "结束"),
+        ), rawTtml = "<tt/>", romanizationFirst = true)
+        val worker = Executors.newSingleThreadScheduledExecutor()
+        var submitted: Pair<String, Long>? = null
+        val native = object : NativeTtmlReceiver {
+            override fun state() = this
+            override fun submit(query: TrackQuery, rawTtml: String, offsetMs: Long): Boolean {
+                submitted = rawTtml to offsetMs
+                return true
+            }
+            override fun clear(query: TrackQuery) {}
+        }
+        LyricsOutputRouter(native, isCurrent = { true }, refresh = {}, worker = worker).use { output ->
+            // An asynchronous result reaches the native renderer before SPW reloads its document.
+            output.offer(song, document, 250)
+            worker.submit {}.get(5, TimeUnit.SECONDS)
+            check(submitted == ("<tt/>" to 250L))
+            val spl = output.render(song, document, 250)
+            check(spl == """
+                [00:01.250]<00:01.250>一<00:01.650><00:02.250>二[00:03.250]
+                [00:01.250]yi er
+                [00:01.250]one two
+                [00:04.250]结束[00:05.250]
+            """.trimIndent())
+            val selected = document.selectParts(originalAndRoman)
+            check(output.render(song, selected, 0) == """
+                [00:01.000]<00:01.000>一<00:01.400><00:02.000>二[00:03.000]
+                [00:01.000]yi er
+                [00:04.000]结束[00:05.000]
+            """.trimIndent())
+            val next = song.copy(trackId = "42", path = "/test/next.flac")
+            output.followHost(next)
+            check(output.currentSelection()?.document == null)
+            check(output.render(next, LyricsDocument(source, LyricsFormat.PLAIN, listOf(LyricLine(text = "纯音乐"))), 0) == "")
+        }
     }
 
     private fun projectionPreservesTtml() {

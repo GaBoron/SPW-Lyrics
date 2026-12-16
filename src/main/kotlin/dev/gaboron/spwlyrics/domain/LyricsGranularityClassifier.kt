@@ -13,7 +13,7 @@ internal object LyricsGranularityClassifier {
         return LyricsQuality.KARAOKE_SYNCED
     }
 
-    private fun hasValidWordTiming(line: LyricLine): Boolean =
+    fun hasValidWordTiming(line: LyricLine): Boolean =
         line.words.isNotEmpty() &&
             line.words.all { it.startMs <= it.endMs } &&
             line.words.zipWithNext().all { (left, right) ->
