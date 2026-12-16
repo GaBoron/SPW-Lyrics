@@ -28,7 +28,7 @@ internal class AmllSearchIndex(records: List<AmllRecord>) {
                 }
             }
             if (exact.isNotEmpty()) return exact.distinctBy { it.record.identity }.take(limit)
-                .map { it.record.candidate(query.title, query.album) }
+                .map { it.record.candidate(query.title, query.album, query.externalIds) }
         }
         val text = searchText(keywords)
         val compact = text.replace(" ", "")
@@ -74,14 +74,17 @@ internal data class AmllRecord(
     private val lyricUrl: String get() = rawLyricFile?.let { "${AmllProvider.RAW_BASE}/$it" }
         ?: "${AmllProvider.LEGACY_RAW_BASE}/$id.ttml"
 
-    fun candidate(titleQuery: String, albumQuery: String) = LyricsCandidate(
+    fun candidate(titleQuery: String, albumQuery: String, requestedIds: Map<String, String> = emptyMap()) = LyricsCandidate(
         source = LyricsSource.AMLL,
         remoteId = id,
         title = titles.maxByOrNull { TextNormalizer.similarity(titleQuery, it) }.orEmpty(),
         artists = artists,
         album = albums.maxByOrNull { TextNormalizer.similarity(albumQuery, it) }.orEmpty(),
         qualityHint = LyricsQuality.KARAOKE_SYNCED,
-        externalIds = ids.mapValues { it.value.firstOrNull().orEmpty() },
+        externalIds = ids.mapValues { (platform, values) ->
+            requestedIds.entries.firstOrNull { it.key.equals(platform, true) && it.value in values }?.value
+                ?: values.firstOrNull().orEmpty()
+        },
         context = mapOf("url" to lyricUrl),
     )
 }

@@ -80,3 +80,11 @@ internal data class ExternalLyrics(val format: String, val content: String, val 
 
 private fun CompositeData.text(key: String): String = if (containsKey(key)) get(key) as? String ?: "" else ""
 private fun CompositeData.number(key: String): Long = if (containsKey(key)) (get(key) as? Number)?.toLong() ?: 0 else 0
+
+private val spotifyTrack = Regex("spotify:track:([A-Za-z0-9]{22})")
+
+internal fun externalTrackIds(provider: String, uri: String): Map<String, String> {
+    if (provider != "spotify") return emptyMap()
+    val id = spotifyTrack.matchEntire(uri)?.groupValues?.get(1) ?: return emptyMap()
+    return mapOf("spotifyId" to id)
+}

@@ -525,7 +525,7 @@ private class PluginRuntimeSession : AutoCloseable {
     }
 
     private fun ExternalPlayback.toQuery() = TrackQuery(title, TrackQuery.splitArtists(artist), album,
-        durationMs = durationMs.takeIf { it > 0 }, trackId = uri,
+        durationMs = durationMs.takeIf { it > 0 }, trackId = uri, externalIds = externalTrackIds(provider, uri),
         playbackProvider = provider, playbackUri = uri, playbackSessionId = sessionId, playbackTrackRevision = trackRevision,
         playbackObjectName = sourceName.canonicalName)
 
