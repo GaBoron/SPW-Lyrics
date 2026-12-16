@@ -11,9 +11,12 @@ internal data class AlignmentUnit(
 ) {
     // Leading decoration belongs to the first display span, not to the pause following it.
     private val suffix = text.takeLastWhile { !it.isLetterOrDigit() }
-    val phraseBreak = suffix.any { it in ",.?!;:…—-~，。？！；：、～" }
+    val phraseBreak = hasPhraseBreak(text)
     val pauseAfter = phraseBreak || suffix.any(Char::isWhitespace)
 }
+
+internal fun hasPhraseBreak(text: String) =
+    text.takeLastWhile { !it.isLetterOrDigit() }.any { it in ",.?!;:…—-~，。？！；：、～" }
 
 internal object AlignmentPronunciation {
     // Grouping characters by their first tone-free reading keeps just one string per syllable.

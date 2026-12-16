@@ -5,6 +5,7 @@ import dev.gaboron.spwlyrics.application.generation.AlignmentPreview
 import dev.gaboron.spwlyrics.application.generation.AlignmentTarget
 import dev.gaboron.spwlyrics.application.generation.GenerationSignal
 import dev.gaboron.spwlyrics.application.generation.alignJoint
+import dev.gaboron.spwlyrics.application.generation.bridgeShortGaps
 import dev.gaboron.spwlyrics.application.generation.discountUnsupportedInteriorDrift
 import dev.gaboron.spwlyrics.application.generation.learnSongPace
 import dev.gaboron.spwlyrics.application.generation.SongCandidate
@@ -14,6 +15,7 @@ import java.util.concurrent.CancellationException
 
 object JointAlignmentChecks {
     fun run() {
+        bridgeOnlyWithinContinuousPhrases()
         instrumentalGapDoesNotStretchDraft()
         jointPassPreservesVoiceBoundsAndCompletes()
         simultaneousHintsAndProtectedIntervals()
@@ -23,6 +25,19 @@ object JointAlignmentChecks {
         completeEvenWhenInferenceBudgetRunsOut()
         refinementPreservesLegalIncumbent()
         weakWideTieDoesNotMoveAnInteriorBoundary()
+    }
+
+    private fun bridgeOnlyWithinContinuousPhrases() {
+        val words = listOf(
+            LyricWord(0, 150, "春"), LyricWord(300, 450, "天，"),
+            LyricWord(600, 750, "来"), LyricWord(1_200, 1_400, "了"),
+        )
+        val pcm = FloatArray(24_000) { (.3 * kotlin.math.sin(it * .09)).toFloat() }
+        val continuous = GenerationSignal.analyze(pcm, true) {}
+        check(bridgeShortGaps(words, continuous) == listOf(words.first().copy(endMs = 300)) + words.drop(1))
+        pcm.fill(0f, 150 * 16, 300 * 16)
+        check(bridgeShortGaps(words, GenerationSignal.analyze(pcm, true) {}) == words)
+        check(bridgeShortGaps(words, null) == words)
     }
 
     private fun instrumentalGapDoesNotStretchDraft() {

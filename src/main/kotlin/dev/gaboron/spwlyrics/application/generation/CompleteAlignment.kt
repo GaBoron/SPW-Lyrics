@@ -136,3 +136,16 @@ private fun fitEstimates(units: List<LyricWord>, from: Long, to: Long, signal: G
     }
     return words
 }
+
+/** Only adjust display releases after path selection. Never feed these extensions back
+ * as evidence, change attacks, cross a phrase break or join separate lines. */
+internal fun bridgeShortGaps(words: List<LyricWord>, signal: GenerationSignal?): List<LyricWord> {
+    if (signal == null || words.size < 2) return words
+    return words.mapIndexed { i, word ->
+        val next = words.getOrNull(i + 1) ?: return@mapIndexed word
+        val gap = next.startMs - word.endMs
+        if (gap !in 1..280 || hasPhraseBreak(word.text) ||
+            signal.pause(word.endMs, next.startMs) >= .55) word
+        else word.copy(endMs = next.startMs)
+    }
+}

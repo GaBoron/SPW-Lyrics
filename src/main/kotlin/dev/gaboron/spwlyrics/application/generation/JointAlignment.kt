@@ -253,14 +253,16 @@ internal fun alignJoint(
     checkActive()
     if (!ablations.completeDraft) return result
     val estimated = result.indices.filter { result[it].isEmpty() }
-    if (estimated.isEmpty()) return result
-    progress("正在补齐 ${estimated.size} 行逐字时间…")
-    val complete = completeAlignment(targets, result, ranked, finalTiming, audible, duration, checkActive, language)
-    onEstimated(estimated)
-    for (index in estimated) {
-        preview(AlignmentPreview(index, targets.size, targets[index].text, complete[index]))
+    val complete = if (estimated.isEmpty()) result else {
+        progress("正在补齐 ${estimated.size} 行逐字时间…")
+        completeAlignment(targets, result, ranked, finalTiming, audible, duration, checkActive, language)
+            .also { onEstimated(estimated) }
     }
-    return complete
+    return complete.mapIndexed { index, words ->
+        val display = bridgeShortGaps(words, audible)
+        if (display != result[index]) preview(AlignmentPreview(index, targets.size, targets[index].text, display))
+        display
+    }
 }
 
 /** A wider near-tie must earn a large move inside an otherwise stable phrase. */
