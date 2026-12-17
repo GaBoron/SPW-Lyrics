@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.integration
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import dev.gaboron.spwlyrics.application.LocalLyricsConversion
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import java.nio.file.Files
@@ -39,7 +40,7 @@ internal class LocalTtmlLyricsLoader(
         synchronized(snapshots) { snapshots[key]?.takeIf { it.stamps == stamps }?.let { return it.document } }
         val document = if (stamps.single() == null) null else runCatching {
             MetadataLyricsImport.preview(MetadataLyricsImport.read(sidecar))
-        }.getOrNull()
+        }.onFailure { PluginLog.taskFailure("读取已保存的外置歌词失败", it) }.getOrNull()
         synchronized(snapshots) { snapshots[key] = Snapshot(stamps, document, document) }
         return document
     }
@@ -83,7 +84,10 @@ internal class LocalTtmlLyricsLoader(
         }.getOrNull() }
         synchronized(snapshots) { snapshots[key] = Snapshot(stamps, document, original) }
         document
-    }.onFailure { invalidate(audioPath) }.getOrNull()
+    }.onFailure {
+        PluginLog.taskFailure("解析本地歌词失败", it)
+        invalidate(audioPath)
+    }.getOrNull()
 
     private fun stamp(path: Path): Stamp? = runCatching {
         Files.readAttributes(path, BasicFileAttributes::class.java).takeIf { it.isRegularFile }
@@ -93,7 +97,7 @@ internal class LocalTtmlLyricsLoader(
     private fun readSidecar(path: Path): String? = runCatching {
         if (!Files.isRegularFile(path) || Files.size(path) > MAX_SIDECAR_BYTES) null
         else Files.readString(path)
-    }.getOrNull()
+    }.onFailure { PluginLog.taskFailure("读取外置歌词失败", it) }.getOrNull()
 
     private companion object {
         const val MAX_SIDECAR_BYTES = 4_000_000L

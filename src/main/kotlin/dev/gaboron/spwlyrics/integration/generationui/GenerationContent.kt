@@ -73,6 +73,9 @@ internal fun GenerationFeedback(controller: GenerationController) {
                         style = SaltTheme.textStyles.sub, color = if (state.error == null) SaltTheme.colors.subText else SaltTheme.colors.error)
                 }
             }
+            if (state.error != null || !state.busy && !state.single && GenerationStatus.FAILED in state.statuses.values) {
+                ExportLogsLink()
+            }
             if (queue) DesktopButton(if (state.paused) "继续" else "暂停",
                 { if (state.paused) controller.resume() else controller.pause() }, enabled = !state.paused || !state.busy)
             if (state.phase == GenerationPhase.PREPARING) DesktopButton("取消下载", controller::cancel)

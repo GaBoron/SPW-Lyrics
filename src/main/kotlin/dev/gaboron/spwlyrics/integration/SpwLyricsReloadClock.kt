@@ -2,6 +2,7 @@
 
 package dev.gaboron.spwlyrics.integration
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import com.xuncorp.spw.workshop.api.PluginPermission
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import com.xuncorp.spw.workshop.api.hook.MethodHook
@@ -32,7 +33,6 @@ internal class SpwLyricsReloadClock private constructor(
 
     companion object {
         private const val SERVICE = "com.xuncorp.voxzen.service.PlaybackService"
-        private val logger = System.getLogger("SPW Lyrics")
 
         fun install(isActive: () -> Boolean): AutoCloseable? = runCatching {
             if (!WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)) return null
@@ -46,12 +46,12 @@ internal class SpwLyricsReloadClock private constructor(
                         if (call.throwable != null || call.isOriginalSkipped || !isActive()) return
                         runCatching { target.afterApply(checkNotNull(call.args.firstOrNull())) }.onFailure { error ->
                             if (reported.compareAndSet(false, true)) {
-                                logger.log(System.Logger.Level.WARNING, "同步宿主歌词暂停状态失败", error)
+                                PluginLog.hostWarning("同步宿主歌词暂停状态失败", error)
                             }
                         }
                     }
                 })
-        }.onFailure { logger.log(System.Logger.Level.WARNING, "当前宿主的歌词时钟补丁未接入", it) }.getOrNull()
+        }.onFailure { PluginLog.hostWarning("当前宿主的歌词时钟补丁未接入", it) }.getOrNull()
 
         internal fun discover(service: Class<*>): SpwLyricsReloadClock {
             val emitter = service.getDeclaredField("lyricsEmitter").also { check(it.trySetAccessible()) }

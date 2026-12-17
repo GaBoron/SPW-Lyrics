@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.application
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
 import dev.gaboron.spwlyrics.domain.CandidateScore
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
@@ -9,6 +10,7 @@ import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.MatchEngine
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
+import dev.gaboron.spwlyrics.domain.ProviderSearchPhase
 import dev.gaboron.spwlyrics.domain.LyricsPreferences
 import dev.gaboron.spwlyrics.provider.LyricsProvider
 import dev.gaboron.spwlyrics.storage.CachedLyrics
@@ -32,6 +34,7 @@ class LyricsResolver(
     private val preferences: () -> LyricsPreferences = { LyricsPreferences() },
 ) : AutoCloseable {
     private val providers = providers.associateBy(LyricsProvider::source)
+    private val searchSequence = java.util.concurrent.atomic.AtomicLong()
     private val manualCandidateInspector = ManualCandidateInspector()
     private val providerTasks = ProviderTaskPool()
     private val precacheTasks = ProviderTaskPool(parallelism = 7)
@@ -67,11 +70,14 @@ class LyricsResolver(
         completionDeadlineNanos: Long = Long.MAX_VALUE,
         taskPool: ProviderTaskPool = providerTasks,
     ): ResolvedLyrics? {
+        val searchId = searchSequence.incrementAndGet()
+        val started = System.nanoTime()
         val order = preferences()
         val selected = order.sources.filter { it != LyricsSource.LOCAL && it.hasLyrics }.mapNotNull(providers::get)
         val fullTimeoutMillis = maxOf(FULL_SEARCH_TIMEOUT_MILLIS,
             (selected.maxOfOrNull { it.automaticSearchBudgetMillis } ?: 0) + PROVIDER_FINISH_ALLOWANCE_MILLIS)
         onProgress(LyricsResolutionProgress(LyricsResolutionStage.SEARCHING, 0.04, "开始并行搜索 ${selected.size} 个歌词来源"))
+        PluginLog.detail { "自动匹配 #$searchId 词源=${selected.size} 预缓存=${taskPool === precacheTasks}" }
         val completed = taskPool.collectProgressively(
             tasks = selected.map { provider ->
                 {
@@ -80,7 +86,10 @@ class LyricsResolver(
                         query,
                         System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(provider.automaticSearchBudgetMillis),
                         minimumQuality,
-                    )
+                        searchId,
+                    ).also { result ->
+                        PluginLog.detail { "自动匹配 #$searchId ${provider.source} 质量=${result?.document?.quality ?: "无"}" }
+                    }
                 }
             },
             snapshotDeadlineNanos = snapshotDeadlineNanos,
@@ -108,6 +117,8 @@ class LyricsResolver(
             selectResolved(snapshot, order)?.let(onSnapshot)
         }
         val resolved = selectResolved(completed, order)
+        PluginLog.detail { "自动匹配 #$searchId 选定=${resolved?.document?.source ?: "无"}" }
+        PluginLog.debug { "自动匹配 #$searchId 耗时=${(System.nanoTime() - started) / 1_000_000}ms" }
         onProgress(
             LyricsResolutionProgress(
                 LyricsResolutionStage.SELECTING,
@@ -125,11 +136,23 @@ class LyricsResolver(
         } else {
             listOfNotNull(providers[source])
         }
-        return ManualLyricsSearch(providerTasks, manualCandidateInspector, preferences = preferences()).search(selected, query, keywords, onStatus)
+        PluginLog.info("手动搜索 词源=${source?.name ?: "全部"}")
+        return ManualLyricsSearch(providerTasks, manualCandidateInspector, preferences = preferences())
+            .search(selected, query, keywords) { status ->
+                val event = "手动搜索 ${status.source} ${status.phase}"
+                when (status.phase) {
+                    ProviderSearchPhase.FAILED, ProviderSearchPhase.TIMED_OUT -> PluginLog.warning(event)
+                    else -> PluginLog.detail { event }
+                }
+                onStatus(status)
+            }.also { PluginLog.detail { "手动搜索 候选=${it.size}" } }
     }
 
     fun fetchManual(candidate: LyricsCandidate): ResolvedLyrics? = providers[candidate.source]?.let { provider ->
-        val document = manualCandidateInspector.fetch(provider, candidate) ?: return@let null
+        val document = manualCandidateInspector.fetch(provider, candidate) ?: run {
+            PluginLog.warning("读取所选歌词失败 ${candidate.source}")
+            return@let null
+        }
         resolved(FetchedLyrics(candidate, document))
     }
 
@@ -153,7 +176,8 @@ class LyricsResolver(
     )
 
     private fun search(provider: LyricsProvider, query: TrackQuery, keywords: String): List<LyricsCandidate> =
-        runCatching { provider.search(query, keywords) }.getOrDefault(emptyList())
+        runCatching { provider.search(query, keywords) }
+            .onFailure { PluginLog.taskFailure("自动搜索失败 ${provider.source}", it) }.getOrDefault(emptyList())
 
     private fun resolved(fetched: FetchedLyrics): ResolvedLyrics? =
         fetched.document.takeIf { it.lines.any { line -> line.text.isNotBlank() } }
@@ -183,8 +207,9 @@ class LyricsResolver(
         query: TrackQuery,
         deadlineNanos: Long,
         minimumQuality: LyricsQuality,
+        searchId: Long,
     ): FetchedLyrics? {
-        val winner = findWinner(provider, query, deadlineNanos) ?: return null
+        val winner = findWinner(provider, query, deadlineNanos, searchId) ?: return null
         if (System.nanoTime() >= deadlineNanos) return null
         val document = fetchDocument(provider, winner)
             ?.takeIf { it.quality.rank >= minimumQuality.rank }
@@ -199,20 +224,27 @@ class LyricsResolver(
     }
 
     private fun fetchDocument(provider: LyricsProvider, candidate: LyricsCandidate): LyricsDocument? =
-        runCatching { provider.fetch(candidate) }.getOrNull()?.takeIf { it.lines.isNotEmpty() }
+        runCatching { provider.fetch(candidate) }.onFailure {
+            PluginLog.taskFailure("自动获取歌词失败 ${provider.source}", it)
+        }.getOrNull()?.takeIf { it.lines.isNotEmpty() }
 
     private fun findWinner(
         provider: LyricsProvider,
         query: TrackQuery,
         deadlineNanos: Long,
+        searchId: Long,
         accepts: (CandidateScore) -> Boolean = PreferredSourceMatchPolicy::accepts,
     ): LyricsCandidate? {
         val candidates = linkedMapOf<String, LyricsCandidate>()
         for (keywords in provider.automaticSearchQueries(query)) {
             if (System.nanoTime() >= deadlineNanos) break
             search(provider, query, keywords).forEach { candidates.putIfAbsent(it.remoteId, it) }
-            MatchEngine.decide(query, candidates.values.toList(), accepts)
-                .winner?.candidate?.let { return it }
+            val decision = MatchEngine.decide(query, candidates.values.toList(), accepts)
+            PluginLog.debug {
+                "自动匹配 #$searchId ${provider.source} 候选=${candidates.size} " +
+                    "最高分=${decision.ranked.firstOrNull()?.score} 歧义=${decision.ambiguous} 通过=${decision.winner != null}"
+            }
+            decision.winner?.candidate?.let { return it }
         }
         return MatchEngine.decide(query, candidates.values.toList(), accepts).winner?.candidate
     }

@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.application
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.TrackQuery
@@ -135,10 +136,11 @@ class LyricsOutputRouter(
             if (processedRevision == expectedRevision && receiverState == state) return
         }
         val raw = selected.document?.takeUnless { it.isInstrumental || it.lines.isEmpty() }?.rawTtml
-        val accepted = runCatching { receiver.selectDocument(selected.query, selected.document, selected.delayMs) }.getOrNull()
+        val accepted = runCatching { receiver.selectDocument(selected.query, selected.document, selected.delayMs) }
+            .onFailure { PluginLog.taskFailure("同步播放来源歌词失败", it) }.getOrNull()
             ?: (state != null && runCatching {
-            receiver.select(selected.query, raw, if (raw == null) 0 else selected.delayMs.toLong())
-        }.getOrDefault(false))
+                receiver.select(selected.query, raw, if (raw == null) 0 else selected.delayMs.toLong())
+            }.onFailure { PluginLog.taskFailure("同步 TTML 失败", it) }.getOrDefault(false))
         if (!accepted) runCatching { receiver.clear(selected.query) }
         if (current(selected.query) && synchronized(lock) { !closed && revision == expectedRevision }) {
             runCatching { receiver.updateFooter(selected.query, selected.document) }
@@ -149,6 +151,7 @@ class LyricsOutputRouter(
                 false
             } else {
                 val next = if (accepted && raw != null) Delivery.NATIVE else Delivery.FALLBACK
+                PluginLog.detail { "歌词输出 revision=$expectedRevision 路径=$next 接收=$accepted" }
                 val changed = delivery != next
                 delivery = next
                 processedRevision = expectedRevision

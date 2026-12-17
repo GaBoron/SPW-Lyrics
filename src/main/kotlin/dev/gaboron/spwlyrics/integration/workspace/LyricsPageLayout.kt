@@ -1,6 +1,9 @@
 package dev.gaboron.spwlyrics.integration.workspace
 
 import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
+import dev.gaboron.spwlyrics.integration.SpwLyricsActions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
@@ -44,8 +47,18 @@ internal fun LyricsScroll(modifier: Modifier = Modifier, content: @Composable Co
 
 @Composable
 internal fun LyricsStatus(text: String, error: Boolean = false) {
-    Text(text, color = if (error) SaltTheme.colors.error else SaltTheme.colors.subText,
-        style = SaltTheme.textStyles.sub)
+    if (error) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(text, Modifier.weight(1f, fill = false), color = SaltTheme.colors.error, style = SaltTheme.textStyles.sub)
+            ExportLogsLink()
+        }
+    } else Text(text, color = SaltTheme.colors.subText, style = SaltTheme.textStyles.sub)
+}
+
+@Composable
+internal fun ExportLogsLink() {
+    Text("导出日志", Modifier.clickable(role = Role.Button, onClick = SpwLyricsActions::exportLogs)
+        .padding(horizontal = 4.dp, vertical = 3.dp), color = SaltTheme.colors.highlight, style = SaltTheme.textStyles.sub)
 }
 
 @Composable

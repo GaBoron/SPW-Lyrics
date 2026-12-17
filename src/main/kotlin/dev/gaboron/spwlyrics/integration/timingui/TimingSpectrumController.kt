@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.integration.timingui
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import androidx.compose.runtime.*
 import dev.gaboron.spwlyrics.application.TimingAudioDecoder
 import dev.gaboron.spwlyrics.domain.TimingSpectrum
@@ -82,7 +83,10 @@ internal class TimingSpectrumController(private val decoder: TimingAudioDecoder)
                     result.onSuccess {
                         data = it
                         if (durationMs == 0L && it.durationMs < length) durationMs = it.endMs
-                    }.onFailure { error = it.message ?: "频谱分析未完成，请重试。" }
+                    }.onFailure {
+                        PluginLog.taskFailure("频谱分析失败", it)
+                        error = it.message ?: "频谱分析未完成，请重试。"
+                    }
                 }
             }
         }, debounce, TimeUnit.MILLISECONDS)

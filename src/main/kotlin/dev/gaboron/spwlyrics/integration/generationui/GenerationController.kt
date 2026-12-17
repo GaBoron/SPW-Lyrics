@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.integration.generationui
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -273,6 +274,7 @@ internal class GenerationController(
     private fun start(pending: GenerationQueue) {
         background.dismiss()
         val keys = pending.keys
+        PluginLog.info("自动打轴开始 数量=${keys.size} 分离人声=${pending.separate} GPU=${pending.gpu}")
         queue = pending
         failures = 0
         skipped = 0
@@ -434,6 +436,7 @@ internal class GenerationController(
 
     private fun run(phase: GenerationPhase, task: (Long) -> Unit) {
         val id = ++epoch
+        PluginLog.detail { "自动打轴 阶段=$phase" }
         state = state.copy(phase = phase, progress = "", error = null)
         worker.execute {
             if (active(id)) runCatching { task(id) }.onFailure { failure ->
@@ -454,7 +457,10 @@ internal class GenerationController(
     private fun active(id: Long) = !closed && epoch == id
     private fun progress(id: Long, message: String) = post(id) { state = state.copy(progress = message) }
     private fun post(id: Long, command: () -> Unit) = EventQueue.invokeLater { if (active(id)) command() }
-    private fun describe(error: Throwable) = error.message?.takeIf(String::isNotBlank) ?: "操作失败，请重试。"
+    private fun describe(error: Throwable): String {
+        if (error !is GenerationSkipped) PluginLog.taskFailure("自动打轴失败 阶段=${state.phase}", error)
+        return error.message?.takeIf(String::isNotBlank) ?: "操作失败，请重试。"
+    }
     private fun local(track: TrackQuery) = !track.isExternalPlayback && localMediaPath(track.path) != null
     private fun audio(track: TrackQuery) = requireNotNull(localMediaPath(track.path)) { "请选择本地歌曲。" }.toRealPath()
 

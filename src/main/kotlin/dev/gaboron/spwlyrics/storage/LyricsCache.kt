@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.storage
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
 import dev.gaboron.spwlyrics.codec.removeLegacyLrcRedCredit
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
@@ -102,7 +103,8 @@ class FileLyricsCache(
         return synchronized(trackLock(key)) {
             synchronized(memory) { memory[key]?.takeIf(::validLyrics)?.let { return it } }
             val stored = read(layout.lyrics(query))?.let { raw ->
-                runCatching { json.decodeFromString<CachedLyrics>(raw).takeIf(::validLyrics)?.restorePlayback() }.getOrNull()
+                runCatching { json.decodeFromString<CachedLyrics>(raw).takeIf(::validLyrics)?.restorePlayback() }
+                    .onFailure { PluginLog.taskFailure("解析歌词缓存失败", it) }.getOrNull()
             }
             stored?.let { synchronized(memory) { memory[key] = it } }
             stored
@@ -131,7 +133,10 @@ class FileLyricsCache(
         return synchronized(trackLock(key)) {
             synchronized(overrides) { if (overrides.containsKey(key)) return overrides[key] }
             val stored = read(layout.override(query))
-                ?.let { runCatching { json.decodeFromString<ManualOverride>(it) }.getOrNull() }
+                ?.let { raw ->
+                    runCatching { json.decodeFromString<ManualOverride>(raw) }
+                        .onFailure { PluginLog.taskFailure("解析单曲选择失败", it) }.getOrNull()
+                }
                 ?.takeIf { it.modelVersion == MANUAL_OVERRIDE_MODEL_VERSION }
             synchronized(overrides) { overrides[key] = stored }
             stored
@@ -171,7 +176,8 @@ class FileLyricsCache(
         Instant.ofEpochMilli(epochMs).plus(ttl).isBefore(clock.instant())
 
     private fun read(path: Path): String? = if (Files.isRegularFile(path)) {
-        runCatching { Files.readString(path, StandardCharsets.UTF_8) }.getOrNull()
+        runCatching { Files.readString(path, StandardCharsets.UTF_8) }
+            .onFailure { PluginLog.taskFailure("读取歌词缓存失败", it) }.getOrNull()
     } else {
         null
     }

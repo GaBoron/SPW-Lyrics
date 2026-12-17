@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.integration.timingui
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import androidx.compose.runtime.*
 import dev.gaboron.spwlyrics.application.*
 import dev.gaboron.spwlyrics.domain.TimingJudge
@@ -52,7 +53,11 @@ internal class TimingCalibrationController(private val store: TimingCalibrationS
                 if (!closed && generation.get() == revision) {
                     running = false; down = null
                     candidate = model.result(device)
-                    result.onFailure { error = true; message = "鼓点播放失败：${it.message ?: "请检查系统音频输出"}" }
+                    result.onFailure {
+                        PluginLog.taskFailure("校准鼓点播放失败", it)
+                        error = true
+                        message = "鼓点播放失败：${it.message ?: "请检查系统音频输出"}"
+                    }
                     if (result.isSuccess) message = if (candidate != null) "测量完成，可保存结果用于下次打轴。" else "有效敲击不足或波动较大，请重新测量。"
                 }
             }
@@ -86,7 +91,11 @@ internal class TimingCalibrationController(private val store: TimingCalibrationS
                 if (!closed) {
                     saving = false
                     result.onSuccess { saved = value; message = "已保存输入延迟 ${value.delayMs} ms，下次打轴自动使用。" }
-                        .onFailure { error = true; message = "保存补偿失败：${it.message ?: "请检查配置目录"}" }
+                        .onFailure {
+                            PluginLog.taskFailure("保存打轴校准失败", it)
+                            error = true
+                            message = "保存补偿失败：${it.message ?: "请检查配置目录"}"
+                        }
                 }
             }
         }

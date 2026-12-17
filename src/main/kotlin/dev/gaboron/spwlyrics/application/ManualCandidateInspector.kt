@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.application
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.provider.LyricsProvider
@@ -49,7 +50,8 @@ internal class ManualCandidateInspector(
         val existing = pending.putIfAbsent(key, own)
         if (existing != null) return runCatching { existing.get() }.getOrNull()
         return try {
-            val document = cached(candidate) ?: runCatching { provider.fetch(candidate) }.getOrNull()
+            val document = cached(candidate) ?: runCatching { provider.fetch(candidate) }
+                .onFailure { PluginLog.taskFailure("候选歌词读取异常 ${provider.source}", it) }.getOrNull()
                 ?.takeIf { it.lines.isNotEmpty() }?.also { cache(candidate, it) }
             own.complete(document)
             document

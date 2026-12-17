@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.integration.workspace
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import androidx.compose.runtime.*
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.TrackQuery
@@ -24,6 +25,7 @@ internal class LyricsWorkspace(private val createSession: () -> LyricsWorkspaceS
 
     fun openLyricsSource(url: String) {
         runCatching { Desktop.getDesktop().browse(URI(url)) }.onFailure {
+            PluginLog.warning("打开歌词来源失败", it)
             onFailure("无法打开歌词来源：$url")
         }
     }
@@ -40,6 +42,7 @@ internal class LyricsWorkspace(private val createSession: () -> LyricsWorkspaceS
             return null
         }
         if (runCatching(beforeOpen).onFailure {
+            PluginLog.warning("打开歌词管理失败", it)
             onFailure("歌词管理页面未能打开：${it.cause?.message ?: it.message}")
         }.isFailure) return null
         return session ?: createSession().also { session = it }

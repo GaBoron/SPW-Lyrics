@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.application
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsContentMode
 import dev.gaboron.spwlyrics.domain.LyricsDocument
@@ -107,6 +108,7 @@ class LyricsLoadCoordinator(
             }
             selectionRevision
         }
+        PluginLog.detail { "加载歌词 阶段=$phase 策略=$replacementPolicy 外部播放=${query.isExternalPlayback}" }
         val override = cache.getSelection(query)
         return synchronized(selectionLock) {
             if (closed || !isCurrent(query) || selectionRevision != expectedRevision) return@synchronized null
@@ -122,6 +124,7 @@ class LyricsLoadCoordinator(
                     selectionRevision++
                     tasks.cancel(query.key)
                     tasks.cancel(upgradeKey(query))
+                    PluginLog.detail { "本地歌词 格式=${local.format}" }
                     return@synchronized render(query, local)
                 }
             } else if (override?.candidate == null) {
@@ -132,6 +135,7 @@ class LyricsLoadCoordinator(
             val automaticLoadAllowed = replacementPolicy.allowsAutomaticLoad(phase)
             if (override?.candidate == null && !automaticLoadAllowed) return@synchronized followHost(query)
             cache.getLyrics(query)?.takeIf { usableCache(it, override?.candidate) }?.let { cached ->
+                PluginLog.detail { "命中缓存 ${cached.document.source} ${cached.document.quality}" }
                 notifiedFailures.remove(query.key)
                 if (override?.candidate == null && !tasks.contains(query.key)) {
                     startQualityUpgradeIfNeeded(query, resolvedFromCache(query, cached))
@@ -139,6 +143,7 @@ class LyricsLoadCoordinator(
                 val playback = playbackLyrics(cached, override?.takeIf { it.candidate != null }?.content ?: defaultContentMode().content)
                 return@synchronized render(query, playback.document, playback.encoded)
             }
+            PluginLog.detail { "无可用缓存，开始加载 手动选择=${override?.candidate != null}" }
             startLoad(query, override?.takeIf { it.candidate != null })
             // Delivery takes the same lock, so a fast result follows this initial handback.
             followHost(query)
@@ -189,6 +194,7 @@ class LyricsLoadCoordinator(
                 parts = content.parts, romanizationFirst = content.romanizationFirst))
             cache.clearSavedLyrics(query)
             cache.putLyrics(query, cached)
+            PluginLog.info("已应用手动选择 ${candidate.source} ${cached.document.quality}")
             playbackRendering = rendering
             offer(query, rendering.playback.document)
             notifiedFailures.remove(query.key)
@@ -205,6 +211,7 @@ class LyricsLoadCoordinator(
             tasks.cancel(query.key)
             tasks.cancel(upgradeKey(query))
             cache.putOverride(query, ManualOverride(local = true))
+            PluginLog.info("切回本地歌词")
             cache.clearSavedLyrics(query)
             notifiedFailures.remove(query.key)
             output?.followHost(query)
@@ -222,6 +229,7 @@ class LyricsLoadCoordinator(
             tasks.cancel(upgradeKey(query))
             qualityUpgradeAttempts.clear(query.key)
             cache.removeOverride(query)
+            PluginLog.info("恢复自动匹配")
             cache.clearSavedLyrics(query)
             cache.removeLyrics(query)
             output?.withdraw(query)
@@ -266,6 +274,7 @@ class LyricsLoadCoordinator(
     }
 
     private fun followHost(query: TrackQuery): String? {
+        PluginLog.detail { "交回宿主加载歌词" }
         if (isCurrent(query)) output?.followHost(query)
         return null
     }
@@ -304,7 +313,8 @@ class LyricsLoadCoordinator(
                 }
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                if (isActive()) PluginLog.taskFailure("加载歌词异常 预缓存=$background", failure)
                 if (isActive() && manual == null) recordAutomaticFailure(query)
             }
         }
@@ -339,6 +349,7 @@ class LyricsLoadCoordinator(
         if (cached?.document == result.document) return@synchronized
         val resolved = resolver.toCache(result)
         cache.putLyrics(query, resolved)
+        PluginLog.detail { "自动写入缓存 ${result.document.source} ${result.document.quality}" }
         notifiedFailures.remove(query.key)
         if (current.get()?.key == query.key) {
             offer(query, playbackLyrics(resolved, defaultContentMode().content).document)
@@ -386,7 +397,8 @@ class LyricsLoadCoordinator(
 
     private fun notifyAutomaticFailure(query: TrackQuery) {
         if (isCurrent(query) && notifiedFailures.add(query.key)) {
-            notify("自动加载歌词失败；可从播放器“更多 → 手动搜索歌词”重新搜索。")
+            PluginLog.warning("当前歌曲自动加载失败")
+            notify("自动加载歌词失败，可手动搜索，或在插件配置中导出日志。")
         }
     }
 

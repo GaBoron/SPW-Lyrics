@@ -17,6 +17,9 @@ object SpwLyricsActions {
     fun openCacheFolder() = PluginRuntime.openCacheFolder()
 
     @JvmStatic
+    fun exportLogs() = PluginRuntime.exportLogs()
+
+    @JvmStatic
     fun openSponsor() = PluginRuntime.openSponsor()
 
     @JvmStatic

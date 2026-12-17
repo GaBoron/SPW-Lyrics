@@ -1,6 +1,7 @@
 @file:OptIn(com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class)
 package dev.gaboron.spwlyrics.integration.hostui
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import com.xuncorp.spw.workshop.api.hook.MethodHook
 import com.xuncorp.spw.workshop.api.hook.MethodHookParam
@@ -47,7 +48,7 @@ internal class HostUiHooks(private val bridge: HostUiBridge, private val workspa
         var failure: Throwable? = null
         handles.asReversed().toList().forEach { handle ->
             runCatching { handle.close() }.onSuccess { handles.remove(handle) }.onFailure {
-                System.getLogger("SPW Lyrics").log(System.Logger.Level.WARNING, "清理歌词管理 Hook 失败", it)
+                PluginLog.hostWarning("清理歌词管理 Hook 失败", it)
                 if (failure == null) failure = it else failure.addSuppressed(it)
             }
         }

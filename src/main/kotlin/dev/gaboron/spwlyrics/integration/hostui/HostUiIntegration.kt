@@ -1,6 +1,7 @@
 @file:OptIn(com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class)
 package dev.gaboron.spwlyrics.integration.hostui
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import com.xuncorp.spw.workshop.api.PluginPermission
 import com.xuncorp.spw.workshop.api.PluginPermissionDeniedException
 import com.xuncorp.spw.workshop.api.WorkshopApi
@@ -163,7 +164,7 @@ internal class HostUiIntegration(
 
     private fun cacheFailed(error: Throwable) {
         performance.record(PluginPerformance.Operation.HOST_CACHE_FALLBACK, 0)
-        System.getLogger("SPW Lyrics").log(System.Logger.Level.WARNING, "宿主 Hook 缓存未能接入，将重新扫描", error)
+        PluginLog.hostWarning("宿主 Hook 缓存未能接入，将重新扫描", error)
     }
 
     private fun execute(action: () -> Unit) {
@@ -172,8 +173,7 @@ internal class HostUiIntegration(
             worker.execute workerTask@{
                 if (stopped) return@workerTask
                 runCatching(action).onFailure {
-                    if (!stopped && it !is CancellationException) System.getLogger("SPW Lyrics")
-                        .log(System.Logger.Level.WARNING, "宿主 Hook 后台任务失败", it)
+                    if (!stopped && it !is CancellationException) PluginLog.hostWarning("宿主 Hook 后台任务失败", it)
                 }
             }
         } catch (error: RejectedExecutionException) {
@@ -182,12 +182,12 @@ internal class HostUiIntegration(
     }
 
     private fun failed(error: Throwable) {
-        System.getLogger("SPW Lyrics").log(System.Logger.Level.WARNING, "歌词管理主窗口接入失败", error)
+        PluginLog.hostWarning("歌词管理主窗口接入失败", error)
         notify("歌词管理主窗口入口未启用：${error.cause?.message ?: error.message}。请检查权限或反馈 SPW 版本及异常。")
     }
 
     private fun menuFailed(error: Throwable) {
-        System.getLogger("SPW Lyrics").log(System.Logger.Level.WARNING, "播放器歌词菜单接入失败", error)
+        PluginLog.hostWarning("播放器歌词菜单接入失败", error)
         notify("播放器歌词工具菜单未启用，请从顶部歌词管理进入。原因：${error.cause?.message ?: error.message}")
     }
 

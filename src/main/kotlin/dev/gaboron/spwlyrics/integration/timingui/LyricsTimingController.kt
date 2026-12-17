@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.integration.timingui
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import androidx.compose.runtime.*
 import dev.gaboron.spwlyrics.application.*
 import dev.gaboron.spwlyrics.codec.LyricEditTime
@@ -374,7 +375,7 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
                 changedRate = false
             } catch (error: Exception) {
                 fail(error)
-                System.getLogger("SPW Lyrics").log(System.Logger.Level.WARNING, "恢复打轴前倍速失败", error)
+                PluginLog.hostWarning("恢复打轴前倍速失败", error)
                 return
             }
         }
@@ -385,6 +386,7 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
     private fun perform(action: () -> Unit) { try { action() } catch (error: Exception) { pressing.clear(); fail(error) } }
     private fun fail(error: Exception) {
         val cause = if (error is InvocationTargetException) error.targetException else error
+        if (!state.error) PluginLog.taskFailure("打轴播放操作失败", cause)
         state = state.copy(error = true, message = cause.message ?: "宿主操作未完成，请检查当前播放歌曲。")
     }
     override fun close() { leave(); spectrum.close(); calibration.close() }

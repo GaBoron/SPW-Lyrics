@@ -12,6 +12,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.*
 import dev.gaboron.spwlyrics.integration.workspace.LyricsSection
+import dev.gaboron.spwlyrics.integration.workspace.ExportLogsLink
 import dev.gaboron.spwlyrics.integration.workspace.LyricsTransition
 
 @Composable
@@ -31,6 +32,7 @@ internal fun BatchProgressPanel(state: BatchProcessingState, summary: BatchProgr
                 Text("已有缓存 ${summary.cached}", color = SaltTheme.colors.subText, style = SaltTheme.textStyles.sub)
                 Text("失败 ${summary.failed}", color = if (summary.failed > 0) SaltTheme.colors.error else SaltTheme.colors.subText,
                     style = SaltTheme.textStyles.sub)
+                if (summary.failed > 0) ExportLogsLink()
                 Text(if (state.snapshot.writingMetadata) "最多同时处理 3 首 · 写入已选择的歌曲数据" else "最多同时处理 3 首 · 只写入插件缓存",
                     color = SaltTheme.colors.subText, style = SaltTheme.textStyles.sub)
             }

@@ -20,6 +20,7 @@ import dev.gaboron.spwlyrics.integration.composeui.DesktopGlyph
 import dev.gaboron.spwlyrics.integration.hostui.WorkspaceInputSurface
 import dev.gaboron.spwlyrics.integration.workspace.LyricsToolPage
 import dev.gaboron.spwlyrics.integration.workspace.LyricsWorkspace
+import dev.gaboron.spwlyrics.integration.workspace.LyricsStatus
 
 /** Lives outside the workspace transition, above the reserved player controls. */
 internal fun LyricsWorkspace.dockTitle(): String? {
@@ -70,7 +71,7 @@ internal fun GenerationDock(workspace: LyricsWorkspace, title: String, modifier:
                         }
                         GenerationFeedback(controller)
                     } else if (notice != null) {
-                        Text(notice.message, color = if (notice.failed) SaltTheme.colors.error else SaltTheme.colors.subText)
+                        LyricsStatus(notice.message, notice.failed)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (notice.batch) DesktopButton("批量管理", {
                                 workspace.open(LyricsToolPage.BATCH)

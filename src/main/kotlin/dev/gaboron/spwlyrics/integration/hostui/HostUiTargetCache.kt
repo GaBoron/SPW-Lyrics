@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.integration.hostui
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -101,7 +102,7 @@ internal class HostUiTargetCache(private val path: Path) {
                 Files.move(pending, path, REPLACE_EXISTING)
             }
         }.onFailure {
-            System.getLogger("SPW Lyrics").log(System.Logger.Level.WARNING, "保存宿主 Hook 缓存失败，下次将重新扫描", it)
+            PluginLog.hostWarning("保存宿主 Hook 缓存失败，下次将重新扫描", it)
         }
     }
 

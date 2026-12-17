@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.integration.manualui
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -322,7 +323,10 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         submit({ trackGeneration == generation }, action, { result ->
             state = state.copy(mutating = false)
             if (result) { success(); status(message) }
-            else status("操作未完成：当前歌曲可能已变化，请刷新当前歌曲后重试。", true)
+            else {
+                PluginLog.warning("未能应用单曲设置，歌曲或候选可能已变化")
+                status("操作未完成：当前歌曲可能已变化，请刷新当前歌曲后重试。", true)
+            }
             resumeFollowingPlayback()
         }, ::mutationFailed)
     }
@@ -341,7 +345,10 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
 
     private fun status(message: String, error: Boolean = false) { state = state.copy(status = message, error = error) }
     private fun invalidDelay() = status("请输入 -60000 到 60000 之间的整数毫秒。", true)
-    private fun reportFailure(error: Throwable) = status("操作失败：${error.message ?: "未知错误"}", true)
+    private fun reportFailure(error: Throwable) {
+        PluginLog.taskFailure("手动搜索操作失败", error)
+        status("操作失败：${error.message ?: "未知错误"}", true)
+    }
 
     private fun <T> submit(current: () -> Boolean, action: () -> T, complete: (T) -> Unit, failure: (Throwable) -> Unit): Future<*>? {
         if (closed) return null

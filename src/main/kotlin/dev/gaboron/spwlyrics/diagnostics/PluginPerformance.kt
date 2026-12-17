@@ -31,6 +31,9 @@ class PluginPerformance {
         val started = System.nanoTime()
         try {
             return action()
+        } catch (failure: Exception) {
+            PluginLog.taskFailure("执行异常 $operation", failure)
+            throw failure
         } finally {
             record(operation, System.nanoTime() - started)
         }
@@ -47,7 +50,7 @@ class PluginPerformance {
     fun pending(count: Int) { pendingPeak.accumulateAndGet(count.toLong(), ::maxOf) }
     fun cancelled() { cancelled.increment() }
 
-    fun report(reason: String) {
+    fun report(reason: String) = PluginLog.debug {
         val summary = Operation.entries.mapNotNull { operation ->
             val target = samples[operation.ordinal]
             val count = target.count.sum()
@@ -56,8 +59,7 @@ class PluginPerformance {
                 "${operation.name}=${count}x/avg ${averageUs}us/max ${target.maximum.get() / 1000}us/ui ${target.onUi.sum()}"
             }
         }.joinToString("; ")
-        System.getLogger("SPW Lyrics").log(System.Logger.Level.INFO,
-            "性能统计 [session=$sessionId/$reason] $summary; pendingPeak=${pendingPeak.get()}; cancelled=${cancelled.sum()}")
+        "性能统计 [session=$sessionId/$reason] $summary; pendingPeak=${pendingPeak.get()}; cancelled=${cancelled.sum()}"
     }
 
     private companion object { val sequence = AtomicLong() }

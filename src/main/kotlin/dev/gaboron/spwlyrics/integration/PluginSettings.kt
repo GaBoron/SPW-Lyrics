@@ -11,6 +11,8 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import dev.gaboron.spwlyrics.diagnostics.PluginPerformance
+import dev.gaboron.spwlyrics.diagnostics.LogLevel
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 
 @OptIn(UnstableSpwWorkshopApi::class)
 class PluginSettings(
@@ -19,6 +21,7 @@ class PluginSettings(
     private val notify: (String) -> Unit = {},
     private val performance: PluginPerformance = PluginPerformance(),
     private val onContentChanged: () -> Unit = {},
+    private val onLogLevel: (LogLevel) -> Unit = {},
 ) : AutoCloseable {
     private val initialConfig = manager.getConfig(CONFIG_FILE)
     private val replacementPolicy = AtomicReference(readPolicy(initialConfig))
@@ -42,7 +45,7 @@ class PluginSettings(
                         runCatching {
                             performance.measure(PluginPerformance.Operation.CONFIG_RELOAD) { reload(config, expected) }
                         }.onFailure {
-                            if (!closed) System.getLogger("SPW Lyrics").log(System.Logger.Level.WARNING, "重新读取歌词设置失败", it)
+                            if (!closed) PluginLog.hostWarning("重新读取歌词设置失败", it)
                         }
                     }, 40, TimeUnit.MILLISECONDS)
                 }
@@ -52,16 +55,23 @@ class PluginSettings(
 
     private fun reload(config: ConfigHelper, expected: Long) {
         // SPW saves settings through a separate helper; the callback can still hold cached values.
-        if (!config.reload()) return
+        if (!config.reload()) {
+            PluginLog.warning("重新读取配置失败，保留当前设置")
+            return
+        }
         val nextPolicy = readPolicy(config)
         val next = readSelection(config)
         val nextContent = readContentMode(config)
         val (selectionChanged, contentChanged) = synchronized(lock) {
             if (closed || revision != expected) return
+            onLogLevel(readLevel(config))
             val policyChanged = replacementPolicy.getAndSet(nextPolicy) != nextPolicy
             val changed = next.getOrNull()?.let { value -> selection.getAndSet(value) != value } ?: false
             val invalid = next.exceptionOrNull()?.message
-            if (invalid != null && invalid != invalidInput) notify("排序未生效，已保留上一次有效设置。$invalid")
+            if (invalid != null && invalid != invalidInput) {
+                PluginLog.warning("排序配置无效，保留原顺序")
+                notify("排序未生效，已保留上一次有效设置。$invalid")
+            }
             invalidInput = invalid
             (changed || policyChanged) to (contentMode.getAndSet(nextContent) != nextContent)
         }
@@ -70,6 +80,7 @@ class PluginSettings(
     }
 
     init {
+        onLogLevel(readLevel(initialConfig))
         manager.addConfigChangeListener(CONFIG_FILE, listener)
         readSelection(initialConfig).exceptionOrNull()?.message?.let { notify("排序配置无效，暂用默认顺序。$it") }
     }
@@ -77,6 +88,8 @@ class PluginSettings(
     fun automaticReplacementPolicy(): AutomaticReplacementPolicy = replacementPolicy.get()
     fun lyricsPreferences(): LyricsPreferences = selection.get()
     fun defaultLyricsContent(): LyricsContentMode = contentMode.get()
+
+    private fun readLevel(config: ConfigHelper) = LogLevel.parse(config.get("log_level", LogLevel.NORMAL.configValue))
 
     private fun readContentMode(config: ConfigHelper): LyricsContentMode =
         LyricsContentMode.fromConfigValue(config.get("default_lyrics_content", LyricsContentMode.DEFAULT.configValue))
@@ -104,6 +117,7 @@ class PluginSettings(
             if (closed) return false
             revision++
             pending?.cancel(false)
+            onLogLevel(readLevel(config))
             invalidInput = null
             val defaults = LyricsPreferences()
             (selection.getAndSet(defaults) != defaults) to (contentMode.getAndSet(nextContent) != nextContent)

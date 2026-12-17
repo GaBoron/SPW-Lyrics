@@ -93,6 +93,22 @@
           "on_click": "dev.gaboron.spwlyrics.integration.SpwLyricsActions.openCacheFolder"
         },
         {
+          "key": "log_level",
+          "type": "list",
+          "title": "日志级别",
+          "summary": "普通记录运行和报错，详细增加词源和缓存过程，调试增加耗时与异常调用栈。日志保留 7 天，最多 8 个文件，每个 2 MiB。",
+          "entries": ["普通", "详细", "调试"],
+          "entry_values": ["normal", "detailed", "debug"],
+          "default_value": "normal"
+        },
+        {
+          "type": "button",
+          "title": "导出日志",
+          "summary": "遇到问题时可切到调试档，复现后点击这里。将近期日志打包为 ZIP 并打开所在文件夹，仅保存在本机。",
+          "arrow_type": "none",
+          "on_click": "dev.gaboron.spwlyrics.integration.SpwLyricsActions.exportLogs"
+        },
+        {
           "type": "button",
           "title": "赞助支持（爱发电）",
           "summary": "https://afdian.com/a/gaboron",
