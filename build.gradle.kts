@@ -10,7 +10,7 @@ plugins {
 }
 
 group = "dev.gaboron.spwlyrics"
-version = "4.3.0"
+version = "4.4.0"
 
 java {
     sourceCompatibility = JavaVersion.VERSION_25
