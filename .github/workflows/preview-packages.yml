@@ -63,7 +63,7 @@ jobs:
           ARTIFACT_NAME: ${{ steps.package.outputs.name }}
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
         run: |
-          "### SPW Lyrics preview" >> $env:GITHUB_STEP_SUMMARY
+          "### SPW Lyrics preview (Windows and Linux x64)" >> $env:GITHUB_STEP_SUMMARY
           "" >> $env:GITHUB_STEP_SUMMARY
           "[$env:ARTIFACT_NAME]($env:ARTIFACT_URL)" >> $env:GITHUB_STEP_SUMMARY
           "" >> $env:GITHUB_STEP_SUMMARY
