@@ -21,12 +21,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up JDK 25
+      - name: Set up full JDK 25
         uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: corretto
           java-version: '25'
+          java-package: jdk
           cache: gradle
+
+      - name: Verify JDK modules are installed
+        run: |
+          $javaBase = Join-Path $env:JAVA_HOME 'jmods/java.base.jmod'
+          if (-not (Test-Path -LiteralPath $javaBase -PathType Leaf)) {
+            throw "A full JDK 25 with java.base.jmod is required to build SPW Lyrics: $javaBase"
+          }
 
       - name: Build the plugin
         if: github.event_name != 'pull_request'
