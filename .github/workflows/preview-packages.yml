@@ -1,0 +1,81 @@
+name: Preview packages and regression checks
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: SPW Lyrics package and tests
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up full JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: corretto
+          java-version: '25'
+          java-package: jdk
+          cache: gradle
+
+      - name: Verify JDK modules are installed
+        run: |
+          $javaBase = Join-Path $env:JAVA_HOME 'jmods/java.base.jmod'
+          if (-not (Test-Path -LiteralPath $javaBase -PathType Leaf)) {
+            throw "A full JDK 25 with java.base.jmod is required to build SPW Lyrics: $javaBase"
+          }
+
+      - name: Build the plugin
+        if: github.event_name != 'pull_request'
+        run: .\gradlew.bat --no-daemon --console=plain plugin
+
+      - name: Name preview package
+        if: github.event_name != 'pull_request'
+        id: package
+        run: |
+          $packages = @(Get-ChildItem -LiteralPath build/libs -Filter '*.spmod' -File)
+          if ($packages.Count -ne 1) {
+            throw "Expected one .spmod package, found $($packages.Count)."
+          }
+          $sha = $env:GITHUB_SHA.Substring(0, 7)
+          $name = "spw-lyrics-$sha.spmod"
+          $path = "build/libs/$name"
+          Move-Item -LiteralPath $packages[0].FullName -Destination $path
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "path=$path" >> $env:GITHUB_OUTPUT
+
+      - name: Upload preview package
+        if: github.event_name != 'pull_request'
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.package.outputs.path }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Add download link to run summary
+        if: github.event_name != 'pull_request'
+        env:
+          ARTIFACT_NAME: ${{ steps.package.outputs.name }}
+          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          "### SPW Lyrics preview (Windows and Linux x64)" >> $env:GITHUB_STEP_SUMMARY
+          "" >> $env:GITHUB_STEP_SUMMARY
+          "[$env:ARTIFACT_NAME]($env:ARTIFACT_URL)" >> $env:GITHUB_STEP_SUMMARY
+          "" >> $env:GITHUB_STEP_SUMMARY
+          "Commit: $env:GITHUB_SHA. GitHub sign-in is required. The download expires after 14 days. This is not a Release." >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Run existing regression checks
+        run: .\gradlew.bat --no-daemon --console=plain regressionTest
