@@ -27,6 +27,9 @@ import dev.gaboron.spwlyrics.domain.OnlineMetadataImport
 import dev.gaboron.spwlyrics.storage.AudioMetadataSnapshot
 import dev.gaboron.spwlyrics.storage.AudioMetadataSaved
 import dev.gaboron.spwlyrics.storage.AudioMetadataStore
+import dev.gaboron.spwlyrics.telemetry.Telemetry
+import dev.gaboron.spwlyrics.telemetry.TelemetryFault
+import dev.gaboron.spwlyrics.telemetry.TelemetryFeature
 import java.awt.EventQueue
 import java.nio.file.Path
 import java.util.concurrent.Executors
@@ -106,6 +109,7 @@ internal class MetadataEditorController(
     }
 
     fun lyrics(text: String) {
+        Telemetry.use(TelemetryFeature.META_EDIT)
         if (closed || state.busy || state.loaded == null) return
         state = state.copy(draft = state.draft.copy(lyrics = text),
             onlineImport = state.onlineImport?.copy(lyricsSelected = false),
@@ -374,6 +378,7 @@ internal class MetadataEditorController(
     }
 
     private fun finishImport(pending: OnlineMetadataImport, before: AudioMetadata, updated: AudioMetadata) {
+        Telemetry.use(TelemetryFeature.META_IMPORT)
         if (updated.lyrics != before.lyrics) lyrics(updated.lyrics)
         state = state.copy(draft = updated, onlineImport = pending, importBefore = before, busy = true, error = false,
             status = "所选内容已应用到草稿。核对后点击“写入歌曲文件”保存。")
@@ -443,7 +448,17 @@ internal class MetadataEditorController(
             val edited = request.document?.let { request.edited.copy(lyrics = MetadataLyricsExport.encode(it, request.format)) } ?: request.edited
             if (edited.lyrics.isNotBlank() && edited.lyrics != request.original.metadata.lyrics) MetadataLyricsImport.preview(edited.lyrics)
             val written = edited != request.original.metadata
-            val saved = if (written) store.save(request.original, edited) else AudioMetadataSaved(request.original)
+            val saved = try {
+                if (written) store.save(request.original, edited) else AudioMetadataSaved(request.original)
+            } catch (error: Throwable) {
+                Telemetry.saveLyrics(request.format, ok = false)
+                Telemetry.fault(TelemetryFault.tag_save_fail)
+                throw error
+            }
+            if (written) Telemetry.saveLyrics(
+                if (saved.snapshot.metadata.lyrics != request.original.metadata.lyrics) request.format else null,
+                ok = true,
+            )
             val refreshed = !written || runCatching {
                 operations.afterSave(saved.snapshot, saved.snapshot.metadata.lyrics != request.original.metadata.lyrics)
             }.isSuccess

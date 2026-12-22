@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 object RegressionChecks {
     @JvmStatic fun main(args: Array<String>) {
         PluginLogChecks.run()
+        TelemetryChecks.run()
         externalRecording()
         replacementPolicy()
         backgroundRetry()

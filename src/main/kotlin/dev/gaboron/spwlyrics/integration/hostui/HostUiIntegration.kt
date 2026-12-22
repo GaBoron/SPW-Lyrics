@@ -13,6 +13,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.CancellationException
 import java.util.concurrent.RejectedExecutionException
 import dev.gaboron.spwlyrics.diagnostics.PluginPerformance
+import dev.gaboron.spwlyrics.telemetry.Telemetry
+import dev.gaboron.spwlyrics.telemetry.TelemetryFallback
+import dev.gaboron.spwlyrics.telemetry.TelemetryFault
 
 /** Reuses verified descriptors; a failed cached registration rolls back before one fresh scan. */
 internal class HostUiIntegration(
@@ -149,6 +152,7 @@ internal class HostUiIntegration(
         result.onSuccess {
             performance.record(PluginPerformance.Operation.HOST_READY, System.nanoTime() - startedAt)
             performance.report(if (prepared.cached) "host ready: cache" else "host ready: scan")
+            Telemetry.service?.hostReady()
         }.onFailure { error ->
             val rollback = runCatching(::release)
             if (rollback.isFailure) {
@@ -164,6 +168,7 @@ internal class HostUiIntegration(
 
     private fun cacheFailed(error: Throwable) {
         performance.record(PluginPerformance.Operation.HOST_CACHE_FALLBACK, 0)
+        Telemetry.fallback(TelemetryFallback.host_cache_fallback)
         PluginLog.hostWarning("宿主 Hook 缓存未能接入，将重新扫描", error)
     }
 
@@ -182,11 +187,14 @@ internal class HostUiIntegration(
     }
 
     private fun failed(error: Throwable) {
+        Telemetry.fault(if (error is PluginPermissionDeniedException) TelemetryFault.permission_denied else TelemetryFault.host_ui_fail)
+        Telemetry.service?.hostReady()
         PluginLog.hostWarning("歌词管理主窗口接入失败", error)
         notify("歌词管理主窗口入口未启用：${error.cause?.message ?: error.message}。请检查权限或反馈 SPW 版本及异常。")
     }
 
     private fun menuFailed(error: Throwable) {
+        Telemetry.fault(TelemetryFault.host_menu_fail)
         PluginLog.hostWarning("播放器歌词菜单接入失败", error)
         notify("播放器歌词工具菜单未启用，请从顶部歌词管理进入。原因：${error.cause?.message ?: error.message}")
     }

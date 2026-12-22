@@ -19,6 +19,9 @@ import dev.gaboron.spwlyrics.integration.generationengine.GenerationModel
 import dev.gaboron.spwlyrics.integration.localMediaPath
 import dev.gaboron.spwlyrics.storage.LyricsUiStateStore
 import dev.gaboron.spwlyrics.storage.replaceGenerationFile
+import dev.gaboron.spwlyrics.telemetry.AiOutcome
+import dev.gaboron.spwlyrics.telemetry.Telemetry
+import dev.gaboron.spwlyrics.telemetry.TelemetryFault
 import java.awt.EventQueue
 import java.nio.file.Files
 import java.nio.file.Path
@@ -218,16 +221,23 @@ internal class GenerationController(
         settings: AutoTimingOptions,
         origin: DraftSource?,
     ) {
+        Telemetry.aiStart(single = true, separateVocals = settings.separate)
         run(GenerationPhase.EDITING) { id ->
             var estimates = emptyList<Int>()
+            var audioMs = 0L
+            var inferMs = 0L
             val generated = generation.generate(path, input) {
-                align(id, path, it, settings.language, settings.separate, settings.gpu) { rows -> estimates = rows }
+                align(id, path, it, settings.language, settings.separate, settings.gpu,
+                    onEstimated = { rows -> estimates = rows },
+                    onTiming = { aud, inf -> audioMs = aud; inferMs = inf })
             }
             val lyrics = checkNotNull(generated.result)
             val result = TtmlEditCodec.openRaw(checkNotNull(lyrics.rawTtml))
             val unresolved = lyrics.lines.count { !it.sourceCredit && !it.background && it.text.isNotBlank() && it.words.isEmpty() }
             post(id) {
-                if (background.deliver(path, result, origin)) idle(timingSummary(estimates, unresolved))
+                val delivered = background.deliver(path, result, origin)
+                Telemetry.aiFinish(AiOutcome.OK, background = !delivered, audioMs = audioMs, inferMs = inferMs)
+                if (delivered) idle(timingSummary(estimates, unresolved))
                 else idle("已保留独立草稿，可在后台打轴面板打开。" + timingSummary(estimates, unresolved))
             }
         }
@@ -243,9 +253,11 @@ internal class GenerationController(
     private fun align(
         id: Long, audio: Path, document: LyricsDocument, language: String, separate: Boolean,
         gpu: Boolean, onEstimated: (List<Int>) -> Unit,
+        onTiming: (Long, Long) -> Unit = { _, _ -> },
     ) =
         engine.align(audio, document, language, separate, gpu,
             onEstimated = onEstimated,
+            onTiming = onTiming,
             onDevice = { device -> post(id) { state = state.copy(device = device) } },
             onLine = { line -> post(id) { state = state.copy(line = line) } },
             onProgress = { progress(id, it) })
@@ -297,13 +309,18 @@ internal class GenerationController(
                 Files.deleteIfExists(checkpoint)
                 replaceGenerationFile(jobs, Json.encodeToString(pending).toByteArray())
             }
+            Telemetry.aiStart(single = false, separateVocals = pending.separate)
+            var audioMs = 0L
+            var inferMs = 0L
             val attempt = runCatching {
                 val audio = audio(track)
                 val restore = generation.canRestore(audio)
                 var estimates = emptyList<Int>()
                 val generated = generation.generate(track, audio) { document ->
                     check(active(id))
-                    align(id, audio, document, pending.language, pending.separate, pending.gpu) { estimates = it }
+                    align(id, audio, document, pending.language, pending.separate, pending.gpu,
+                        onEstimated = { estimates = it },
+                        onTiming = { aud, inf -> audioMs = aud; inferMs = inf })
                 }
                 generated.copy(estimatedRows = estimates) to restore
             }
@@ -311,11 +328,19 @@ internal class GenerationController(
             post(id) {
                 val failure = attempt.exceptionOrNull()
                 if (failure != null) {
-                    if (failure is GenerationSkipped) skipped++ else failures++
+                    if (failure is GenerationSkipped) {
+                        skipped++
+                        Telemetry.aiFinish(AiOutcome.SKIP, background = true)
+                    } else {
+                        failures++
+                        Telemetry.aiFinish(AiOutcome.FAIL, background = true)
+                        reportGenerationFault(failure)
+                    }
                     reasons[key] = describe(failure)
                     val status = if (failure is GenerationSkipped) GenerationStatus.SKIPPED else GenerationStatus.FAILED
                     state = state.copy(statuses = state.statuses + (key to status))
                 } else {
+                    Telemetry.aiFinish(AiOutcome.OK, background = true, audioMs = audioMs, inferMs = inferMs)
                     val (generated, restore) = attempt.getOrThrow()
                     show(track, Path.of(generated.revision.audio), generated, restore)
                     state = state.copy(statuses = state.statuses + (key to GenerationStatus.GENERATED))
@@ -378,6 +403,9 @@ internal class GenerationController(
             return
         }
         if (closed || !(state.paused || state.phase in listOf(GenerationPhase.GENERATING, GenerationPhase.EDITING))) return
+        if (state.phase in listOf(GenerationPhase.GENERATING, GenerationPhase.EDITING)) {
+            Telemetry.aiFinish(AiOutcome.CANCEL, background = !state.single)
+        }
         epoch++
         engine.cancel()
         if (queue != null) {
@@ -400,6 +428,7 @@ internal class GenerationController(
         run(GenerationPhase.SAVING) { id ->
             val audio = audio(track)
             val saved = generation.save(track, audio, input, format, embedded)
+            Telemetry.saveLyrics(format, ok = true)
             val backup = generation.canRestore(audio)
             val refresh = runCatching { afterSaved(track, embedded, if (embedded) null else LyricsGeneration.extension(format)) }
             post(id) {
@@ -440,9 +469,26 @@ internal class GenerationController(
         state = state.copy(phase = phase, progress = "", error = null)
         worker.execute {
             if (active(id)) runCatching { task(id) }.onFailure { failure ->
+                if (phase == GenerationPhase.EDITING) {
+                    Telemetry.aiFinish(AiOutcome.FAIL)
+                    reportGenerationFault(failure)
+                } else if (phase == GenerationPhase.PREPARING) {
+                    reportGenerationFault(failure)
+                }
                 post(id) { idle(error = describe(failure)) }
             }
         }
+    }
+
+    private fun reportGenerationFault(error: Throwable) {
+        val msg = error.message.orEmpty()
+        val fault = when {
+            "下载失败" in msg -> TelemetryFault.model_download_fail
+            "校验失败" in msg -> TelemetryFault.model_verify_fail
+            "解码音频" in msg || "音频过长" in msg -> TelemetryFault.audio_decode_fail
+            else -> TelemetryFault.ai_infer_fail
+        }
+        Telemetry.fault(fault)
     }
 
     private fun idle(progress: String = "", error: String? = null) {

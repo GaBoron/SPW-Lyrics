@@ -27,4 +27,7 @@ object SpwLyricsActions {
 
     @JvmStatic
     fun resetTutorials() = PluginRuntime.resetTutorials()
+
+    @JvmStatic
+    fun openPrivacy() = dev.gaboron.spwlyrics.telemetry.PrivacySettings.show()
 }

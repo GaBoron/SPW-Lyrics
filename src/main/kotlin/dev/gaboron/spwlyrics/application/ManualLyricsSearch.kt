@@ -4,6 +4,9 @@ import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import dev.gaboron.spwlyrics.domain.*
 import dev.gaboron.spwlyrics.provider.LyricsProvider
 import dev.gaboron.spwlyrics.provider.ProviderSearchFailure
+import dev.gaboron.spwlyrics.telemetry.SourceOutcome
+import dev.gaboron.spwlyrics.telemetry.Telemetry
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -31,19 +34,28 @@ internal class ManualLyricsSearch(
                     if (accepting[index].get() && !Thread.currentThread().isInterrupted) { latest[index].set(status); onStatus(status) }
                 }
             }
-            runCatching { provider.searchManual(query, keywords, 8, report) }.getOrElse { error ->
-                if (error !is InterruptedException && !Thread.currentThread().isInterrupted) {
-                    PluginLog.taskFailure("手动搜索异常 ${provider.source}", error)
-                    report(ProviderSearchFailure.status(provider.source, error))
+            val started = System.nanoTime()
+            runCatching { provider.searchManual(query, keywords, 8, report) }
+                .onSuccess { list ->
+                    val elapsed = (System.nanoTime() - started) / 1_000_000L
+                    Telemetry.sourceCall(provider.source, if (list.isEmpty()) SourceOutcome.EMPTY else SourceOutcome.OK, elapsed)
                 }
-                emptyList()
-            }
+                .getOrElse { error ->
+                    val elapsed = (System.nanoTime() - started) / 1_000_000L
+                    if (error !is InterruptedException && !Thread.currentThread().isInterrupted) {
+                        Telemetry.sourceCall(provider.source, SourceOutcome.ERROR, elapsed, error)
+                        PluginLog.taskFailure("手动搜索异常 ${provider.source}", error)
+                        report(ProviderSearchFailure.status(provider.source, error))
+                    }
+                    emptyList()
+                }
         } }, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis))
         val finished = results.map { it.index }.toSet()
         ready.forEachIndexed { index, provider ->
             if (index !in finished) synchronized(accepting[index]) {
                 accepting[index].set(false)
                 if (latest[index].get().phase !in setOf(ProviderSearchPhase.NOT_CONFIGURED, ProviderSearchPhase.FAILED, ProviderSearchPhase.TIMED_OUT)) {
+                    Telemetry.sourceCall(provider.source, SourceOutcome.ERROR, timeoutMillis, TimeoutException("manual search timeout"))
                     onStatus(ProviderSearchStatus(provider.source, ProviderSearchPhase.TIMED_OUT, "搜索期限内未完成，请稍后重试。"))
                 }
             }

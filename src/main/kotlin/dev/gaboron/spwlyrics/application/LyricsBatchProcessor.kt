@@ -3,6 +3,7 @@ package dev.gaboron.spwlyrics.application
 import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.storage.LyricsCache
+import dev.gaboron.spwlyrics.telemetry.Telemetry
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -175,6 +176,7 @@ internal class LyricsBatchProcessor(
             synchronized(lock) {
                 if (generation != expectedGeneration) return@synchronized
                 items[index] = if (resolved != null && cacheFailure == null && metadata?.isFailure != true) {
+                    Telemetry.batchItem(ok = true, writeMetadata = writeMetadata != null)
                     LyricsBatchItem(
                         query = query,
                         state = LyricsBatchItemState.COMPLETED,
@@ -187,6 +189,7 @@ internal class LyricsBatchProcessor(
                     )
                 } else {
                     val failure = metadata?.exceptionOrNull() ?: cacheFailure ?: outcome.exceptionOrNull()
+                    Telemetry.batchItem(ok = false, writeMetadata = writeMetadata != null)
                     when {
                         metadata?.isFailure == true -> PluginLog.warning("批量写入元数据失败 序号=${index + 1}", failure)
                         cacheFailure != null -> PluginLog.warning("批量写入缓存失败 序号=${index + 1}", failure)

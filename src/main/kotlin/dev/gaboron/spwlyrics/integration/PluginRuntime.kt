@@ -57,6 +57,11 @@ import dev.gaboron.spwlyrics.diagnostics.LogWriter
 import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import dev.gaboron.spwlyrics.diagnostics.PluginPerformance
 import dev.gaboron.spwlyrics.diagnostics.PluginPerformance.Operation
+import dev.gaboron.spwlyrics.telemetry.Telemetry
+import dev.gaboron.spwlyrics.telemetry.TelemetryFault
+import dev.gaboron.spwlyrics.telemetry.TelemetryFeature
+import dev.gaboron.spwlyrics.telemetry.TelemetryService
+import dev.gaboron.spwlyrics.telemetry.TelemetryStore
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.Executors
 import kotlin.io.path.Path
@@ -65,17 +70,37 @@ object PluginRuntime {
     @Volatile private var session: PluginRuntimeSession? = null
 
     @Synchronized
-    fun install(pluginVersion: String, spwVersion: String) {
+    fun install(pluginVersion: String, spwVersion: String, channel: String = "") {
         if (session != null) return
         val started = System.nanoTime()
         val next = PluginRuntimeSession()
         PluginLog.attach(next.logs)
+        runCatching {
+            val svc = TelemetryService(
+                pv = pluginVersion,
+                sv = spwVersion,
+                channel = channel,
+                store = TelemetryStore(next.telemetryRoot()),
+                currentOptions = next::telemetryOptions,
+            )
+            Telemetry.service = svc
+            svc.start()
+        }.onFailure { failure ->
+            runCatching { Telemetry.service?.close() }
+            Telemetry.service = null
+            PluginLog.hostWarning("匿名遥测初始化失败", failure)
+        }
         try {
             PluginLog.info("启动 SPW Lyrics $pluginVersion / SPW $spwVersion / Java ${Runtime.version().feature()}")
             next.install()
             session = next
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000L
+            runCatching { Telemetry.service?.installed(elapsedMs) }
             next.recoverCurrentLyrics()
         } catch (error: Throwable) {
+            runCatching { Telemetry.service?.startupFailure(TelemetryFault.startup_fail) }
+            runCatching { Telemetry.service?.close() }
+            Telemetry.service = null
             PluginLog.warning("插件启动失败", error)
             if (session === next) session = null
             runCatching { next.close() }.onFailure(error::addSuppressed)
@@ -91,6 +116,9 @@ object PluginRuntime {
     fun close() {
         val previous = session ?: return
         session = null
+        val telemetry = Telemetry.service
+        Telemetry.service = null
+        runCatching { telemetry?.close() }
         try { previous.performance.measure(Operation.STOP) { previous.close() } }
         finally {
             previous.performance.report("stop")
@@ -147,6 +175,18 @@ private class PluginRuntimeSession : AutoCloseable {
     private val libraryTracks = SpwLibraryTrackSource { externalPlayback.snapshot()?.toQuery() }
     private val localTtmlLyrics = LocalTtmlLyricsLoader()
 
+    fun telemetryRoot() = root.resolve("telemetry")
+
+    fun telemetryOptions(): Int {
+        val current = settings ?: return 0
+        return TelemetryFeature.enabled(
+            policy = current.automaticReplacementPolicy(),
+            content = current.defaultLyricsContent(),
+            preferences = current.lyricsPreferences(),
+            aiSeparate = lyricGeneration?.options?.separate == true,
+        )
+    }
+
     @Synchronized
     @OptIn(UnstableSpwWorkshopApi::class)
     fun install() {
@@ -160,10 +200,12 @@ private class PluginRuntimeSession : AutoCloseable {
         cacheFolderOpener = CacheFolderOpener(cacheDirectory)
         settings = performance.measure(Operation.CONFIG) { PluginSettings(WorkshopApi.manager.createConfigManager(), {
             if (closed) return@PluginSettings
+            Telemetry.options(telemetryOptions())
             coordinator?.selectionChanged()
             coordinator?.currentQuery()?.let { precache?.trackChanged(it, force = true) }
         }, ::toastWarning, performance, onContentChanged = {
             if (closed) return@PluginSettings
+            Telemetry.options(telemetryOptions())
             java.awt.EventQueue.invokeLater { workspace?.session?.manual?.reloadDefaultContent() }
             coordinator?.contentChanged()
         }, onLogLevel = logs::configure) }
@@ -288,12 +330,20 @@ private class PluginRuntimeSession : AutoCloseable {
             override fun automatic(query: TrackQuery) = coordinator?.previewAutomatic(query)
             override fun inspect(candidates: List<LyricsCandidate>, report: (LyricsCandidate) -> Unit) = resolver.inspectManual(candidates, report)
             override fun apply(query: TrackQuery, candidate: LyricsCandidate, content: LyricsPlaybackContent) =
-                isCurrentTrack(query) && coordinator?.applyManual(query, candidate, content) == true
-            override fun useLocal(query: TrackQuery) = isCurrentTrack(query) && coordinator?.useLocal(query) == true
-            override fun useAutomatic(query: TrackQuery) = isCurrentTrack(query) && coordinator?.useAutomatic(query) == true
+                (isCurrentTrack(query) && coordinator?.applyManual(query, candidate, content) == true).also {
+                    if (it) Telemetry.use(TelemetryFeature.MANUAL_APPLY)
+                }
+            override fun useLocal(query: TrackQuery) = (isCurrentTrack(query) && coordinator?.useLocal(query) == true).also {
+                if (it) Telemetry.use(TelemetryFeature.MANUAL_APPLY)
+            }
+            override fun useAutomatic(query: TrackQuery) = (isCurrentTrack(query) && coordinator?.useAutomatic(query) == true).also {
+                if (it) Telemetry.use(TelemetryFeature.MANUAL_APPLY)
+            }
             override fun delay(query: TrackQuery) = delays.get(query)
             override fun setDelay(query: TrackQuery, delayMs: Int) =
-                isCurrentTrack(query) && coordinator?.setDelay(query, delayMs) == true
+                (isCurrentTrack(query) && coordinator?.setDelay(query, delayMs) == true).also {
+                    if (it) Telemetry.use(TelemetryFeature.DELAY_ADJUST)
+                }
             override fun metadata(candidate: LyricsCandidate) = resolver.metadata(candidate)
             override fun editMetadata(query: TrackQuery, candidate: LyricsCandidate, document: LyricsDocument?, preserveDraft: Boolean) {
                 check(!query.isExternalPlayback && localMediaPath(query.path) != null) {
@@ -537,6 +587,7 @@ private class PluginRuntimeSession : AutoCloseable {
 
     private fun loadExternal(track: ExternalPlayback) {
         if (closed || externalPlayback.snapshot()?.identity != track.identity) return
+        Telemetry.use(TelemetryFeature.EXT_PLAYBACK)
         val query = track.toQuery()
         val policy = settings?.automaticReplacementPolicy() ?: AutomaticReplacementPolicy.ALWAYS
         val original = originalExternalLyrics(track)

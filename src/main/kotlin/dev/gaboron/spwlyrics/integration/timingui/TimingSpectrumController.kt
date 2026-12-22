@@ -5,6 +5,8 @@ import androidx.compose.runtime.*
 import dev.gaboron.spwlyrics.application.TimingAudioDecoder
 import dev.gaboron.spwlyrics.domain.TimingSpectrum
 import dev.gaboron.spwlyrics.codec.TimingSpectrumAnalysis
+import dev.gaboron.spwlyrics.telemetry.Telemetry
+import dev.gaboron.spwlyrics.telemetry.TelemetryFeature
 import java.awt.EventQueue
 import java.nio.file.Path
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -30,6 +32,7 @@ internal class TimingSpectrumController(private val decoder: TimingAudioDecoder)
     @Volatile private var closed = false
 
     fun follow(file: Path, centerMs: Long, duration: Long, force: Boolean = false) {
+        Telemetry.use(TelemetryFeature.TIMING_SPECTRUM)
         val changed = path != file
         if (changed) reset()
         path = file; durationMs = duration

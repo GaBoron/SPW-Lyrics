@@ -45,18 +45,22 @@ internal class JmxTtmlReceiver(
     override fun updateFooter(query: TrackQuery, document: LyricsDocument?) = footer.update(query, document)
 
     override fun submit(query: TrackQuery, rawTtml: String, offsetMs: Long): Boolean =
-        (query.path.isNotBlank() || query.trackId.isNotBlank()) && nativeActive() && server.invoke(
+        ((query.path.isNotBlank() || query.trackId.isNotBlank()) && nativeActive() && server.invoke(
             NAME, "submitTtml", arrayOf<Any>(query.trackId, query.path, rawTtml, offsetMs),
             arrayOf("java.lang.String", "java.lang.String", "java.lang.String", "long"),
-        ) == true
+        ) == true).also {
+            if (it) dev.gaboron.spwlyrics.telemetry.Telemetry.use(dev.gaboron.spwlyrics.telemetry.TelemetryFeature.AMLL_INTEROP)
+        }
 
     override fun select(query: TrackQuery, rawTtml: String?, offsetMs: Long): Boolean {
         if ((query.path.isBlank() && query.trackId.isBlank()) || !nativeActive()) return false
         // The optional selection operation preserves protocol-1 compatibility with older receivers.
-        if (server.getMBeanInfo(NAME).operations.any { it.name == "selectLyrics" }) return server.invoke(
+        if (server.getMBeanInfo(NAME).operations.any { it.name == "selectLyrics" }) return (server.invoke(
             NAME, "selectLyrics", arrayOf<Any>(query.trackId, query.path, rawTtml.orEmpty(), offsetMs),
             arrayOf("java.lang.String", "java.lang.String", "java.lang.String", "long"),
-        ) == true
+        ) == true).also {
+            if (it) dev.gaboron.spwlyrics.telemetry.Telemetry.use(dev.gaboron.spwlyrics.telemetry.TelemetryFeature.AMLL_INTEROP)
+        }
         return rawTtml != null && submit(query, rawTtml, offsetMs)
     }
 

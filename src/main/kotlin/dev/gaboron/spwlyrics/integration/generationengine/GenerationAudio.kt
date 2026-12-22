@@ -6,6 +6,8 @@ import java.nio.ByteOrder
 import java.nio.ShortBuffer
 import java.nio.file.Path
 
+internal data class DecodedVocals(val vocals: FloatArray, val decodeMs: Long, val separateMs: Long)
+
 internal fun decodeVocals(
     audio: Path,
     ffmpeg: Path,
@@ -13,8 +15,18 @@ internal fun decodeVocals(
     vocalSeparation: Boolean,
     job: GenerationJob,
     progress: (String) -> Unit,
-): FloatArray {
+): FloatArray = decodeVocalsTimed(audio, ffmpeg, models, vocalSeparation, job, progress).vocals
+
+internal fun decodeVocalsTimed(
+    audio: Path,
+    ffmpeg: Path,
+    models: Path,
+    vocalSeparation: Boolean,
+    job: GenerationJob,
+    progress: (String) -> Unit,
+): DecodedVocals {
     job.checkActive()
+    val decodeStarted = System.nanoTime()
     progress("正在解码音频…")
     val decoder = ProcessBuilder(
         ffmpeg.toString(), "-nostdin", "-v", "error",
@@ -26,11 +38,15 @@ internal fun decodeVocals(
         child.outputStream.close()
         child.inputStream.use { PcmSamples.read(it, job) }
     }
-    if (!vocalSeparation) return FloatArray(pcm.size) { pcm[it] }
+    val decodeMs = (System.nanoTime() - decodeStarted) / 1_000_000L
+    if (!vocalSeparation) return DecodedVocals(FloatArray(pcm.size) { pcm[it] }, decodeMs, 0L)
+    val sepStarted = System.nanoTime()
     progress("正在分离人声…")
-    return AcousticSession(models.resolve(GenerationModel.VOCALS.nameOnDisk), job).use { model ->
+    val vocals = AcousticSession(models.resolve(GenerationModel.VOCALS.nameOnDisk), job).use { model ->
         DemucsVocals(job).separate(pcm, progress, model::predictVocals)
     }
+    val sepMs = (System.nanoTime() - sepStarted) / 1_000_000L
+    return DecodedVocals(vocals, decodeMs, sepMs)
 }
 
 /** Retain decoded s16le in blocks rather than copying an entire track into stereo float arrays. */

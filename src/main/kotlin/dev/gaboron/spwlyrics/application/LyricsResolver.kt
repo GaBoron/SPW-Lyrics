@@ -14,6 +14,8 @@ import dev.gaboron.spwlyrics.domain.ProviderSearchPhase
 import dev.gaboron.spwlyrics.domain.LyricsPreferences
 import dev.gaboron.spwlyrics.provider.LyricsProvider
 import dev.gaboron.spwlyrics.storage.CachedLyrics
+import dev.gaboron.spwlyrics.telemetry.SourceOutcome
+import dev.gaboron.spwlyrics.telemetry.Telemetry
 import java.time.Clock
 import java.util.concurrent.TimeUnit
 
@@ -117,6 +119,7 @@ class LyricsResolver(
             selectResolved(snapshot, order)?.let(onSnapshot)
         }
         val resolved = selectResolved(completed, order)
+        Telemetry.searchAuto(hit = resolved != null)
         PluginLog.detail { "自动匹配 #$searchId 选定=${resolved?.document?.source ?: "无"}" }
         PluginLog.debug { "自动匹配 #$searchId 耗时=${(System.nanoTime() - started) / 1_000_000}ms" }
         onProgress(
@@ -137,6 +140,7 @@ class LyricsResolver(
             listOfNotNull(providers[source])
         }
         PluginLog.info("手动搜索 词源=${source?.name ?: "全部"}")
+        Telemetry.searchManual()
         return ManualLyricsSearch(providerTasks, manualCandidateInspector, preferences = preferences())
             .search(selected, query, keywords) { status ->
                 val event = "手动搜索 ${status.source} ${status.phase}"
@@ -175,9 +179,24 @@ class LyricsResolver(
         candidate = resolved.candidate.copy(qualityHint = resolved.document.quality),
     )
 
-    private fun search(provider: LyricsProvider, query: TrackQuery, keywords: String): List<LyricsCandidate> =
-        runCatching { provider.search(query, keywords) }
-            .onFailure { PluginLog.taskFailure("自动搜索失败 ${provider.source}", it) }.getOrDefault(emptyList())
+    private fun search(provider: LyricsProvider, query: TrackQuery, keywords: String): List<LyricsCandidate> {
+        val started = System.nanoTime()
+        return runCatching { provider.search(query, keywords) }
+            .onSuccess { list ->
+                val elapsed = (System.nanoTime() - started) / 1_000_000L
+                Telemetry.sourceCall(provider.source, if (list.isEmpty()) SourceOutcome.EMPTY else SourceOutcome.OK, elapsed)
+            }
+            .onFailure { error ->
+                val elapsed = (System.nanoTime() - started) / 1_000_000L
+                if (error !is InterruptedException && !Thread.currentThread().isInterrupted) {
+                    Telemetry.sourceCall(provider.source, SourceOutcome.ERROR, elapsed, error)
+                }
+                PluginLog.taskFailure("自动搜索失败 ${provider.source}", error)
+            }.getOrDefault(emptyList())
+    }
+
+
+
 
     private fun resolved(fetched: FetchedLyrics): ResolvedLyrics? =
         fetched.document.takeIf { it.lines.any { line -> line.text.isNotBlank() } }

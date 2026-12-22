@@ -4,6 +4,9 @@ import dev.gaboron.spwlyrics.application.generation.AlignmentPreview
 import dev.gaboron.spwlyrics.application.generation.alignJoint
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.integration.BundledFfmpeg
+import dev.gaboron.spwlyrics.telemetry.AiStage
+import dev.gaboron.spwlyrics.telemetry.Telemetry
+import dev.gaboron.spwlyrics.telemetry.TelemetryFault
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
@@ -38,6 +41,7 @@ internal class GenerationEngine(
         onDevice: (String) -> Unit = {},
         onLine: (AlignmentPreview) -> Unit = {},
         onEstimated: (List<Int>) -> Unit = {},
+        onTiming: (audioMs: Long, inferMs: Long) -> Unit = { _, _ -> },
         onProgress: (String) -> Unit,
     ): LyricsDocument = runExclusive(GenerationJob(preferGpu, onDevice)) { job ->
         require(Files.isRegularFile(audio)) { "找不到本地音频文件。" }
@@ -46,18 +50,25 @@ internal class GenerationEngine(
         for (model in requiredModels(vocalSeparation)) {
             check(model.verify(models, job)) { "${model.label}缺失或校验失败，请重新准备本地引擎。" }
         }
-        val vocals = decodeVocals(audio, ffmpeg.executable(), models, vocalSeparation, job, onProgress)
-        val pcm = resampleVocals(vocals, job)
+        val decoded = decodeVocalsTimed(audio, ffmpeg.executable(), models, vocalSeparation, job, onProgress)
+        Telemetry.aiStage(AiStage.DECODE, decoded.decodeMs)
+        if (vocalSeparation) Telemetry.aiStage(AiStage.SEPARATE, decoded.separateMs)
+        val alignStarted = System.nanoTime()
+        val pcm = resampleVocals(decoded.vocals, job)
         job.checkActive()
-        input.checkAnchors(pcm.size / 16L)
+        val audioMs = pcm.size / 16L
+        input.checkAnchors(audioMs)
         onProgress("正在加载逐字对齐模型…")
         val hint = language.takeUnless { it.isBlank() || it == "auto" }
-        SingingAlignment(models, job, vocals, hint).use { aligner ->
+        SingingAlignment(models, job, decoded.vocals, hint).use { aligner ->
             val words = alignJoint(pcm, input.targets, vocalSeparation, job::checkActive, onProgress, onLine,
                 prepareWindow = aligner::prepare, language = hint,
                 onEstimated = { onEstimated(input.sourceRows(it)) })
             check(words.size == input.targets.size && words.none { it.isEmpty() }) { "逐字时间轴不完整，请检查原歌词时间。" }
-            input.project(words, pcm.size / 16L)
+            val alignMs = (System.nanoTime() - alignStarted) / 1_000_000L
+            Telemetry.aiStage(AiStage.ALIGN, alignMs)
+            onTiming(audioMs, decoded.separateMs + alignMs)
+            input.project(words, audioMs)
         }
     }
 
@@ -74,6 +85,7 @@ internal class GenerationEngine(
             job.checkActive()
             throw error
         } catch (error: LinkageError) {
+            Telemetry.fault(TelemetryFault.engine_link_fail)
             throw IllegalStateException("无法加载本地推理引擎，请检查系统架构及插件安装是否完整。", error)
         } finally {
             active.compareAndSet(job, null)
