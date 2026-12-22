@@ -47,6 +47,7 @@ internal interface TelemetryStorage {
     fun load(today: String): TelemetryState
     fun save(value: TelemetryState)
     fun decide(enabled: Boolean)
+    fun revoke(): Boolean
     fun purge()
 }
 
@@ -83,6 +84,32 @@ internal class TelemetryStore(private val root: Path) : TelemetryStorage {
 
     override fun decide(enabled: Boolean) =
         write(consent, root.resolve("consent.tmp"), if (enabled) "enabled" else "declined")
+
+    /**
+     * Fail-closed revocation: if writing "declined" fails (e.g. disk full or transient lock),
+     * remove or truncate the consent file so restart can NEVER resurrect an old "enabled" state.
+     */
+    override fun revoke(): Boolean {
+        checkRoot()
+        val consentTmp = root.resolve("consent.tmp")
+        val wroteDeclined = runCatching { decide(false) }.isSuccess
+        if (!wroteDeclined) {
+            runCatching { Files.deleteIfExists(consentTmp) }
+            val deleted = runCatching { Files.deleteIfExists(consent) }.isSuccess
+            if (!deleted) {
+                runCatching {
+                    if (Files.isRegularFile(consent, NOFOLLOW_LINKS)) {
+                        Files.write(consent, ByteArray(0), WRITE, TRUNCATE_EXISTING, NOFOLLOW_LINKS)
+                    }
+                }
+            }
+        }
+        runCatching { Files.deleteIfExists(pending) }
+        runCatching { Files.deleteIfExists(state) }
+        val consentCleared = runCatching { decision() != true }.getOrDefault(false)
+        val stateCleared = runCatching { Files.notExists(state, NOFOLLOW_LINKS) }.getOrDefault(false)
+        return consentCleared && stateCleared
+    }
 
     private fun write(path: Path, tmp: Path, value: String) {
         checkRoot()

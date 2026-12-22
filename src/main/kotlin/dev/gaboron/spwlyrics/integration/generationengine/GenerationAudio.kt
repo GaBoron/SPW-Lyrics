@@ -6,7 +6,12 @@ import java.nio.ByteOrder
 import java.nio.ShortBuffer
 import java.nio.file.Path
 
-internal data class DecodedVocals(val vocals: FloatArray, val decodeMs: Long, val separateMs: Long)
+internal data class DecodedVocals(
+    val vocals: FloatArray,
+    val decodeMs: Long,
+    val separateMs: Long,
+    val separateBackend: dev.gaboron.spwlyrics.telemetry.TelemetryAiBackend = dev.gaboron.spwlyrics.telemetry.TelemetryAiBackend.UNKNOWN,
+)
 
 internal fun decodeVocals(
     audio: Path,
@@ -46,7 +51,7 @@ internal fun decodeVocalsTimed(
         DemucsVocals(job).separate(pcm, progress, model::predictVocals)
     }
     val sepMs = (System.nanoTime() - sepStarted) / 1_000_000L
-    return DecodedVocals(vocals, decodeMs, sepMs)
+    return DecodedVocals(vocals, decodeMs, sepMs, job.lastBackend)
 }
 
 /** Retain decoded s16le in blocks rather than copying an entire track into stereo float arrays. */

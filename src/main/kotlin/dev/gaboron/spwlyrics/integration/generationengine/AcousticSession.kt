@@ -90,8 +90,10 @@ internal class AcousticSession(private val path: Path, private val job: Generati
             } else environment.createSession(path.toAbsolutePath().toString(), options)
             job.reportDevice(device)
             if (gpu != null) {
+                job.noteBackend(TelemetryAiBackend.DML)
                 Telemetry.aiDevice(TelemetryAiBackend.DML, gpu.device.metadata["Description"] ?: gpu.device.vendor)
             } else {
+                job.noteBackend(TelemetryAiBackend.CPU)
                 Telemetry.aiDevice(TelemetryAiBackend.CPU, null)
                 if (job.preferGpu) fallbackCode?.let(Telemetry::fallback)
             }

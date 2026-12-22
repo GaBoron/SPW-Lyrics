@@ -129,6 +129,20 @@ internal class TelemetryProtocol(pv: String, sv: String, channel: String = "") {
     }
 
     private fun buildAi(data: DailyMetrics): JsonObject? {
+        val byBeObj = buildJsonObject {
+            for ((be, stats) in data.aiByBe) {
+                if (be != "dml" && be != "cpu") continue
+                val entry = buildJsonObject {
+                    if (stats.ok > 0) put("ok", stats.ok)
+                    if (stats.audMs > 0) put("aud_ms", stats.audMs)
+                    if (stats.infMs > 0) put("inf_ms", stats.infMs)
+                    if (stats.hSep.any { it > 0 }) put("h_sep", intArrayJson(stats.hSep))
+                    if (stats.hAln.any { it > 0 }) put("h_aln", intArrayJson(stats.hAln))
+                    if (stats.hSpd.any { it > 0 }) put("h_spd", intArrayJson(stats.hSpd))
+                }
+                if (entry.isNotEmpty()) put(be, entry)
+            }
+        }
         val obj = buildJsonObject {
             if (data.aiStart > 0) put("start", data.aiStart)
             if (data.aiOk > 0) put("ok", data.aiOk)
@@ -142,12 +156,8 @@ internal class TelemetryProtocol(pv: String, sv: String, channel: String = "") {
             if (data.aiModelDemucs > 0) put("m_demucs", data.aiModelDemucs)
             if (data.aiBeDml > 0) put("be_dml", data.aiBeDml)
             if (data.aiBeCpu > 0) put("be_cpu", data.aiBeCpu)
-            if (data.aiAudMs > 0) put("aud_ms", data.aiAudMs)
-            if (data.aiInfMs > 0) put("inf_ms", data.aiInfMs)
             if (data.aiHDec.any { it > 0 }) put("h_dec", intArrayJson(data.aiHDec))
-            if (data.aiHSep.any { it > 0 }) put("h_sep", intArrayJson(data.aiHSep))
-            if (data.aiHAln.any { it > 0 }) put("h_aln", intArrayJson(data.aiHAln))
-            if (data.aiHSpd.any { it > 0 }) put("h_spd", intArrayJson(data.aiHSpd))
+            if (byBeObj.isNotEmpty()) put("by_be", byBeObj)
         }
         return obj.takeIf { it.isNotEmpty() }
     }

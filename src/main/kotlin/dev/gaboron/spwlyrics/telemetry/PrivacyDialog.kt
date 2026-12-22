@@ -42,9 +42,12 @@ internal object PrivacySettings {
                         PrivacyDialog { choice ->
                             Telemetry.service?.let { it.decide(choice) } ?: thread(isDaemon = true) {
                                 runCatching {
-                                    if (choice && store.decision() != true) store.purge()
-                                    store.decide(choice)
-                                    if (!choice) store.purge()
+                                    if (choice) {
+                                        if (store.decision() != true) store.purge()
+                                        store.decide(true)
+                                    } else {
+                                        store.revoke()
+                                    }
                                 }
                             }
                         }.show(enabled, policy)

@@ -70,12 +70,18 @@ internal object Telemetry {
         runCatching { active?.aiDevice(backend, rawGpu) }
     }
 
-    fun aiStage(stage: AiStage, elapsedMs: Long) {
-        runCatching { active?.aiStage(stage, elapsedMs) }
+    fun aiStage(stage: AiStage, elapsedMs: Long, backend: TelemetryAiBackend = TelemetryAiBackend.UNKNOWN) {
+        runCatching { active?.aiStage(stage, elapsedMs, backend) }
     }
 
-    fun aiFinish(outcome: AiOutcome, background: Boolean = false, audioMs: Long = 0L, inferMs: Long = 0L) {
-        runCatching { active?.aiFinish(outcome, background, audioMs, inferMs) }
+    fun aiFinish(
+        outcome: AiOutcome,
+        background: Boolean = false,
+        audioMs: Long = 0L,
+        inferMs: Long = 0L,
+        backend: TelemetryAiBackend = TelemetryAiBackend.UNKNOWN,
+    ) {
+        runCatching { active?.aiFinish(outcome, background, audioMs, inferMs, backend) }
     }
 
     fun fault(code: TelemetryFault, fallback: TelemetryFallback? = null) {
@@ -225,12 +231,7 @@ internal class TelemetryService(
     }
 
     private fun clear() {
-        try {
-            store.decide(false)
-        } finally {
-            store.purge()
-        }
-        clearing = false
+        clearing = !runCatching { store.revoke() }.getOrDefault(false)
     }
 
     fun startupFailure(code: TelemetryFault) = submit {

@@ -82,9 +82,15 @@ object TelemetryChecks {
         metrics.aiStart(single = true, separateVocals = true)
         metrics.aiDevice(TelemetryAiBackend.DML, "NVIDIA GeForce RTX 4060 Laptop GPU")
         metrics.aiStage(AiStage.DECODE, 600)
-        metrics.aiStage(AiStage.SEPARATE, 14_000)
-        metrics.aiStage(AiStage.ALIGN, 6_000)
-        metrics.aiFinish(AiOutcome.OK, background = true, audioMs = 200_000, inferMs = 20_000)
+        metrics.aiStage(AiStage.SEPARATE, 14_000, TelemetryAiBackend.DML)
+        metrics.aiStage(AiStage.ALIGN, 6_000, TelemetryAiBackend.DML)
+        metrics.aiFinish(AiOutcome.OK, background = true, audioMs = 200_000, inferMs = 20_000, backend = TelemetryAiBackend.DML)
+        // Same day later: CPU run must stay isolated in by_be.cpu and never pollute by_be.dml!
+        metrics.aiStart(single = true, separateVocals = false)
+        metrics.aiDevice(TelemetryAiBackend.CPU, null)
+        metrics.aiStage(AiStage.DECODE, 500)
+        metrics.aiStage(AiStage.ALIGN, 90_000, TelemetryAiBackend.CPU)
+        metrics.aiFinish(AiOutcome.OK, background = false, audioMs = 100_000, inferMs = 100_000, backend = TelemetryAiBackend.CPU)
         metrics.fault(TelemetryFault.ai_infer_fail, TelemetryFallback.gpu_infer_fail)
 
         val proto = TelemetryProtocol("4.4.0", "1.20.0", "Steam")
@@ -109,10 +115,19 @@ object TelemetryChecks {
         )
 
         val ai = payload["ai"]!!.jsonObject
-        check(ai["aud_ms"]!!.jsonPrimitive.content == "200000")
-        check(ai["inf_ms"]!!.jsonPrimitive.content == "20000")
-        check(ai["h_spd"]!!.jsonArray.size == 9)
+        val byBe = ai["by_be"]!!.jsonObject
+        val dml = byBe["dml"]!!.jsonObject
+        val cpu = byBe["cpu"]!!.jsonObject
+        check(dml["aud_ms"]!!.jsonPrimitive.content == "200000")
+        check(dml["inf_ms"]!!.jsonPrimitive.content == "20000")
+        check(dml["h_spd"]!!.jsonArray.size == 9)
+        check(cpu["aud_ms"]!!.jsonPrimitive.content == "100000")
+        check(cpu["inf_ms"]!!.jsonPrimitive.content == "100000")
         check(ai["h_dec"]!!.jsonArray.size == 12)
+
+        // Day rollover must reset gpu/backend so days with no AI never carry over stale GPU model
+        metrics.rotate(DailyMetrics("2026-12-22"), midnight = 60_000_000_000L)
+        check(metrics.daily.gpu == "unknown" && metrics.daily.backend == "unknown")
     }
 
     private fun storeLifecycleAndRevocation() {
@@ -128,10 +143,24 @@ object TelemetryChecks {
             check(store.load("2026-12-21").id == s1.id)
 
             // Revoke: must persist declined and remove state/install ID
-            store.decide(false)
-            store.purge()
+            check(store.revoke())
             check(store.decision() == false)
             check(Files.notExists(dir.resolve("telemetry").resolve("state.json")))
+
+            // Fail-closed revocation: even if writing consent.tmp fails (blocked by directory),
+            // revoke() must delete consent so restart NEVER resurrects "enabled"!
+            store.decide(true)
+            store.save(store.load("2026-12-21"))
+            check(store.decision() == true)
+            val blocker = dir.resolve("telemetry").resolve("consent.tmp")
+            Files.createDirectory(blocker)
+            try {
+                check(store.revoke())
+                check(store.decision() != true) { "Restart must NEVER restore enabled consent after failed declined write" }
+                check(Files.notExists(dir.resolve("telemetry").resolve("state.json")))
+            } finally {
+                Files.deleteIfExists(blocker)
+            }
 
             // Re-enable generates a brand new random UUID v4
             store.decide(true)

@@ -41,7 +41,7 @@ internal class GenerationEngine(
         onDevice: (String) -> Unit = {},
         onLine: (AlignmentPreview) -> Unit = {},
         onEstimated: (List<Int>) -> Unit = {},
-        onTiming: (audioMs: Long, inferMs: Long) -> Unit = { _, _ -> },
+        onTiming: (audioMs: Long, inferMs: Long, backend: dev.gaboron.spwlyrics.telemetry.TelemetryAiBackend) -> Unit = { _, _, _ -> },
         onProgress: (String) -> Unit,
     ): LyricsDocument = runExclusive(GenerationJob(preferGpu, onDevice)) { job ->
         require(Files.isRegularFile(audio)) { "找不到本地音频文件。" }
@@ -52,7 +52,7 @@ internal class GenerationEngine(
         }
         val decoded = decodeVocalsTimed(audio, ffmpeg.executable(), models, vocalSeparation, job, onProgress)
         Telemetry.aiStage(AiStage.DECODE, decoded.decodeMs)
-        if (vocalSeparation) Telemetry.aiStage(AiStage.SEPARATE, decoded.separateMs)
+        if (vocalSeparation) Telemetry.aiStage(AiStage.SEPARATE, decoded.separateMs, decoded.separateBackend)
         val alignStarted = System.nanoTime()
         val pcm = resampleVocals(decoded.vocals, job)
         job.checkActive()
@@ -66,8 +66,8 @@ internal class GenerationEngine(
                 onEstimated = { onEstimated(input.sourceRows(it)) })
             check(words.size == input.targets.size && words.none { it.isEmpty() }) { "逐字时间轴不完整，请检查原歌词时间。" }
             val alignMs = (System.nanoTime() - alignStarted) / 1_000_000L
-            Telemetry.aiStage(AiStage.ALIGN, alignMs)
-            onTiming(audioMs, decoded.separateMs + alignMs)
+            Telemetry.aiStage(AiStage.ALIGN, alignMs, job.lastBackend)
+            onTiming(audioMs, decoded.separateMs + alignMs, job.effectiveBackend())
             input.project(words, audioMs)
         }
     }

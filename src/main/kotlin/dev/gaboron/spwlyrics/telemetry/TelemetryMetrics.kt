@@ -219,6 +219,18 @@ internal data class FormatStats(
 }
 
 @Serializable
+internal data class AiBackendStats(
+    var ok: Int = 0,
+    var audMs: Long = 0L,
+    var infMs: Long = 0L,
+    val hSep: IntArray = IntArray(TelemetryBuckets.AI_STAGE_MS.size + 1),
+    val hAln: IntArray = IntArray(TelemetryBuckets.AI_STAGE_MS.size + 1),
+    val hSpd: IntArray = IntArray(TelemetryBuckets.AI_SPEED_X100.size + 1),
+) {
+    fun copyData() = AiBackendStats(ok, audMs, infMs, hSep.copyOf(), hAln.copyOf(), hSpd.copyOf())
+}
+
+@Serializable
 internal data class DailyMetrics(
     val day: String = "",
     var run: Int = 0,
@@ -263,12 +275,8 @@ internal data class DailyMetrics(
     var aiModelDemucs: Int = 0,
     var aiBeDml: Int = 0,
     var aiBeCpu: Int = 0,
-    var aiAudMs: Long = 0L,
-    var aiInfMs: Long = 0L,
     val aiHDec: IntArray = IntArray(TelemetryBuckets.AI_STAGE_MS.size + 1),
-    val aiHSep: IntArray = IntArray(TelemetryBuckets.AI_STAGE_MS.size + 1),
-    val aiHAln: IntArray = IntArray(TelemetryBuckets.AI_STAGE_MS.size + 1),
-    val aiHSpd: IntArray = IntArray(TelemetryBuckets.AI_SPEED_X100.size + 1),
+    val aiByBe: MutableMap<String, AiBackendStats> = linkedMapOf(),
     // Faults & fallbacks
     val errors: MutableMap<String, Int> = linkedMapOf(),
     val fallbacks: MutableMap<String, Int> = linkedMapOf(),
@@ -313,12 +321,8 @@ internal data class DailyMetrics(
         aiModelDemucs = aiModelDemucs,
         aiBeDml = aiBeDml,
         aiBeCpu = aiBeCpu,
-        aiAudMs = aiAudMs,
-        aiInfMs = aiInfMs,
         aiHDec = aiHDec.copyOf(),
-        aiHSep = aiHSep.copyOf(),
-        aiHAln = aiHAln.copyOf(),
-        aiHSpd = aiHSpd.copyOf(),
+        aiByBe = aiByBe.mapValuesTo(linkedMapOf()) { it.value.copyData() },
         errors = LinkedHashMap(errors),
         fallbacks = LinkedHashMap(fallbacks),
     )
@@ -346,8 +350,9 @@ internal class LyricsTelemetryMetrics(
         val old = daily
         daily = next
         next.enabled = enabledMask
-        next.gpu = old.gpu
-        next.backend = old.backend
+        // Do not carry over GPU/backend into days with no AI inference.
+        next.gpu = "unknown"
+        next.backend = "unknown"
         return old
     }
 
@@ -460,25 +465,27 @@ internal class LyricsTelemetryMetrics(
     }
 
     @Synchronized fun aiDevice(backend: TelemetryAiBackend, rawGpu: String?) {
-        daily.backend = backend.key
+        if (daily.backend == "unknown" || backend == TelemetryAiBackend.DML) daily.backend = backend.key
         when (backend) {
             TelemetryAiBackend.DML -> if (daily.aiBeDml < MAX_COUNTER) daily.aiBeDml++
             TelemetryAiBackend.CPU -> if (daily.aiBeCpu < MAX_COUNTER) daily.aiBeCpu++
             TelemetryAiBackend.UNKNOWN -> Unit
         }
-        if (!rawGpu.isNullOrBlank()) {
+        if (backend == TelemetryAiBackend.DML && !rawGpu.isNullOrBlank()) {
             val normalized = normalizeGpuModel(rawGpu)
             if (normalized != "unknown") daily.gpu = normalized
         }
     }
 
-    @Synchronized fun aiStage(stage: AiStage, elapsedMs: Long) {
-        val target = when (stage) {
-            AiStage.DECODE -> daily.aiHDec
-            AiStage.SEPARATE -> daily.aiHSep
-            AiStage.ALIGN -> daily.aiHAln
-        }
+    @Synchronized fun aiStage(stage: AiStage, elapsedMs: Long, backend: TelemetryAiBackend = TelemetryAiBackend.UNKNOWN) {
         val idx = TelemetryBuckets.bucketIndex(elapsedMs.coerceAtLeast(0), TelemetryBuckets.AI_STAGE_MS)
+        if (stage == AiStage.DECODE) {
+            if (daily.aiHDec[idx] < MAX_COUNTER) daily.aiHDec[idx]++
+            return
+        }
+        if (backend != TelemetryAiBackend.DML && backend != TelemetryAiBackend.CPU) return
+        val bucket = daily.aiByBe.getOrPut(backend.key) { AiBackendStats() }
+        val target = if (stage == AiStage.SEPARATE) bucket.hSep else bucket.hAln
         if (target[idx] < MAX_COUNTER) target[idx]++
     }
 
@@ -487,6 +494,7 @@ internal class LyricsTelemetryMetrics(
         background: Boolean = false,
         audioMs: Long = 0L,
         inferMs: Long = 0L,
+        backend: TelemetryAiBackend = TelemetryAiBackend.UNKNOWN,
     ) {
         when (outcome) {
             AiOutcome.OK -> if (daily.aiOk < MAX_COUNTER) daily.aiOk++
@@ -495,12 +503,16 @@ internal class LyricsTelemetryMetrics(
             AiOutcome.SKIP -> if (daily.aiSkip < MAX_COUNTER) daily.aiSkip++
         }
         if (background && daily.aiBg < MAX_COUNTER) daily.aiBg++
-        if (outcome == AiOutcome.OK && audioMs > 0L && inferMs > 0L) {
-            daily.aiAudMs = (daily.aiAudMs + audioMs).coerceAtMost(86_400_000L)
-            daily.aiInfMs = (daily.aiInfMs + inferMs).coerceAtMost(86_400_000L)
-            val speedX100 = (audioMs * 100L) / inferMs
-            val idx = TelemetryBuckets.bucketIndex(speedX100, TelemetryBuckets.AI_SPEED_X100)
-            if (daily.aiHSpd[idx] < MAX_COUNTER) daily.aiHSpd[idx]++
+        if (outcome == AiOutcome.OK && (backend == TelemetryAiBackend.DML || backend == TelemetryAiBackend.CPU)) {
+            val bucket = daily.aiByBe.getOrPut(backend.key) { AiBackendStats() }
+            if (bucket.ok < MAX_COUNTER) bucket.ok++
+            if (audioMs > 0L && inferMs > 0L) {
+                bucket.audMs = (bucket.audMs + audioMs).coerceAtMost(86_400_000L)
+                bucket.infMs = (bucket.infMs + inferMs).coerceAtMost(86_400_000L)
+                val speedX100 = (audioMs * 100L) / inferMs
+                val idx = TelemetryBuckets.bucketIndex(speedX100, TelemetryBuckets.AI_SPEED_X100)
+                if (bucket.hSpd[idx] < MAX_COUNTER) bucket.hSpd[idx]++
+            }
         }
     }
 

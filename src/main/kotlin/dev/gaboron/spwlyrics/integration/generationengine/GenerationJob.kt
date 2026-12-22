@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.integration.generationengine
 
+import dev.gaboron.spwlyrics.telemetry.TelemetryAiBackend
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -10,7 +11,26 @@ internal class GenerationJob(
     val reportDevice: (String) -> Unit = {},
 ) {
     @Volatile private var cancelled = false
+    @Volatile var lastBackend: TelemetryAiBackend = TelemetryAiBackend.UNKNOWN
+        private set
+    @Volatile private var usedDml = false
+    @Volatile private var usedCpu = false
     private val stop = AtomicReference<(() -> Unit)?>(null)
+
+    fun noteBackend(backend: TelemetryAiBackend) {
+        lastBackend = backend
+        when (backend) {
+            TelemetryAiBackend.DML -> usedDml = true
+            TelemetryAiBackend.CPU -> usedCpu = true
+            TelemetryAiBackend.UNKNOWN -> Unit
+        }
+    }
+
+    fun effectiveBackend(): TelemetryAiBackend = when {
+        usedCpu -> TelemetryAiBackend.CPU
+        usedDml -> TelemetryAiBackend.DML
+        else -> TelemetryAiBackend.UNKNOWN
+    }
 
     fun cancel() {
         cancelled = true
