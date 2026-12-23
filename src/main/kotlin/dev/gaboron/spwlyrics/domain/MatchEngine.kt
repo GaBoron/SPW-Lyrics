@@ -121,17 +121,11 @@ object MatchEngine {
         if (query.title.isBlank() || (query.artists.isEmpty() && query.album.isBlank())) {
             return MatchDecision(null, emptyList(), false)
         }
-        val ranked = candidates.map { score(query, it) }
-            .sortedWith(
-                compareByDescending<CandidateScore> { it.sameRecording }
-                    .thenByDescending { it.score }
-                    .thenBy { it.candidate.remoteId },
-            )
-        val best = ranked.firstOrNull() ?: return MatchDecision(null, ranked, false)
-        if (!accepts(best)) return MatchDecision(null, ranked, false)
-        val second = ranked.drop(1).firstOrNull {
-            accepts(it) && !sameMetadata(best.candidate, it.candidate)
-        }
+        val (eligibleRaw, rejectedRaw) = candidates.map { score(query, it) }.partition(accepts)
+        val eligible = eligibleRaw.sortedWith(CANDIDATE_COMPARATOR)
+        val ranked = eligible + rejectedRaw.sortedWith(CANDIDATE_COMPARATOR)
+        val best = eligible.firstOrNull() ?: return MatchDecision(null, ranked, false)
+        val second = eligible.drop(1).firstOrNull { !sameMetadata(best.candidate, it.candidate) }
         val ambiguous = second != null && !best.sameRecording && best.score - second.score < MIN_GAP
         return MatchDecision(if (ambiguous) null else best, ranked, ambiguous)
     }
@@ -216,4 +210,7 @@ object MatchEngine {
     }
 
     private const val SAME_RECORDING_DURATION_TOLERANCE_MS = 3_000
+    private val CANDIDATE_COMPARATOR = compareByDescending<CandidateScore> { it.sameRecording }
+        .thenByDescending { it.score }
+        .thenBy { it.candidate.remoteId }
 }

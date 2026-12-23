@@ -107,6 +107,34 @@ internal object LyricsRankingChecks {
         )
         val borderlineScore = MatchEngine.score(borderlineQuery, borderlineAmll)
         check(PreferredSourceMatchPolicy.accepts(borderlineScore) == borderlineScore.passesAutomaticGate)
+
+        // Rejected same-recording candidates (version or duration conflict) must never block valid ones.
+        val badSameRecordingLive = localizedIsrc.copy(remoteId = "bad-live", title = "Nightfall (Live)")
+        val badSameRecordingDuration = localizedIsrc.copy(remoteId = "bad-dur", durationMs = 212_000L)
+        val validFallback = base.copy(remoteId = "valid-meta", externalIds = emptyMap())
+        val decisionAfterLive = MatchEngine.decide(
+            query,
+            listOf(badSameRecordingLive, validFallback),
+            PreferredSourceMatchPolicy::accepts,
+        )
+        check(decisionAfterLive.winner?.candidate?.remoteId == "valid-meta")
+        check(decisionAfterLive.ranked.first().candidate.remoteId == "valid-meta")
+        check(!decisionAfterLive.ambiguous)
+
+        val decisionAfterDuration = MatchEngine.decide(
+            query,
+            listOf(badSameRecordingDuration, validFallback),
+            PreferredSourceMatchPolicy::accepts,
+        )
+        check(decisionAfterDuration.winner?.candidate?.remoteId == "valid-meta")
+        check(decisionAfterDuration.ranked.first().candidate.remoteId == "valid-meta")
+
+        val allRejected = MatchEngine.decide(
+            query,
+            listOf(badSameRecordingLive, badSameRecordingDuration),
+            PreferredSourceMatchPolicy::accepts,
+        )
+        check(allRejected.winner == null)
     }
 
     private fun qualityRankingOverridesSourcePriority() {
