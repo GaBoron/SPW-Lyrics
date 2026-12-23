@@ -12,6 +12,7 @@ import dev.gaboron.spwlyrics.domain.LyricsPlaybackContent
 import dev.gaboron.spwlyrics.domain.LyricsQuality
 import dev.gaboron.spwlyrics.domain.LyricsQualityRanking
 import dev.gaboron.spwlyrics.domain.LyricsSource
+import dev.gaboron.spwlyrics.domain.ProviderSearchPhase
 import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.integration.manualui.ManualSearchController
@@ -22,12 +23,15 @@ import dev.gaboron.spwlyrics.provider.LunaBeatRecord
 import dev.gaboron.spwlyrics.provider.LunaBeatSearchIndex
 import dev.gaboron.spwlyrics.provider.PetitLyricsProvider
 import dev.gaboron.spwlyrics.provider.ProviderHttp
+import dev.gaboron.spwlyrics.provider.ProviderHttpStatusException
 import dev.gaboron.spwlyrics.provider.UnisonProvider
 import java.util.Base64
+import java.util.concurrent.TimeUnit
 
 internal object ExtendedProvidersChecks {
     fun run() {
         lyricsfileWordSyncAndRanking()
+        lrclibRateLimitAndRetryAfterBackoff()
         kuwoLrcxDecodingAndSearchJson()
         petitLyricsXmlAndMhdrobjtGuard()
         lunaBeatIndexMatching()
@@ -107,6 +111,74 @@ internal object ExtendedProvidersChecks {
             LrclibProvider(fakeHttp).fetch(LyricsCandidate(LyricsSource.LRCLIB, "42", "Test Song", listOf("Tester"))),
         )
         check(fetched.quality == LyricsQuality.KARAOKE_SYNCED)
+    }
+
+    private fun lrclibRateLimitAndRetryAfterBackoff() {
+        var clockNanos = 0L
+        val sleeps = mutableListOf<Long>()
+        var attempts = 0
+        val statuses = mutableListOf<ProviderSearchStatus>()
+        val retryHttp = object : ProviderHttp {
+            override fun get(url: String, headers: Map<String, String>): String {
+                attempts++
+                return when (attempts) {
+                    1 -> throw ProviderHttpStatusException(429, retryAfterMillis = 1_500L)
+                    2 -> throw ProviderHttpStatusException(429, retryAfterMillis = null)
+                    else -> """[{"id":7,"trackName":"Calm","artistName":"Artist","albumName":"Al","duration":180.0,"hasWordSync":true,"hasSyncedLyrics":true}]"""
+                }
+            }
+            override fun postJson(url: String, body: String, headers: Map<String, String>) = ""
+            override fun postForm(url: String, values: Map<String, String>, headers: Map<String, String>) = ""
+        }
+        val provider = LrclibProvider(
+            retryHttp,
+            minIntervalMillis = 300L,
+            maxAttempts = 3,
+            retryBudgetMillis = 6_000L,
+            nowNanos = { clockNanos },
+            sleepMillis = { ms ->
+                sleeps += ms
+                clockNanos += TimeUnit.MILLISECONDS.toNanos(ms)
+            },
+        )
+        val first = provider.searchManual(TrackQuery("Calm", listOf("Artist"), "Al"), "Calm Artist", 5) {
+            statuses += it
+        }
+        check(first.size == 1 && first.single().remoteId == "7")
+        check(attempts == 3)
+        // First retry honors Retry-After=1500ms; second retry uses exponential fallback (2000ms).
+        check(sleeps == listOf(1_500L, 2_000L)) { "Unexpected backoff sleeps: $sleeps" }
+        check(statuses.count { it.phase == ProviderSearchPhase.SEARCHING } == 2)
+        check(statuses.last().phase == ProviderSearchPhase.AVAILABLE)
+
+        // Repeated identical search hits cache without issuing another network request.
+        val cached = provider.search(TrackQuery("Calm", listOf("Artist"), "Al"), "calm artist", 5)
+        check(cached.size == 1 && attempts == 3)
+
+        // Long Retry-After cooldown fails fast on follow-up requests without hitting the server again.
+        var cooldownCalls = 0
+        var cooldownClock = 0L
+        val cooldownHttp = object : ProviderHttp {
+            override fun get(url: String, headers: Map<String, String>): String {
+                cooldownCalls++
+                throw ProviderHttpStatusException(429, retryAfterMillis = 60_000L)
+            }
+            override fun postJson(url: String, body: String, headers: Map<String, String>) = ""
+            override fun postForm(url: String, values: Map<String, String>, headers: Map<String, String>) = ""
+        }
+        val cooldownProvider = LrclibProvider(
+            cooldownHttp,
+            retryBudgetMillis = 6_000L,
+            nowNanos = { cooldownClock },
+            sleepMillis = { error("Should not sleep through a 60s Retry-After cooldown") },
+        )
+        val firstFail = runCatching { cooldownProvider.search(TrackQuery("One", listOf("A"), ""), "One", 5) }.exceptionOrNull()
+        check(firstFail is ProviderHttpStatusException && firstFail.statusCode == 429 && cooldownCalls == 1)
+        cooldownClock += TimeUnit.SECONDS.toNanos(5)
+        val secondFail = runCatching { cooldownProvider.search(TrackQuery("Two", listOf("B"), ""), "Two", 5) }.exceptionOrNull()
+        check(secondFail is ProviderHttpStatusException && secondFail.statusCode == 429 && cooldownCalls == 1) {
+            "Expected active cooldown to block follow-up request without calling server again"
+        }
     }
 
     private fun kuwoLrcxDecodingAndSearchJson() {
