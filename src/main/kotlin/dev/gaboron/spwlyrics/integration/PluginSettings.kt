@@ -94,7 +94,7 @@ class PluginSettings(
 
     private fun readSelection(config: ConfigHelper): LyricsPreferences {
         val enabled = LyricsSource.entries
-            .filter { it != LyricsSource.LOCAL && config.get(sourceEnabledKey(it), true) }
+            .filter { it != LyricsSource.LOCAL && config.get(sourceEnabledKey(it), LyricsPreferences.isDefaultEnabled(it)) }
             .toCollection(linkedSetOf())
         return LyricsPreferences(enabledSources = enabled)
     }

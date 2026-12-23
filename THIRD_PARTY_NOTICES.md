@@ -48,7 +48,11 @@ Jaudiotagger 以未经修改的独立 JAR 发行。可获取 [v3.0.1 源码和�
 | 来源 | 用途 |
 | --- | --- |
 | [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db#共享协议) | 歌词索引和逐词 TTML。上游以 CC0 1.0 分享提交者自行编写的部分，外来数据沿用原提供方的共享协议。 |
-| QQ 音乐、汽水音乐、酷狗音乐、网易云音乐 | 曲目搜索、歌词和可用的元数据及封面。 |
+| [LunaBeat TTML 歌词站](https://github.com/2755337087/ttml-hub) | 逐字 TTML 歌词索引与 SHA-256 校验下载。 |
+| [Unison](https://github.com/better-lyrics/unison) | 众包逐字 TTML 歌词。播放时在播放器菜单提供 `Lyrics from Unison` 与提交者链接。 |
+| [LRCLIB](https://lrclib.net/) | 开放歌词库，支持 Lyricsfile 1.0 逐字歌词、逐行 LRC 与纯文本歌词。 |
+| QQ 音乐、汽水音乐、酷狗音乐、网易云音乐、酷我音乐 | 曲目搜索、歌词和可用的元数据及封面。 |
+| [PetitLyrics](https://petitlyrics.com/) | 公开接口查询歌词；仅解析开放 XML 与纯文本歌词，不解密受保护的二进制容器。 |
 | [lrc.red](https://lrc.red/api) | Apple Music / lrc.red 来源优先搜索的 ISRC 歌词目录。插件标识请求客户端，并在播放该来源歌词时于播放器菜单提供来源链接。 |
 | [iTunes Search API](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/) 与 [Paxsenix](https://lyrics.paxsenix.org/) | Apple Music / lrc.red 来源的备用曲目搜索和 TTML 获取。 |
 | [LrcShare](https://api.lrcshare.com/docs/) | 歌词目录、搜索和下载。 |

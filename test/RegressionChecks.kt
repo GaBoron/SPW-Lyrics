@@ -20,6 +20,7 @@ object RegressionChecks {
         TelemetryChecks.run()
         externalRecording()
         LyricsRankingChecks.run()
+        ExtendedProvidersChecks.run()
         replacementPolicy()
         backgroundRetry()
         concurrentCallbacks()

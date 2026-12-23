@@ -63,11 +63,18 @@
           "default_value": true
         },
         {
-          "key": "source_enabled_soda",
+          "key": "source_enabled_lrclib",
           "type": "switch",
-          "title": "汽水音乐",
-          "summary": "启用汽水音乐歌词来源。",
-          "default_value": true
+          "title": "LRCLIB",
+          "summary": "启用 LRCLIB 歌词来源，支持逐字 Lyricsfile 与逐行 LRC。",
+          "default_value": false
+        },
+        {
+          "key": "source_enabled_lunabeat",
+          "type": "switch",
+          "title": "LunaBeat",
+          "summary": "启用 LunaBeat TTML 歌词目录。",
+          "default_value": false
         },
         {
           "key": "source_enabled_kugou",
@@ -77,6 +84,13 @@
           "default_value": true
         },
         {
+          "key": "source_enabled_unison",
+          "type": "switch",
+          "title": "Unison",
+          "summary": "启用 Unison 众包 TTML 歌词来源。",
+          "default_value": false
+        },
+        {
           "key": "source_enabled_netease",
           "type": "switch",
           "title": "网易云音乐",
@@ -84,18 +98,39 @@
           "default_value": true
         },
         {
+          "key": "source_enabled_soda",
+          "type": "switch",
+          "title": "汽水音乐",
+          "summary": "启用汽水音乐歌词来源。",
+          "default_value": false
+        },
+        {
+          "key": "source_enabled_kuwo",
+          "type": "switch",
+          "title": "酷我音乐",
+          "summary": "启用酷我音乐歌词来源，支持逐字 LRCX 与逐行歌词。",
+          "default_value": false
+        },
+        {
           "key": "source_enabled_apple",
           "type": "switch",
           "title": "Apple Music / lrc.red",
           "summary": "启用 Apple Music 与 lrc.red 歌词目录。",
-          "default_value": true
+          "default_value": false
+        },
+        {
+          "key": "source_enabled_petitlyrics",
+          "type": "switch",
+          "title": "PetitLyrics",
+          "summary": "启用 PetitLyrics 歌词来源。",
+          "default_value": false
         },
         {
           "key": "source_enabled_lrcshare",
           "type": "switch",
           "title": "LrcShare",
           "summary": "启用 LrcShare 歌词来源。",
-          "default_value": true
+          "default_value": false
         },
         {
           "key": "source_enabled_musicbrainz",

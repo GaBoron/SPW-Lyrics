@@ -18,7 +18,14 @@ data class LyricsPreferences(
     fun isEnabled(source: LyricsSource): Boolean = source != LyricsSource.LOCAL && source in enabledSources
 
     companion object {
-        val DEFAULT_ENABLED_SOURCES: Set<LyricsSource> =
-            LyricsSource.entries.filterTo(linkedSetOf()) { it != LyricsSource.LOCAL }
+        val DEFAULT_ENABLED_SOURCES: Set<LyricsSource> = linkedSetOf(
+            LyricsSource.AMLL,
+            LyricsSource.QQ,
+            LyricsSource.KUGOU,
+            LyricsSource.NETEASE,
+            LyricsSource.MUSICBRAINZ,
+        )
+
+        fun isDefaultEnabled(source: LyricsSource): Boolean = source in DEFAULT_ENABLED_SOURCES
     }
 }

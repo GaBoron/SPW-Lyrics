@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.integration.workspace
 
+import dev.gaboron.spwlyrics.codec.LyricsAttributionLink
 import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import androidx.compose.runtime.*
 import dev.gaboron.spwlyrics.domain.LyricsDocument
@@ -15,7 +16,7 @@ import java.net.URI
 internal class LyricsWorkspace(private val createSession: () -> LyricsWorkspaceSession,
     private val onFailure: (String) -> Unit,
     val generation: GenerationController,
-    val currentLyricsSourceUrl: () -> String?,
+    val currentLyricsAttributionLinks: () -> List<LyricsAttributionLink>,
 ) : AutoCloseable {
     var session by mutableStateOf<LyricsWorkspaceSession?>(null)
         private set

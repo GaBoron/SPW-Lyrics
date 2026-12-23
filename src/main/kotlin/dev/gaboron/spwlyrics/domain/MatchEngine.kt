@@ -166,6 +166,7 @@ object MatchEngine {
         LyricsSource.NETEASE -> setOf("ncmmusicid", "neteaseid")
         LyricsSource.QQ -> setOf("qqmusicid", "qqmusicmid")
         LyricsSource.KUGOU -> setOf("kugouhash")
+        LyricsSource.KUWO -> setOf("kuwoid")
         LyricsSource.APPLE -> setOf("applemusicid")
         else -> emptySet()
     }

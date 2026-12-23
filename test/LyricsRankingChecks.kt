@@ -260,6 +260,49 @@ internal object LyricsRankingChecks {
 
         check(LyricsQualityRanking.compare(rank(karaokeDoc(LyricsSource.AMLL)), rank(karaokeDoc(LyricsSource.QQ))) < 0)
         check(LyricsQualityRanking.compare(rank(karaokeDoc(LyricsSource.QQ)), rank(karaokeDoc(LyricsSource.NETEASE))) < 0)
+
+        val expectedDisplayOrder = listOf(
+            LyricsSource.AMLL,
+            LyricsSource.QQ,
+            LyricsSource.LRCLIB,
+            LyricsSource.LUNABEAT,
+            LyricsSource.KUGOU,
+            LyricsSource.UNISON,
+            LyricsSource.NETEASE,
+            LyricsSource.SODA,
+            LyricsSource.KUWO,
+            LyricsSource.APPLE,
+            LyricsSource.PETITLYRICS,
+            LyricsSource.LRCSHARE,
+        )
+        check(LyricsSource.entries.filter { it.hasLyrics && it != LyricsSource.LOCAL } == expectedDisplayOrder) {
+            "Unexpected lyric source display order: ${LyricsSource.entries.filter { it.hasLyrics && it != LyricsSource.LOCAL }}"
+        }
+
+        val expectedTieBreakOrder = listOf(
+            LyricsSource.AMLL,
+            LyricsSource.LUNABEAT,
+            LyricsSource.UNISON,
+            LyricsSource.APPLE,
+            LyricsSource.QQ,
+            LyricsSource.SODA,
+            LyricsSource.KUGOU,
+            LyricsSource.NETEASE,
+            LyricsSource.KUWO,
+            LyricsSource.PETITLYRICS,
+            LyricsSource.LRCLIB,
+            LyricsSource.LRCSHARE,
+        )
+        expectedTieBreakOrder.zipWithNext().forEach { (higher, lower) ->
+            check(LyricsQualityRanking.compare(rank(karaokeDoc(higher)), rank(karaokeDoc(lower))) < 0) {
+                "Expected $higher to beat $lower on equal quality and confidence"
+            }
+        }
+
+        // Complete word-synced LRCLIB lyrics beat line-synced lyrics from higher tie-break sources.
+        check(LyricsQualityRanking.compare(rank(karaokeDoc(LyricsSource.LRCLIB)), rank(lineDoc(LyricsSource.AMLL))) < 0)
+        check(LyricsQualityRanking.compare(rank(karaokeDoc(LyricsSource.LRCLIB)), rank(lineDoc(LyricsSource.LUNABEAT))) < 0)
+        check(LyricsQualityRanking.compare(rank(karaokeDoc(LyricsSource.LRCLIB)), rank(lineDoc(LyricsSource.QQ))) < 0)
     }
 
     private fun progressiveDispatchAndEarlyCancellation() {
@@ -368,12 +411,26 @@ internal object LyricsRankingChecks {
         }
         PluginSettings(config).use { settings ->
             val prefs = settings.lyricsPreferences()
+            val expectedDefaultLyrics = setOf(
+                LyricsSource.AMLL,
+                LyricsSource.QQ,
+                LyricsSource.KUGOU,
+                LyricsSource.NETEASE,
+            )
+            check(prefs.enabledSources.filter { it.hasLyrics }.toSet() == expectedDefaultLyrics) {
+                "Expected default enabled lyric sources to be AMLL/QQ/KUGOU/NETEASE, got ${prefs.enabledSources}"
+            }
+            check(prefs.isEnabled(LyricsSource.MUSICBRAINZ))
             check(!prefs.isEnabled(LyricsSource.LRCSHARE))
             check(!prefs.isEnabled(LyricsSource.SODA))
-            check(prefs.isEnabled(LyricsSource.AMLL))
-            check(prefs.isEnabled(LyricsSource.QQ))
+            check(!prefs.isEnabled(LyricsSource.LRCLIB))
+            check(!prefs.isEnabled(LyricsSource.LUNABEAT))
+            check(!prefs.isEnabled(LyricsSource.UNISON))
+            check(!prefs.isEnabled(LyricsSource.KUWO))
+            check(!prefs.isEnabled(LyricsSource.APPLE))
+            check(!prefs.isEnabled(LyricsSource.PETITLYRICS))
             check(prefs.sources.take(4) == listOf(LyricsSource.AMLL, LyricsSource.QQ, LyricsSource.KUGOU, LyricsSource.NETEASE))
-            check(prefs.key != LyricsPreferences().key)
+            check(prefs.key != LyricsPreferences(enabledSources = LyricsSource.entries.toSet() - LyricsSource.LOCAL).key)
         }
 
         // Disabled sources are excluded from automatic search and all-source manual search,

@@ -37,6 +37,8 @@ internal fun parseRetryAfterMillis(
 
 interface ProviderHttp {
     fun get(url: String, headers: Map<String, String> = emptyMap()): String
+    fun getBytes(url: String, headers: Map<String, String> = emptyMap()): ByteArray =
+        get(url, headers).toByteArray(StandardCharsets.ISO_8859_1)
     fun postJson(url: String, body: String, headers: Map<String, String> = emptyMap()): String
     fun postForm(url: String, values: Map<String, String>, headers: Map<String, String> = emptyMap()): String
 }
@@ -56,6 +58,42 @@ class ProviderHttpClient(
         runCatching { directHttpsFallback.get(url, headers) }.getOrElse { fallbackFailure ->
             failure.addSuppressed(fallbackFailure)
             throw failure
+        }
+    }
+
+    override fun getBytes(url: String, headers: Map<String, String>): ByteArray {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("Provider request cancelled")
+        val started = System.nanoTime()
+        val connection = URI.create(url).toURL().openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = connectTimeoutMs
+            connection.readTimeout = readTimeoutMs
+            connection.instanceFollowRedirects = true
+            connection.useCaches = false
+            connection.setRequestProperty("User-Agent", USER_AGENT)
+            headers.forEach(connection::setRequestProperty)
+            val status = connection.responseCode
+            PluginLog.debug { "HTTP GET(bytes) 状态=$status 响应头耗时=${(System.nanoTime() - started) / 1_000_000}ms" }
+            if (status !in 200..299) {
+                throw ProviderHttpStatusException(
+                    statusCode = status,
+                    retryAfterMillis = parseRetryAfterMillis(connection.getHeaderField("Retry-After")),
+                )
+            }
+            val rawStream = connection.inputStream
+            val stream = if (connection.contentEncoding.equals("gzip", ignoreCase = true)) {
+                GZIPInputStream(rawStream)
+            } else {
+                rawStream
+            }
+            return stream.use { it.readBytes() }
+        } catch (failure: Exception) {
+            PluginLog.taskFailure("HTTP GET(bytes) 请求失败", failure)
+            throw failure
+        } finally {
+            connection.errorStream?.close()
+            connection.disconnect()
         }
     }
 

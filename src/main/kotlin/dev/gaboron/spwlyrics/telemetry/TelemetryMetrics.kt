@@ -67,10 +67,15 @@ internal object TelemetryFeature {
 internal enum class TelemetrySearchSource(val key: String) {
     AMLL("amll"),
     QQ("qq"),
-    SODA("soda"),
+    LRCLIB("lrclib"),
+    LUNABEAT("lunabeat"),
     KUGOU("kugou"),
+    UNISON("unison"),
     NETEASE("netease"),
+    SODA("soda"),
+    KUWO("kuwo"),
     APPLE("apple"),
+    PETITLYRICS("petitlyrics"),
     LRCSHARE("lrcshare"),
     MUSICBRAINZ("musicbrainz");
 
@@ -78,10 +83,15 @@ internal enum class TelemetrySearchSource(val key: String) {
         fun from(source: LyricsSource): TelemetrySearchSource? = when (source) {
             LyricsSource.AMLL -> AMLL
             LyricsSource.QQ -> QQ
-            LyricsSource.SODA -> SODA
+            LyricsSource.LRCLIB -> LRCLIB
+            LyricsSource.LUNABEAT -> LUNABEAT
             LyricsSource.KUGOU -> KUGOU
+            LyricsSource.UNISON -> UNISON
             LyricsSource.NETEASE -> NETEASE
+            LyricsSource.SODA -> SODA
+            LyricsSource.KUWO -> KUWO
             LyricsSource.APPLE -> APPLE
+            LyricsSource.PETITLYRICS -> PETITLYRICS
             LyricsSource.LRCSHARE -> LRCSHARE
             LyricsSource.MUSICBRAINZ -> MUSICBRAINZ
             LyricsSource.LOCAL -> null

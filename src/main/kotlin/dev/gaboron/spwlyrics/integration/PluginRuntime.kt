@@ -16,7 +16,7 @@ import dev.gaboron.spwlyrics.application.LyricsStartupRecovery
 import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.codec.TtmlCodec
 import dev.gaboron.spwlyrics.codec.MetadataTimedLyricsReader
-import dev.gaboron.spwlyrics.codec.lrcRedSourceUrl
+import dev.gaboron.spwlyrics.codec.sourceAttributionLinks
 import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
@@ -27,11 +27,16 @@ import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
 import dev.gaboron.spwlyrics.provider.AmllProvider
 import dev.gaboron.spwlyrics.provider.KugouMusicProvider
+import dev.gaboron.spwlyrics.provider.KuwoMusicProvider
 import dev.gaboron.spwlyrics.provider.LocalLyricsProvider
+import dev.gaboron.spwlyrics.provider.LrclibProvider
+import dev.gaboron.spwlyrics.provider.LunaBeatProvider
 import dev.gaboron.spwlyrics.provider.NeteaseMusicProvider
+import dev.gaboron.spwlyrics.provider.PetitLyricsProvider
 import dev.gaboron.spwlyrics.provider.ProviderHttpClient
 import dev.gaboron.spwlyrics.provider.QqMusicProvider
 import dev.gaboron.spwlyrics.provider.SodaMusicProvider
+import dev.gaboron.spwlyrics.provider.UnisonProvider
 import dev.gaboron.spwlyrics.provider.AppleMusicProvider
 import dev.gaboron.spwlyrics.provider.LrcShareProvider
 import dev.gaboron.spwlyrics.provider.MusicBrainzProvider
@@ -220,10 +225,21 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                     )
                 },
                 performance.measure(Operation.QQ) { QqMusicProvider(http) },
+                performance.measure(Operation.LRCLIB) { LrclibProvider(http, pluginVersion) },
+                performance.measure(Operation.LUNABEAT) {
+                    LunaBeatProvider(
+                        cacheDirectory.resolve("LunaBeat 索引"),
+                        ProviderHttpClient(requestTimeout = Duration.ofSeconds(6)),
+                        indexHttp = ProviderHttpClient(connectTimeout = Duration.ofSeconds(5), requestTimeout = Duration.ofSeconds(30)),
+                    )
+                },
                 performance.measure(Operation.KUGOU) { KugouMusicProvider(http) },
+                performance.measure(Operation.UNISON) { UnisonProvider(http) },
                 performance.measure(Operation.NETEASE) { NeteaseMusicProvider(http) },
                 performance.measure(Operation.SODA) { SodaMusicProvider(http) },
+                performance.measure(Operation.KUWO) { KuwoMusicProvider(http) },
                 performance.measure(Operation.APPLE) { AppleMusicProvider(http) },
+                performance.measure(Operation.PETITLYRICS) { PetitLyricsProvider(http) },
                 performance.measure(Operation.LRCSHARE) {
                     LrcShareProvider(
                         ProviderHttpClient(connectTimeout = Duration.ofSeconds(5), requestTimeout = Duration.ofSeconds(12)),
@@ -382,8 +398,10 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             LyricsWorkspace({ LyricsWorkspaceSession(manualOperations, metadataOperations, tutorialPreferences, batch, describeBatchFailure,
                 timingTransport, calibration, SpwTimingAudioDecoder(ffmpeg, performance), uiState, generation) }, ::toastWarning, generation) {
                 val selected = output.currentSelection()
-                selected?.document?.lrcRedSourceUrl()?.takeIf {
-                    !closed && runCatching { isCurrentPlaybackOutput(selected.query) }.getOrDefault(false)
+                if (selected != null && !closed && runCatching { isCurrentPlaybackOutput(selected.query) }.getOrDefault(false)) {
+                    selected.document?.sourceAttributionLinks().orEmpty()
+                } else {
+                    emptyList()
                 }
             }
         }
