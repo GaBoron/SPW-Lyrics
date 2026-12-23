@@ -222,6 +222,87 @@ internal object LyricsRankingChecks {
         check(!LyricsQualityRanking.profile(truncated, duration).bodyComplete)
         check(LyricsQualityRanking.compare(rank(healthy), rank(truncated)) < 0)
 
+        // Four-minute song: full line-synced beats truncated (~1 min) or severely broken karaoke.
+        val fourMin = 240_000L
+        fun rankFourMin(doc: LyricsDocument) = RankedLyric(LyricsQualityRanking.profile(doc, fourMin), 0.90, false, doc.source)
+        val truncatedOneMinKaraoke = LyricsDocument(
+            LyricsSource.AMLL,
+            LyricsFormat.TTML,
+            (0 until 6).map { i ->
+                val start = 5_000L + i * 10_000L
+                wordLine(i, start, start + 8_000L, "前两段逐字歌词第${i}行")
+            },
+        )
+        val fullLineSynced = LyricsDocument(
+            LyricsSource.QQ,
+            LyricsFormat.LRC,
+            (0 until 12).map { i ->
+                val start = 5_000L + i * 19_000L
+                LyricLine(start, start + 15_000L, "整首逐行歌词第${i}行")
+            },
+        )
+        check(!LyricsQualityRanking.profile(truncatedOneMinKaraoke, fourMin).bodyComplete)
+        check(LyricsQualityRanking.profile(fullLineSynced, fourMin).bodyComplete)
+        check(LyricsQualityRanking.compare(rankFourMin(fullLineSynced), rankFourMin(truncatedOneMinKaraoke)) < 0)
+
+        val brokenKaraoke = fullLineSynced.copy(
+            source = LyricsSource.AMLL,
+            lines = fullLineSynced.lines.mapIndexed { i, line ->
+                val s = if (i == 0) -1_000L else line.startMs!!
+                val e = line.endMs!!
+                wordLine(i, s, e, line.text)
+            },
+        )
+        check(!LyricsQualityRanking.profile(brokenKaraoke, fourMin).timelineHealthy)
+        check(LyricsQualityRanking.compare(rankFourMin(fullLineSynced), rankFourMin(brokenKaraoke)) < 0)
+
+        // Normal long intro (90s) + long outro (70s) with 80s vocal span (33.3%) remains complete.
+        val longIntroOutroLines = (0 until 8).map { i ->
+            val start = 90_000L + i * 10_000L
+            wordLine(i, start, start + 9_000L, "长前奏尾奏歌词第${i}行")
+        }
+        val longIntroOutroKaraoke = LyricsDocument(LyricsSource.QQ, LyricsFormat.LRC, longIntroOutroLines)
+        val longIntroOutroLine = LyricsDocument(
+            LyricsSource.AMLL,
+            LyricsFormat.LRC,
+            longIntroOutroLines.map { it.copy(words = emptyList()) },
+        )
+        check(LyricsQualityRanking.profile(longIntroOutroKaraoke, fourMin).bodyComplete)
+        check(LyricsQualityRanking.compare(rankFourMin(longIntroOutroKaraoke), rankFourMin(longIntroOutroLine)) < 0)
+
+        // Normal long instrumental interlude (2-min gap) remains complete and span-healthy.
+        val interludeLines = (0 until 4).map { i ->
+            val start = 15_000L + i * 8_000L
+            wordLine(i, start, start + 7_000L, "间奏前歌词第${i}行")
+        } + (0 until 4).map { i ->
+            val start = 170_000L + i * 12_000L
+            wordLine(i + 4, start, start + 10_000L, "间奏后歌词第${i}行")
+        }
+        val interludeKaraoke = LyricsDocument(LyricsSource.QQ, LyricsFormat.LRC, interludeLines)
+        val interludeLine = LyricsDocument(
+            LyricsSource.AMLL,
+            LyricsFormat.LRC,
+            interludeLines.map { it.copy(words = emptyList()) },
+        )
+        val interludeProfile = LyricsQualityRanking.profile(interludeKaraoke, fourMin)
+        check(interludeProfile.bodyComplete && interludeProfile.spanHealthy)
+        check(LyricsQualityRanking.compare(rankFourMin(interludeKaraoke), rankFourMin(interludeLine)) < 0)
+
+        // When both candidates share an ultra-short span (<30%), karaoke still beats line-synced.
+        val ultraIntroKaraoke = LyricsDocument(
+            LyricsSource.QQ,
+            LyricsFormat.LRC,
+            (0 until 6).map { i ->
+                val start = 150_000L + i * 8_000L
+                wordLine(i, start, start + 7_000L, "超长前奏歌词第${i}行")
+            },
+        )
+        val ultraIntroLine = ultraIntroKaraoke.copy(
+            source = LyricsSource.AMLL,
+            lines = ultraIntroKaraoke.lines.map { it.copy(words = emptyList()) },
+        )
+        check(LyricsQualityRanking.compare(rankFourMin(ultraIntroKaraoke), rankFourMin(ultraIntroLine)) < 0)
+
         // Collapsed zero-duration karaoke words are treated as unhealthy timing.
         val degenerate = healthy.copy(
             source = LyricsSource.AMLL,

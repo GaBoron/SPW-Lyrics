@@ -264,9 +264,10 @@ object LyricsQualityRanking {
     /** Returns negative if [left] is better than [right]. */
     fun compareQuality(left: LyricsQualityProfile, right: LyricsQualityProfile): Int {
         compareValues(right.hasRealLyrics, left.hasRealLyrics).takeIf { it != 0 }?.let { return it }
-        compareValues(right.quality.rank, left.quality.rank).takeIf { it != 0 }?.let { return it }
+        // Gate out severely broken timelines and clearly truncated bodies before comparing granularity.
         compareValues(right.timelineHealthy, left.timelineHealthy).takeIf { it != 0 }?.let { return it }
         compareValues(right.bodyComplete, left.bodyComplete).takeIf { it != 0 }?.let { return it }
+        compareValues(right.quality.rank, left.quality.rank).takeIf { it != 0 }?.let { return it }
         compareValues(right.timingCoverageBucket, left.timingCoverageBucket).takeIf { it != 0 }?.let { return it }
         compareValues(right.endTimingCoverageBucket, left.endTimingCoverageBucket).takeIf { it != 0 }?.let { return it }
         compareValues(left.anomalyBucket, right.anomalyBucket).takeIf { it != 0 }?.let { return it }
