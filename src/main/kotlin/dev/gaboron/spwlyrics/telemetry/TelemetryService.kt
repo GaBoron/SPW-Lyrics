@@ -117,7 +117,8 @@ internal class TelemetryService(
     private val worker = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "spw-lyrics-telemetry").apply { isDaemon = true }
     }
-    private val dialog by lazy { PrivacyDialog(::decide) }
+    @Volatile private var dialog: PrivacyDialog? = null
+    internal val hasDialog: Boolean get() = dialog != null
     private var state: TelemetryState? = null
     private var decision: Boolean? = null
     private var clearing = false
@@ -178,8 +179,10 @@ internal class TelemetryService(
         val enabled = decision == true && !revoked
         val policy = PrivacySettings.readPolicy()
         EventQueue.invokeLater {
-            if (!closed) runCatching { dialog.show(enabled, policy) }
-                .onFailure { reportFailure("无法显示隐私条款", it) }
+            if (!closed) runCatching {
+                val active = dialog ?: PrivacyDialog(::decide).also { dialog = it }
+                active.show(enabled, policy)
+            }.onFailure { reportFailure("无法显示隐私条款", it) }
         }
     }
 
@@ -327,7 +330,15 @@ internal class TelemetryService(
         closed = true
         metrics?.alive = false
         transport.cancel()
-        EventQueue.invokeLater { dialog.close() }
+        val active = dialog
+        dialog = null
+        if (active != null) {
+            if (EventQueue.isDispatchThread()) {
+                runCatching { active.close() }
+            } else {
+                EventQueue.invokeLater { runCatching { active.close() } }
+            }
+        }
         submit { maintain() }
         worker.shutdown()
     }

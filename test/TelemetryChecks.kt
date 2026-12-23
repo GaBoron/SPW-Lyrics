@@ -206,6 +206,7 @@ object TelemetryChecks {
                 check(Files.notExists(dir.resolve("telemetry").resolve("state.json")))
             } finally {
                 svc.close()
+                check(!svc.hasDialog) { "Closing TelemetryService must not lazily instantiate PrivacyDialog" }
             }
         } finally {
             dir.toFile().deleteRecursively()
