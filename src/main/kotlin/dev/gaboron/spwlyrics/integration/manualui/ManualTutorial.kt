@@ -17,7 +17,7 @@ internal enum class ManualTutorialStep(
 ) : TutorialStep {
     TRACK("先确认当前歌曲", "这里显示正在处理的歌曲。切歌后点“刷新歌曲”或按 F5，再确认歌名与歌手。\n\n教程展示的是虚拟歌曲《星光来信》，不会搜索网络、应用歌词或改变播放。结束后回到真实搜索页。", ManualTutorialTarget.TRACK),
     SEARCH("输入关键词再搜索", "点击搜索框，填写歌名、歌手或专辑，再点“搜索”或按 Enter。结果太少时可缩短关键词；Ctrl+F 可快速聚焦搜索框。", ManualTutorialTarget.SEARCH),
-    SOURCE("选择搜索来源", "点击来源菜单，可搜索全部来源或只查一个来源。默认的“全部来源”遵循插件配置里的来源列表。切换来源后点击“搜索”取得新结果。\n\n旁边的类型菜单直接筛选当前结果。", ManualTutorialTarget.SOURCE),
+    SOURCE("选择搜索来源", "点击来源菜单，可搜索全部来源或只查一个来源。默认的“全部来源”搜索插件设置中已启用的来源。切换来源后点击“搜索”取得新结果。\n\n旁边的类型菜单直接筛选当前结果。", ManualTutorialTarget.SOURCE),
     STATUS("查看来源状态", "这里显示本次检索各来源的状态。鼠标悬停可查看具体原因。个别来源失败或超时不会阻止其他来源返回结果；可再次搜索，或换一个来源。示例中的超时只是演示。", ManualTutorialTarget.STATUS),
     RESULTS("对照候选并选择", "先核对歌名、歌手、专辑、时长与录音版本，再点击候选预览。右上角“排序”可调整顺序，方向键也能切换候选。\n\n符合歌词类型的“当前应用”“自动搜索”结果会置顶。点击候选只改变预览。", ManualTutorialTarget.RESULTS),
     PREVIEW("先听歌曲，再核对预览", "这里显示所选候选的正文、翻译与音译，用来核对内容和版本。窄窗口点击“搜索结果 / 歌词预览”切换；读取失败时可再次点击候选重试。", ManualTutorialTarget.PREVIEW, true),

@@ -176,7 +176,7 @@ internal object ManualLyricsChecks {
 
     private fun automaticContentChangesReuseFullCache() {
         val cache = MemoryCache()
-        val preferences = LyricsPreferences(qualities = listOf(LyricsQuality.LINE_SYNCED), sources = listOf(source))
+        val preferences = LyricsPreferences(enabledSources = setOf(source))
         val resolver = LyricsResolver(emptyList(), preferences = { preferences })
         val row = LyricLine(startMs = 1_000L, endMs = 3_000L, text = "Original", translation = "Translation", romanization = "Romanized")
         val full = LyricsDocument(source, LyricsFormat.LRC, listOf(row, row.copy(startMs = 4_000L, endMs = 5_000L,

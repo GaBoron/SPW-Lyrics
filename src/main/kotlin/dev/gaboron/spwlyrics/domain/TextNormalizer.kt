@@ -6,7 +6,7 @@ import kotlin.math.max
 
 object TextNormalizer {
     private val versionRegex = Regex(
-        """(?i)(official\s*(video|audio|mv)|lyrics?\s*video|live|现场版?|remix|remaster(?:ed)?|acoustic|organic\s*version|cover|instrumental|inst\.?|off\s*vocal|karaoke|伴奏|纯音乐|翻唱|完整版|radio\s*edit|sped\s*up|slowed)""",
+        """(?i)(?:\bofficial\s*(?:video|audio|mv)\b|\blyrics?\s*video\b|\blive\b|现场版?|\bremix\b|\bremaster(?:ed)?\b|\bacoustic\b|\borganic\s*version\b|\bcover\b|\binstrumental\b|\binst\.?(?=\s|$|[\])）】])|\boff\s*vocal\b|\bkaraoke\b|纯?伴奏|和声伴奏|纯音乐|无人声|消音|翻唱|完整版|\bradio\s*edit\b|\bsped\s*up\b|\bslowed\b|\bdemo\b|\btv\s*(?:size|ver\.?)\b|\ba\s*cappella\b|\bacapella\b|清唱|\bunplugged\b|钢琴版|交响版|\bdj版?|\bpiano\s*ver(?:sion)?\b|\borchestral\b|加速版|慢放|变速|升调|降调|\breprise\b)""",
     )
     private val bracketRegex = Regex("""[\[【(（].*?[\]】)）]""")
     private val punctuationRegex = Regex("""[^\p{L}\p{N}]+""")
@@ -29,7 +29,25 @@ object TextNormalizer {
 
     fun versionTokens(value: String): Set<String> = versionRegex.findAll(
         Normalizer.normalize(value, Normalizer.Form.NFKC).lowercase(),
-    ).map { it.value.replace(Regex("\\s+"), " ") }.toSet()
+    ).map { canonicalVersionToken(it.value) }.toSet()
+
+    private fun canonicalVersionToken(raw: String): String {
+        val token = raw.replace(Regex("\\s+"), " ").trim().trimEnd('.')
+        return when (token) {
+            "live", "现场", "现场版" -> "live"
+            "cover", "翻唱" -> "cover"
+            "instrumental", "inst", "off vocal", "karaoke", "伴奏", "纯伴奏", "和声伴奏", "纯音乐", "无人声", "消音" -> "instrumental"
+            "remaster", "remastered" -> "remaster"
+            "a cappella", "acapella", "清唱" -> "acapella"
+            "piano ver", "piano version", "钢琴版" -> "piano"
+            "orchestral", "交响版" -> "orchestral"
+            "tv size", "tv ver" -> "tv_size"
+            "dj", "dj版" -> "dj"
+            "sped up", "加速版" -> "sped_up"
+            "slowed", "慢放" -> "slowed"
+            else -> token
+        }
+    }
 
     fun splitArtists(value: String): List<String> = value.split(artistSplitRegex)
         .map(String::trim)

@@ -137,7 +137,6 @@ object PluginRuntime {
     fun openCacheFolder() { session?.openCacheFolder() }
     fun exportLogs() { session?.exportLogs() }
     fun openSponsor() { session?.openSponsor() }
-    fun resetLyricsOrder() { session?.resetLyricsOrder() }
     fun resetTutorials() { session?.resetTutorials() }
 }
 
@@ -182,7 +181,6 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         return TelemetryFeature.enabled(
             policy = current.automaticReplacementPolicy(),
             content = current.defaultLyricsContent(),
-            preferences = current.lyricsPreferences(),
             aiSeparate = lyricGeneration?.options?.separate == true,
         )
     }
@@ -522,9 +520,6 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         runCatching(SponsorLink::open).onFailure {
             toastWarning("无法打开赞助页面，请手动访问：${SponsorLink.URL}")
         }
-    }
-    fun resetLyricsOrder() {
-        toastWarning(if (settings?.resetSelection() == true) "已恢复默认歌词排序。关闭并重新打开设置可查看默认顺序。" else "重置未完成，请重新打开设置后重试。")
     }
 
     fun resetTutorials() {

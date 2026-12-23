@@ -19,6 +19,7 @@ object RegressionChecks {
         PluginLogChecks.run()
         TelemetryChecks.run()
         externalRecording()
+        LyricsRankingChecks.run()
         replacementPolicy()
         backgroundRetry()
         concurrentCallbacks()

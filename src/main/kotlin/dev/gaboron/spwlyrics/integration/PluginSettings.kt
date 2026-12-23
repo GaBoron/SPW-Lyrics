@@ -4,15 +4,17 @@ import com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi
 import com.xuncorp.spw.workshop.api.config.ConfigHelper
 import com.xuncorp.spw.workshop.api.config.ConfigManager
 import dev.gaboron.spwlyrics.application.AutomaticReplacementPolicy
-import dev.gaboron.spwlyrics.domain.*
-import java.util.concurrent.atomic.AtomicReference
-import java.util.function.Consumer
-import java.util.concurrent.ScheduledThreadPoolExecutor
-import java.util.concurrent.Future
-import java.util.concurrent.TimeUnit
-import dev.gaboron.spwlyrics.diagnostics.PluginPerformance
 import dev.gaboron.spwlyrics.diagnostics.LogLevel
 import dev.gaboron.spwlyrics.diagnostics.PluginLog
+import dev.gaboron.spwlyrics.diagnostics.PluginPerformance
+import dev.gaboron.spwlyrics.domain.LyricsContentMode
+import dev.gaboron.spwlyrics.domain.LyricsPreferences
+import dev.gaboron.spwlyrics.domain.LyricsSource
+import java.util.concurrent.Future
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import java.util.function.Consumer
 
 @OptIn(UnstableSpwWorkshopApi::class)
 class PluginSettings(
@@ -25,9 +27,8 @@ class PluginSettings(
 ) : AutoCloseable {
     private val initialConfig = manager.getConfig(CONFIG_FILE)
     private val replacementPolicy = AtomicReference(readPolicy(initialConfig))
-    private val selection = AtomicReference(readSelection(initialConfig).getOrDefault(LyricsPreferences()))
+    private val selection = AtomicReference(readSelection(initialConfig))
     private val contentMode = AtomicReference(readContentMode(initialConfig))
-    private var invalidInput: String? = null
     private val lock = Any()
     @Volatile private var closed = false
     private var revision = 0L
@@ -60,20 +61,18 @@ class PluginSettings(
             return
         }
         val nextPolicy = readPolicy(config)
-        val next = readSelection(config)
+        val nextSelection = readSelection(config)
         val nextContent = readContentMode(config)
         val (selectionChanged, contentChanged) = synchronized(lock) {
             if (closed || revision != expected) return
             onLogLevel(readLevel(config))
             val policyChanged = replacementPolicy.getAndSet(nextPolicy) != nextPolicy
-            val changed = next.getOrNull()?.let { value -> selection.getAndSet(value) != value } ?: false
-            val invalid = next.exceptionOrNull()?.message
-            if (invalid != null && invalid != invalidInput) {
-                PluginLog.warning("排序配置无效，保留原顺序")
-                notify("排序未生效，已保留上一次有效设置。$invalid")
+            val sourcesChanged = selection.getAndSet(nextSelection) != nextSelection
+            if (sourcesChanged && nextSelection.enabledSources.none { it.hasLyrics }) {
+                PluginLog.warning("所有在线歌词来源均已关闭")
+                notify("所有在线歌词来源均已关闭，自动匹配将暂停。")
             }
-            invalidInput = invalid
-            (changed || policyChanged) to (contentMode.getAndSet(nextContent) != nextContent)
+            (sourcesChanged || policyChanged) to (contentMode.getAndSet(nextContent) != nextContent)
         }
         if (!closed && contentChanged) onContentChanged()
         if (!closed && selectionChanged) onSelectionChanged()
@@ -82,7 +81,6 @@ class PluginSettings(
     init {
         onLogLevel(readLevel(initialConfig))
         manager.addConfigChangeListener(CONFIG_FILE, listener)
-        readSelection(initialConfig).exceptionOrNull()?.message?.let { notify("排序配置无效，暂用默认顺序。$it") }
     }
 
     fun automaticReplacementPolicy(): AutomaticReplacementPolicy = replacementPolicy.get()
@@ -94,37 +92,11 @@ class PluginSettings(
     private fun readContentMode(config: ConfigHelper): LyricsContentMode =
         LyricsContentMode.fromConfigValue(config.get("default_lyrics_content", LyricsContentMode.DEFAULT.configValue))
 
-    private fun readSelection(config: ConfigHelper): Result<LyricsPreferences> = runCatching {
-        LyricsPreferenceInput.parse(config.get("lyrics_priority_mode", "type_first"),
-            config.get("lyrics_quality_order", LyricsPreferenceInput.DEFAULT_QUALITIES),
-            config.get("lyrics_source_order", LyricsPreferenceInput.DEFAULT_SOURCES))
-    }
-
-    fun resetSelection(): Boolean {
-        synchronized(lock) {
-            if (closed) return false
-            revision++
-            pending?.cancel(false)
-        }
-        val config = manager.getConfig(CONFIG_FILE)
-        if (!config.reload()) return false
-        config.set("lyrics_priority_mode", "type_first")
-        config.set("lyrics_quality_order", LyricsPreferenceInput.DEFAULT_QUALITIES)
-        config.set("lyrics_source_order", LyricsPreferenceInput.DEFAULT_SOURCES)
-        if (!config.save()) return false
-        val nextContent = readContentMode(config)
-        val (changed, contentChanged) = synchronized(lock) {
-            if (closed) return false
-            revision++
-            pending?.cancel(false)
-            onLogLevel(readLevel(config))
-            invalidInput = null
-            val defaults = LyricsPreferences()
-            (selection.getAndSet(defaults) != defaults) to (contentMode.getAndSet(nextContent) != nextContent)
-        }
-        if (!closed && contentChanged) onContentChanged()
-        if (!closed && changed) onSelectionChanged()
-        return true
+    private fun readSelection(config: ConfigHelper): LyricsPreferences {
+        val enabled = LyricsSource.entries
+            .filter { it != LyricsSource.LOCAL && config.get(sourceEnabledKey(it), true) }
+            .toCollection(linkedSetOf())
+        return LyricsPreferences(enabledSources = enabled)
     }
 
     override fun close() {
@@ -145,5 +117,7 @@ class PluginSettings(
     companion object {
         const val CONFIG_FILE = "spw-lyrics.json"
         const val REPLACEMENT_POLICY_KEY = "automatic_replacement_policy"
+
+        fun sourceEnabledKey(source: LyricsSource): String = "source_enabled_${source.name.lowercase()}"
     }
 }

@@ -70,6 +70,7 @@ class NeteaseMusicProvider(private val http: ProviderHttp) : LyricsProvider {
                 album = (song.obj("album") ?: song.obj("al"))?.string("name").orEmpty(),
                 durationMs = song.long("duration") ?: song.long("dt"),
                 qualityHint = LyricsQuality.KARAOKE_SYNCED,
+                externalIds = mapOf("ncmMusicId" to id),
                 context = mapOf("albumId" to (song.obj("album") ?: song.obj("al"))?.long("id").toString()),
                 metadata = CandidateMetadata.fields("date" to CandidateMetadata.date(song.long("publishTime") ?: song.obj("album")?.long("publishTime")),
                     "track_number" to CandidateMetadata.number(song.string("no")), "disc_number" to CandidateMetadata.number(song.string("cd")),

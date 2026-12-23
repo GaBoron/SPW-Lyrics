@@ -35,6 +35,7 @@ class AppleMusicProvider(private val http: ProviderHttp) : LyricsProvider {
                 artists = TrackQuery.splitArtists(song.string("artistName").orEmpty()),
                 album = song.string("collectionName").orEmpty(),
                 durationMs = song.long("trackTimeMillis"),
+                externalIds = mapOf("appleMusicId" to id),
                 metadata = CandidateMetadata.fields(
                     "date" to song.string("releaseDate")?.substringBefore('T'),
                     "genre" to song.string("primaryGenreName"),

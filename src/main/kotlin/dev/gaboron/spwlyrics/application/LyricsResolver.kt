@@ -1,17 +1,20 @@
 package dev.gaboron.spwlyrics.application
 
-import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import dev.gaboron.spwlyrics.domain.CandidateScore
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
+import dev.gaboron.spwlyrics.domain.LyricsPreferences
 import dev.gaboron.spwlyrics.domain.LyricsQuality
+import dev.gaboron.spwlyrics.domain.LyricsQualityProfile
+import dev.gaboron.spwlyrics.domain.LyricsQualityRanking
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.MatchEngine
-import dev.gaboron.spwlyrics.domain.TrackQuery
-import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
 import dev.gaboron.spwlyrics.domain.ProviderSearchPhase
-import dev.gaboron.spwlyrics.domain.LyricsPreferences
+import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
+import dev.gaboron.spwlyrics.domain.RankedLyric
+import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.provider.LyricsProvider
 import dev.gaboron.spwlyrics.storage.CachedLyrics
 import dev.gaboron.spwlyrics.telemetry.SourceOutcome
@@ -23,11 +26,16 @@ data class ResolvedLyrics(
     val candidate: LyricsCandidate,
     val document: LyricsDocument,
     val selectionKey: String = "",
+    val matchScore: Double = 0.0,
+    val sameRecording: Boolean = false,
 )
 
 internal data class FetchedLyrics(
     val candidate: LyricsCandidate,
     val document: LyricsDocument,
+    val matchScore: Double = 0.0,
+    val sameRecording: Boolean = false,
+    val profile: LyricsQualityProfile = LyricsQualityRanking.profile(document),
 )
 
 class LyricsResolver(
@@ -38,16 +46,22 @@ class LyricsResolver(
     private val providers = providers.associateBy(LyricsProvider::source)
     private val searchSequence = java.util.concurrent.atomic.AtomicLong()
     private val manualCandidateInspector = ManualCandidateInspector()
-    private val providerTasks = ProviderTaskPool()
-    private val precacheTasks = ProviderTaskPool(parallelism = 7)
+    private val providerTasks = ProviderTaskPool(parallelism = FOREGROUND_PARALLELISM)
+    private val precacheTasks = ProviderTaskPool(parallelism = PRECACHE_PARALLELISM)
+    private val manualTasks = ProviderTaskPool(parallelism = MANUAL_PARALLELISM)
 
     fun resolveAutomaticProgressively(
         query: TrackQuery,
         snapshotDeadlineNanos: Long,
         background: Boolean = false,
         onSnapshot: (ResolvedLyrics) -> Unit,
-    ): ResolvedLyrics? = resolveAutomatic(query, snapshotDeadlineNanos, LyricsQuality.PLAIN, onSnapshot,
-        taskPool = if (background) precacheTasks else providerTasks)
+    ): ResolvedLyrics? = resolveAutomatic(
+        query = query,
+        snapshotDeadlineNanos = snapshotDeadlineNanos,
+        minimumQuality = LyricsQuality.PLAIN,
+        onSnapshot = onSnapshot,
+        taskPool = if (background) precacheTasks else providerTasks,
+    )
 
     fun resolveAutomaticFully(
         query: TrackQuery,
@@ -75,10 +89,14 @@ class LyricsResolver(
         val searchId = searchSequence.incrementAndGet()
         val started = System.nanoTime()
         val order = preferences()
+        // order.sources is sorted by searchPriority (low-latency, high-hit-rate first), so the
+        // bounded pool starts fast primary sources first and leaves slower ones queued for cancellation.
         val selected = order.sources.filter { it != LyricsSource.LOCAL && it.hasLyrics }.mapNotNull(providers::get)
-        val fullTimeoutMillis = maxOf(FULL_SEARCH_TIMEOUT_MILLIS,
-            (selected.maxOfOrNull { it.automaticSearchBudgetMillis } ?: 0) + PROVIDER_FINISH_ALLOWANCE_MILLIS)
-        onProgress(LyricsResolutionProgress(LyricsResolutionStage.SEARCHING, 0.04, "开始并行搜索 ${selected.size} 个歌词来源"))
+        val fullTimeoutMillis = maxOf(
+            FULL_SEARCH_TIMEOUT_MILLIS,
+            (selected.maxOfOrNull { it.automaticSearchBudgetMillis } ?: 0) + PROVIDER_FINISH_ALLOWANCE_MILLIS,
+        )
+        onProgress(LyricsResolutionProgress(LyricsResolutionStage.SEARCHING, 0.04, "开始搜索 ${selected.size} 个已启用来源"))
         PluginLog.detail { "自动匹配 #$searchId 词源=${selected.size} 预缓存=${taskPool === precacheTasks}" }
         val completed = taskPool.collectProgressively(
             tasks = selected.map { provider ->
@@ -95,15 +113,17 @@ class LyricsResolver(
                 }
             },
             snapshotDeadlineNanos = snapshotDeadlineNanos,
-            completionDeadlineNanos = minOf(completionDeadlineNanos,
-                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(fullTimeoutMillis)),
+            completionDeadlineNanos = minOf(
+                completionDeadlineNanos,
+                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(fullTimeoutMillis),
+            ),
             snapshotWhen = { results, _ -> results.isNotEmpty() },
-            stopWhen = { results, pending -> unbeatable(results, pending, selected, order) },
+            stopWhen = { results, pending -> shouldStopEarly(results, pending, selected) },
             onProgress = { results, pending ->
                 val finished = selected.size - pending.size
                 val pendingNames = pending.joinToString("、") { selected[it].source.displayName }
                 val waiting = pendingNames.takeIf(String::isNotBlank)?.let { "；等待：$it" }.orEmpty()
-                val best = LyricsSelectionPolicy.select(results.map(IndexedValue<FetchedLyrics>::value), order)
+                val best = LyricsSelectionPolicy.select(results.map(IndexedValue<FetchedLyrics>::value))
                 val detail = best?.let {
                     "已检查 $finished/${selected.size} 个来源，当前最佳：${it.candidate.source.displayName}$waiting"
                 } ?: "已检查 $finished/${selected.size} 个来源$waiting"
@@ -132,8 +152,12 @@ class LyricsResolver(
         return resolved
     }
 
-    fun searchManual(query: TrackQuery, keywords: String, source: LyricsSource?,
-        onStatus: (ProviderSearchStatus) -> Unit = {}): List<CandidateScore> {
+    fun searchManual(
+        query: TrackQuery,
+        keywords: String,
+        source: LyricsSource?,
+        onStatus: (ProviderSearchStatus) -> Unit = {},
+    ): List<CandidateScore> {
         val selected = if (source == null) {
             preferences().sources.filter { it != LyricsSource.LOCAL }.mapNotNull(providers::get)
         } else {
@@ -141,7 +165,7 @@ class LyricsResolver(
         }
         PluginLog.info("手动搜索 词源=${source?.name ?: "全部"}")
         Telemetry.searchManual()
-        return ManualLyricsSearch(providerTasks, manualCandidateInspector, preferences = preferences())
+        return ManualLyricsSearch(manualTasks, manualCandidateInspector)
             .search(selected, query, keywords) { status ->
                 val event = "手动搜索 ${status.source} ${status.phase}"
                 when (status.phase) {
@@ -166,9 +190,12 @@ class LyricsResolver(
     }
 
     fun inspectManual(candidates: List<LyricsCandidate>, report: (LyricsCandidate) -> Unit) {
-        manualCandidateInspector.inspect(candidates.filter { it.source.hasLyrics }.mapNotNull { candidate ->
-            providers[candidate.source]?.let { ManualCandidateRequest(it, candidate) }
-        }, report)
+        manualCandidateInspector.inspect(
+            candidates.filter { it.source.hasLyrics }.mapNotNull { candidate ->
+                providers[candidate.source]?.let { ManualCandidateRequest(it, candidate) }
+            },
+            report,
+        )
     }
 
     fun toCache(resolved: ResolvedLyrics): CachedLyrics = CachedLyrics(
@@ -195,30 +222,66 @@ class LyricsResolver(
             }.getOrDefault(emptyList())
     }
 
-
-
-
     private fun resolved(fetched: FetchedLyrics): ResolvedLyrics? =
         fetched.document.takeIf { it.lines.any { line -> line.text.isNotBlank() } }
-            ?.let { ResolvedLyrics(fetched.candidate, it) }
+            ?.let {
+                ResolvedLyrics(
+                    candidate = fetched.candidate,
+                    document = it,
+                    matchScore = fetched.matchScore,
+                    sameRecording = fetched.sameRecording,
+                )
+            }
 
     fun selectionPreferences(): LyricsPreferences = preferences()
     fun metadata(candidate: LyricsCandidate): LyricsCandidate = providers[candidate.source]?.metadata(candidate) ?: candidate
     fun selectionKey(): String = preferences().key
-    fun canReplace(current: LyricsDocument, replacement: LyricsDocument): Boolean = LyricsSelectionPolicy.canReplace(current, replacement, preferences())
-    fun shouldUpgrade(document: LyricsDocument): Boolean = preferences().canImprove(document)
+
+    fun canReplace(query: TrackQuery, current: ResolvedLyrics, replacement: ResolvedLyrics): Boolean =
+        LyricsSelectionPolicy.canReplace(
+            current = ranked(query, current),
+            replacement = ranked(query, replacement),
+        )
+
+    fun canReplace(current: LyricsDocument, replacement: LyricsDocument, trackDurationMs: Long? = null): Boolean =
+        LyricsSelectionPolicy.canReplace(
+            current = RankedLyric(LyricsQualityRanking.profile(current, trackDurationMs), 0.0, false, current.source),
+            replacement = RankedLyric(LyricsQualityRanking.profile(replacement, trackDurationMs), 0.0, false, replacement.source),
+        )
+
+    fun shouldUpgrade(document: LyricsDocument, trackDurationMs: Long? = null): Boolean =
+        LyricsSelectionPolicy.shouldUpgrade(
+            profile = LyricsQualityRanking.profile(document, trackDurationMs),
+            enabledSources = preferences().enabledSources,
+        )
+
+    private fun ranked(query: TrackQuery, resolved: ResolvedLyrics): RankedLyric {
+        val score = if (resolved.matchScore > 0.0 || resolved.candidate.remoteId.isBlank()) {
+            resolved.matchScore to resolved.sameRecording
+        } else {
+            val evaluated = MatchEngine.score(query, resolved.candidate)
+            evaluated.score to evaluated.sameRecording
+        }
+        return RankedLyric(
+            profile = LyricsQualityRanking.profile(resolved.document, query.durationMs),
+            matchScore = score.first,
+            sameRecording = score.second,
+            source = resolved.document.source,
+        )
+    }
 
     private fun selectResolved(completed: List<IndexedValue<FetchedLyrics>>, order: LyricsPreferences): ResolvedLyrics? =
-        LyricsSelectionPolicy.select(completed.map(IndexedValue<FetchedLyrics>::value), order)?.let(::resolved)?.copy(selectionKey = order.key)
+        LyricsSelectionPolicy.select(completed.map(IndexedValue<FetchedLyrics>::value))
+            ?.let(::resolved)
+            ?.copy(selectionKey = order.key)
 
-    private fun unbeatable(
+    private fun shouldStopEarly(
         completed: List<IndexedValue<FetchedLyrics>>,
         pending: Set<Int>,
         selected: List<LyricsProvider>,
-        order: LyricsPreferences,
     ): Boolean {
-        val best = LyricsSelectionPolicy.select(completed.map { it.value }, order) ?: return false
-        return pending.none { order.compare(selected[it].source, order.qualities.first(), best.candidate.source, best.document.quality) < 0 }
+        val best = LyricsSelectionPolicy.select(completed.map { it.value }) ?: return false
+        return LyricsSelectionPolicy.canStopEarly(best, pending.map { selected[it].source })
     }
 
     private fun resolveProvider(
@@ -230,15 +293,23 @@ class LyricsResolver(
     ): FetchedLyrics? {
         val winner = findWinner(provider, query, deadlineNanos, searchId) ?: return null
         if (System.nanoTime() >= deadlineNanos) return null
-        val document = fetchDocument(provider, winner)
+        val document = fetchDocument(provider, winner.candidate)
             ?.takeIf { it.quality.rank >= minimumQuality.rank }
             ?: return null
-        return FetchedLyrics(winner, document)
+        val profile = LyricsQualityRanking.profile(document, query.durationMs)
+        return FetchedLyrics(
+            candidate = winner.candidate,
+            document = document,
+            matchScore = winner.score,
+            sameRecording = winner.sameRecording,
+            profile = profile,
+        )
     }
 
     override fun close() {
         providerTasks.close()
         precacheTasks.close()
+        manualTasks.close()
         providers.values.filterIsInstance<AutoCloseable>().forEach { provider -> runCatching { provider.close() } }
     }
 
@@ -253,7 +324,7 @@ class LyricsResolver(
         deadlineNanos: Long,
         searchId: Long,
         accepts: (CandidateScore) -> Boolean = PreferredSourceMatchPolicy::accepts,
-    ): LyricsCandidate? {
+    ): CandidateScore? {
         val candidates = linkedMapOf<String, LyricsCandidate>()
         for (keywords in provider.automaticSearchQueries(query)) {
             if (System.nanoTime() >= deadlineNanos) break
@@ -263,12 +334,15 @@ class LyricsResolver(
                 "自动匹配 #$searchId ${provider.source} 候选=${candidates.size} " +
                     "最高分=${decision.ranked.firstOrNull()?.score} 歧义=${decision.ambiguous} 通过=${decision.winner != null}"
             }
-            decision.winner?.candidate?.let { return it }
+            decision.winner?.let { return it }
         }
-        return MatchEngine.decide(query, candidates.values.toList(), accepts).winner?.candidate
+        return MatchEngine.decide(query, candidates.values.toList(), accepts).winner
     }
 
     private companion object {
+        const val FOREGROUND_PARALLELISM = 4
+        const val PRECACHE_PARALLELISM = 2
+        const val MANUAL_PARALLELISM = 6
         const val PROVIDER_FINISH_ALLOWANCE_MILLIS = 8_000L
         const val FULL_SEARCH_TIMEOUT_MILLIS = 20_000L
     }

@@ -23,9 +23,6 @@ object SpwLyricsActions {
     fun openSponsor() = PluginRuntime.openSponsor()
 
     @JvmStatic
-    fun resetLyricsOrder() = PluginRuntime.resetLyricsOrder()
-
-    @JvmStatic
     fun resetTutorials() = PluginRuntime.resetTutorials()
 
     @JvmStatic

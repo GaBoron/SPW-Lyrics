@@ -3,8 +3,6 @@ package dev.gaboron.spwlyrics.telemetry
 import dev.gaboron.spwlyrics.application.AutomaticReplacementPolicy
 import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsContentMode
-import dev.gaboron.spwlyrics.domain.LyricsPreferences
-import dev.gaboron.spwlyrics.domain.LyricsPriorityMode
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import kotlinx.serialization.Serializable
 import java.net.ConnectException
@@ -23,7 +21,7 @@ internal object TelemetryFeature {
     const val POL_MANUAL = 1 shl 2
     const val CNT_TRANS = 1 shl 3
     const val CNT_ROMA = 1 shl 4
-    const val SRC_FIRST = 1 shl 5
+    // Bit 5 (formerly SRC_FIRST) is reserved and no longer emitted after removing source-first mode.
     const val MANUAL_APPLY = 1 shl 6
     const val DELAY_ADJUST = 1 shl 7
     const val META_EDIT = 1 shl 8
@@ -42,7 +40,6 @@ internal object TelemetryFeature {
     fun enabled(
         policy: AutomaticReplacementPolicy,
         content: LyricsContentMode,
-        preferences: LyricsPreferences,
         aiSeparate: Boolean,
     ): Int {
         var bits = when (policy) {
@@ -62,7 +59,6 @@ internal object TelemetryFeature {
                 LyricsContentMode.ROMANIZATION,
             )
         ) bits = bits or CNT_ROMA
-        if (preferences.mode == LyricsPriorityMode.SOURCE_FIRST) bits = bits or SRC_FIRST
         if (aiSeparate) bits = bits or AI_VOCALS
         return bits
     }

@@ -3,8 +3,6 @@ package dev.gaboron.spwlyrics.regression
 import dev.gaboron.spwlyrics.application.AutomaticReplacementPolicy
 import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsContentMode
-import dev.gaboron.spwlyrics.domain.LyricsPreferences
-import dev.gaboron.spwlyrics.domain.LyricsPriorityMode
 import dev.gaboron.spwlyrics.telemetry.*
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -57,7 +55,6 @@ object TelemetryChecks {
             TelemetryFeature.enabled(
                 AutomaticReplacementPolicy.ALWAYS,
                 LyricsContentMode.ROMANIZATION_TRANSLATION,
-                LyricsPreferences(mode = LyricsPriorityMode.SOURCE_FIRST),
                 aiSeparate = true,
             ),
         )

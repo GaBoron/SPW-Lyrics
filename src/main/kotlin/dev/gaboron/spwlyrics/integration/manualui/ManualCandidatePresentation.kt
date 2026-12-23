@@ -25,7 +25,7 @@ internal enum class CandidateType(val title: String) {
 
 /** Candidate labels and sorting stay independent of matching gates and list layout. */
 internal enum class CandidateColumn(val title: String) {
-    PREFERENCE("设置顺序"), SOURCE("来源"), TITLE("歌曲"), ARTIST("歌手"), ALBUM("专辑"), DURATION("时长"), QUALITY("类型"), SCORE("匹配度");
+    PREFERENCE("默认排序"), SOURCE("来源"), TITLE("歌曲"), ARTIST("歌手"), ALBUM("专辑"), DURATION("时长"), QUALITY("类型"), SCORE("匹配度");
 
     fun text(row: CandidateScore): String = when (this) {
         PREFERENCE -> ""

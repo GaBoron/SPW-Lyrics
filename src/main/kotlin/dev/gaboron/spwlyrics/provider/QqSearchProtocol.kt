@@ -58,11 +58,16 @@ internal class QqSearchProtocol(private val http: ProviderHttp) {
             ?: song.string("songname")?.takeIf(String::isNotBlank) ?: return null
         if (clean(title).isBlank()) return null
         val musicId = (song.long("id") ?: song.long("songid"))?.takeIf { it > 0 } ?: return null
+        val mid = (song.string("mid") ?: song.string("songmid"))?.takeIf(String::isNotBlank)
         return LyricsCandidate(source = LyricsSource.QQ,
-            remoteId = (song.string("mid") ?: song.string("songmid"))?.takeIf(String::isNotBlank) ?: musicId.toString(),
+            remoteId = mid ?: musicId.toString(),
             title = clean(title), artists = song.array("singer").orEmpty().mapNotNull { it.asObject()?.string("name") }.map(::clean).filter(String::isNotBlank),
             album = clean((song.obj("album")?.string("name") ?: song.string("albumname")).orEmpty()),
             durationMs = song.long("interval")?.times(1_000), qualityHint = LyricsQuality.KARAOKE_SYNCED,
+            externalIds = buildMap {
+                put("qqMusicId", musicId.toString())
+                mid?.let { put("qqMusicMid", it) }
+            },
             context = mapOf("musicId" to musicId.toString(), "albumMid" to (song.obj("album")?.string("mid") ?: song.string("albummid")).orEmpty()),
             metadata = CandidateMetadata.fields("date" to song.string("time_public"),
                 "track_number" to CandidateMetadata.number(song.string("index_album")),
