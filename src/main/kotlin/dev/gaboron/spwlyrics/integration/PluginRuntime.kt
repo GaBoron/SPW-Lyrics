@@ -73,7 +73,7 @@ object PluginRuntime {
     fun install(pluginVersion: String, spwVersion: String, channel: String = "") {
         if (session != null) return
         val started = System.nanoTime()
-        val next = PluginRuntimeSession()
+        val next = PluginRuntimeSession(pluginVersion)
         PluginLog.attach(next.logs)
         runCatching {
             val svc = TelemetryService(
@@ -142,7 +142,7 @@ object PluginRuntime {
 }
 
 /** Callbacks capture this enable's objects, never a later enable's global state. */
-private class PluginRuntimeSession : AutoCloseable {
+private class PluginRuntimeSession(private val pluginVersion: String) : AutoCloseable {
     private val root = (System.getenv("LOCALAPPDATA")?.takeIf(String::isNotBlank)
         ?.let(::Path) ?: Path(System.getProperty("user.home"))).resolve("SPW Lyrics")
     val logs = LogWriter(LogFiles(root))
@@ -232,7 +232,7 @@ private class PluginRuntimeSession : AutoCloseable {
                         cacheDirectory.resolve("LrcShare 目录"),
                     )
                 },
-                performance.measure(Operation.MUSICBRAINZ) { MusicBrainzProvider(http) },
+                performance.measure(Operation.MUSICBRAINZ) { MusicBrainzProvider(http, pluginVersion) },
                 performance.measure(Operation.LOCAL) { LocalLyricsProvider() },
             )
         }

@@ -24,6 +24,7 @@ object RegressionChecks {
         concurrentCallbacks()
         reloadClock()
         ManualLyricsChecks.run()
+        MusicBrainzChecks.run()
         SodaMusicChecks.run()
         LyricsCreditChecks.run()
         TimingTextChecks.run()

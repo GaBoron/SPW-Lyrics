@@ -6,8 +6,34 @@ import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Duration
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.zip.GZIPInputStream
 import javax.net.ssl.SSLException
+
+/** Carries HTTP status and parsed Retry-After delay so callers can apply polite backoff. */
+internal class ProviderHttpStatusException(
+    val statusCode: Int,
+    val retryAfterMillis: Long? = null,
+) : IllegalStateException("HTTP $statusCode")
+
+internal fun parseRetryAfterMillis(
+    headerValue: String?,
+    nowEpochMillis: Long = System.currentTimeMillis(),
+): Long? {
+    val trimmed = headerValue?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    if (trimmed.all { it in '0'..'9' }) {
+        val seconds = trimmed.toLongOrNull() ?: return Long.MAX_VALUE
+        return if (seconds > Long.MAX_VALUE / 1_000L) Long.MAX_VALUE else seconds * 1_000L
+    }
+    if (trimmed.startsWith('-') && trimmed.length > 1 && trimmed.substring(1).all { it in '0'..'9' }) return null
+    return runCatching {
+        val targetEpochMillis = ZonedDateTime.parse(trimmed, DateTimeFormatter.RFC_1123_DATE_TIME)
+            .toInstant()
+            .toEpochMilli()
+        (targetEpochMillis - nowEpochMillis).coerceAtLeast(0L)
+    }.getOrNull()
+}
 
 interface ProviderHttp {
     fun get(url: String, headers: Map<String, String> = emptyMap()): String
@@ -98,7 +124,12 @@ class ProviderHttpClient(
 
             val status = connection.responseCode
             PluginLog.debug { "HTTP $method 状态=$status 响应头耗时=${(System.nanoTime() - started) / 1_000_000}ms" }
-            check(status in 200..299) { "HTTP $status" }
+            if (status !in 200..299) {
+                throw ProviderHttpStatusException(
+                    statusCode = status,
+                    retryAfterMillis = parseRetryAfterMillis(connection.getHeaderField("Retry-After")),
+                )
+            }
             val rawStream = connection.inputStream
             val stream = if (connection.contentEncoding.equals("gzip", ignoreCase = true)) {
                 GZIPInputStream(rawStream)

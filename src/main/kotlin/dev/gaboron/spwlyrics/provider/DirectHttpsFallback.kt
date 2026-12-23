@@ -49,7 +49,12 @@ internal class DirectHttpsFallback(
                     val useGet = response.status == 303 || method == "POST" && response.status in listOf(301, 302)
                     return send(uri.resolve(location), if (useGet) "GET" else method, if (useGet) null else body, headers, redirectsLeft - 1)
                 }
-                check(response.status in 200..299) { "HTTP ${response.status}" }
+                if (response.status !in 200..299) {
+                    throw ProviderHttpStatusException(
+                        statusCode = response.status,
+                        retryAfterMillis = parseRetryAfterMillis(response.headers["retry-after"]),
+                    )
+                }
                 return response.text()
             } catch (failure: Throwable) {
                 if (failure is InterruptedException || Thread.currentThread().isInterrupted) throw failure
