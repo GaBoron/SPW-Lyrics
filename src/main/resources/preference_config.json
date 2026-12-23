@@ -52,56 +52,56 @@
           "key": "source_enabled_amll",
           "type": "switch",
           "title": "AMLL TTML DB",
-          "summary": "启用 AMLL 社区 TTML 歌词库（自动匹配与全部来源搜索）。",
+          "summary": "启用 AMLL 社区 TTML 歌词库。",
           "default_value": true
         },
         {
           "key": "source_enabled_qq",
           "type": "switch",
           "title": "QQ音乐",
-          "summary": "启用 QQ音乐 歌词来源（自动匹配与全部来源搜索）。",
+          "summary": "启用 QQ音乐 歌词来源。",
           "default_value": true
         },
         {
           "key": "source_enabled_soda",
           "type": "switch",
           "title": "汽水音乐",
-          "summary": "启用汽水音乐歌词来源（自动匹配与全部来源搜索）。",
+          "summary": "启用汽水音乐歌词来源。",
           "default_value": true
         },
         {
           "key": "source_enabled_kugou",
           "type": "switch",
           "title": "酷狗音乐",
-          "summary": "启用酷狗音乐歌词来源（自动匹配与全部来源搜索）。",
+          "summary": "启用酷狗音乐歌词来源。",
           "default_value": true
         },
         {
           "key": "source_enabled_netease",
           "type": "switch",
           "title": "网易云音乐",
-          "summary": "启用网易云音乐歌词来源（自动匹配与全部来源搜索）。",
+          "summary": "启用网易云音乐歌词来源。",
           "default_value": true
         },
         {
           "key": "source_enabled_apple",
           "type": "switch",
           "title": "Apple Music / lrc.red",
-          "summary": "启用 Apple Music 与 lrc.red 歌词目录（自动匹配与全部来源搜索）。",
+          "summary": "启用 Apple Music 与 lrc.red 歌词目录。",
           "default_value": true
         },
         {
           "key": "source_enabled_lrcshare",
           "type": "switch",
           "title": "LrcShare",
-          "summary": "启用 LrcShare 歌词来源（自动匹配与全部来源搜索）。",
+          "summary": "启用 LrcShare 歌词来源。",
           "default_value": true
         },
         {
           "key": "source_enabled_musicbrainz",
           "type": "switch",
           "title": "MusicBrainz（元数据）",
-          "summary": "启用 MusicBrainz 元数据查询（仅用于手动搜索元数据，不参与自动歌词选择）。",
+          "summary": "启用 MusicBrainz 元数据查询。",
           "default_value": true
         }
       ]
