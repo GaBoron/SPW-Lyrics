@@ -37,7 +37,7 @@ internal fun ManualSearchToolbar(controller: ManualSearchController, searchFocus
                         placeholder = "歌曲、歌手或专辑", enabled = !state.readingTrack && !state.mutating,
                         onEnter = controller::search, glyph = DesktopGlyph.Search)
                     Box(Modifier.tutorialTarget(ManualTutorialTarget.SOURCE)) {
-                        ManualSourceFilter(state.source, controller::source, !state.readingTrack && !state.mutating)
+                        ManualSourceFilter(state.source, controller.enabledSources, controller::source, !state.readingTrack && !state.mutating)
                     }
                     LyricsMenu(state.typeFilter.title, CandidateType.entries, state.typeFilter, { it.title }, controller::typeFilter,
                         enabled = !state.readingTrack && !state.mutating)

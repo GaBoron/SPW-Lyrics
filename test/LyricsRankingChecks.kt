@@ -498,10 +498,10 @@ internal object LyricsRankingChecks {
                 LyricsSource.KUGOU,
                 LyricsSource.NETEASE,
             )
-            check(prefs.enabledSources.filter { it.hasLyrics }.toSet() == expectedDefaultLyrics) {
-                "Expected default enabled lyric sources to be AMLL/QQ/KUGOU/NETEASE, got ${prefs.enabledSources}"
+            check(prefs.enabledSources == expectedDefaultLyrics) {
+                "Expected default enabled sources to be only AMLL/QQ/KUGOU/NETEASE, got ${prefs.enabledSources}"
             }
-            check(prefs.isEnabled(LyricsSource.MUSICBRAINZ))
+            check(!prefs.isEnabled(LyricsSource.MUSICBRAINZ))
             check(!prefs.isEnabled(LyricsSource.LRCSHARE))
             check(!prefs.isEnabled(LyricsSource.SODA))
             check(!prefs.isEnabled(LyricsSource.LRCLIB))

@@ -13,7 +13,10 @@ data class ProviderSearchStatus(
     val resultsChanged: Boolean = false,
 ) {
     companion object {
-        fun unchecked(): Map<LyricsSource, ProviderSearchStatus> = LyricsSource.entries
-            .filter { it != LyricsSource.LOCAL }.associateWith { ProviderSearchStatus(it) }
+        fun unchecked(
+            sources: Iterable<LyricsSource> = LyricsSource.entries.filter { it != LyricsSource.LOCAL },
+        ): Map<LyricsSource, ProviderSearchStatus> = sources
+            .filter { it != LyricsSource.LOCAL }
+            .associateWith { ProviderSearchStatus(it) }
     }
 }

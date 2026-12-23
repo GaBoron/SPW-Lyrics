@@ -23,7 +23,6 @@ data class LyricsPreferences(
             LyricsSource.QQ,
             LyricsSource.KUGOU,
             LyricsSource.NETEASE,
-            LyricsSource.MUSICBRAINZ,
         )
 
         fun isDefaultEnabled(source: LyricsSource): Boolean = source in DEFAULT_ENABLED_SOURCES

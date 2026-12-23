@@ -25,10 +25,17 @@ import java.util.concurrent.Future
 
 /** Owns asynchronous requests and presentation state; domain rules stay behind operations. */
 internal class ManualSearchController(private val operations: ManualSearchOperations, initialState: ManualSearchState? = null) : AutoCloseable {
-    var state by mutableStateOf(initialState ?: ManualSearchState(
-        sort = CandidateSort.restore(operations.candidateSort()),
-        source = LyricsSource.entries.firstOrNull { it.name == operations.searchSource() },
-    ))
+    var enabledSources by mutableStateOf(orderedVisibleSources(operations.enabledSources()))
+        private set
+    var state by mutableStateOf(initialState ?: run {
+        val visible = orderedVisibleSources(operations.enabledSources())
+        val savedSource = LyricsSource.entries.firstOrNull { it.name == operations.searchSource() }
+        ManualSearchState(
+            sort = CandidateSort.restore(operations.candidateSort()),
+            source = savedSource?.takeIf { it in visible },
+            sourceStatuses = ProviderSearchStatus.unchecked(visible),
+        )
+    })
         private set
     var defaultContent by mutableStateOf(operations.defaultContentMode().content)
         private set
@@ -135,12 +142,15 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         state = state.copy(typeFilter = value)
     }
 
+    private fun orderedVisibleSources(raw: Set<LyricsSource>): List<LyricsSource> =
+        LyricsSource.entries.filter { it != LyricsSource.LOCAL && it in raw }
+
     private fun invalidateSearch() {
         inspection?.cancel(true)
         searchGeneration++
         previewGeneration++
         state = state.copy(candidates = emptyList(), selected = null, document = null, lyricsMetadata = emptyMap(),
-            searching = false, previewing = false, searched = false, sourceStatuses = ProviderSearchStatus.unchecked(),
+            searching = false, previewing = false, searched = false, sourceStatuses = ProviderSearchStatus.unchecked(enabledSources),
             status = "搜索条件已更改，请点击搜索。", error = false)
     }
     fun delayText(value: String) {
@@ -164,7 +174,7 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         inspection?.cancel(true)
         previewGeneration++
         state = state.copy(candidates = emptyList(), selected = null, document = null, lyricsMetadata = emptyMap(),
-            sourceStatuses = ProviderSearchStatus.unchecked(),
+            sourceStatuses = ProviderSearchStatus.unchecked(enabledSources),
             searching = true, previewing = false, searched = false, status = "正在搜索…", error = false)
         refreshAutomatic(query)
         lateinit var reportStatus: (ProviderSearchStatus) -> Unit
@@ -192,7 +202,7 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         }
         reportStatus = { update ->
             EventQueue.invokeLater {
-                if (!closed && searchGeneration == generation) {
+                if (!closed && searchGeneration == generation && update.source in enabledSources) {
                     state = state.copy(sourceStatuses = state.sourceStatuses + (update.source to update))
                     if (update.resultsChanged) {
                         if (searchRunning) refreshPending = true else loadResults()
@@ -253,6 +263,20 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
 
     fun reloadDefaultContent() {
         if (!closed) defaultContent = operations.defaultContentMode().content
+    }
+
+    fun reloadEnabledSources() {
+        if (closed) return
+        val visible = orderedVisibleSources(operations.enabledSources())
+        enabledSources = visible
+        val activeSource = state.source?.takeIf { it in visible }
+        if (activeSource != state.source) {
+            invalidateSearch()
+            state = state.copy(source = null, sourceStatuses = ProviderSearchStatus.unchecked(visible))
+        } else {
+            val filteredStatuses = state.sourceStatuses.filterKeys { it in visible }
+            state = state.copy(sourceStatuses = ProviderSearchStatus.unchecked(visible) + filteredStatuses)
+        }
     }
 
     fun apply(parts: Set<LyricsPart> = defaultContent.parts) {

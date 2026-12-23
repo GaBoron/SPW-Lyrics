@@ -204,6 +204,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         settings = performance.measure(Operation.CONFIG) { PluginSettings(WorkshopApi.manager.createConfigManager(), {
             if (closed) return@PluginSettings
             Telemetry.options(telemetryOptions())
+            java.awt.EventQueue.invokeLater { workspace?.session?.manual?.reloadEnabledSources() }
             coordinator?.selectionChanged()
             coordinator?.currentQuery()?.let { precache?.trackChanged(it, force = true) }
         }, ::toastWarning, performance, onContentChanged = {
@@ -336,6 +337,8 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             override fun searchSource() = uiState.searchSource()
             override fun saveSearchSource(value: String?) = uiState.rememberSearchSource(value)
             override fun defaultContentMode() = defaultContentMode.invoke()
+            override fun enabledSources() = settings?.lyricsPreferences()?.enabledSources
+                ?: dev.gaboron.spwlyrics.domain.LyricsPreferences.DEFAULT_ENABLED_SOURCES
             override fun applied(query: TrackQuery) = coordinator?.manualSelection(query)
             override fun currentQuery() = this@PluginRuntimeSession.currentQuery()
             override fun search(query: TrackQuery, keywords: String, source: LyricsSource?, onStatus: (ProviderSearchStatus) -> Unit) =

@@ -4,12 +4,18 @@ import dev.gaboron.spwlyrics.codec.KuwoLrcxCodec
 import dev.gaboron.spwlyrics.codec.LyricsfileCodec
 import dev.gaboron.spwlyrics.codec.PetitLyricsWsyCodec
 import dev.gaboron.spwlyrics.codec.sourceAttributionLinks
+import dev.gaboron.spwlyrics.domain.CandidateScore
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
+import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
+import dev.gaboron.spwlyrics.domain.LyricsPlaybackContent
 import dev.gaboron.spwlyrics.domain.LyricsQuality
 import dev.gaboron.spwlyrics.domain.LyricsQualityRanking
 import dev.gaboron.spwlyrics.domain.LyricsSource
+import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
 import dev.gaboron.spwlyrics.domain.TrackQuery
+import dev.gaboron.spwlyrics.integration.manualui.ManualSearchController
+import dev.gaboron.spwlyrics.integration.manualui.ManualSearchOperations
 import dev.gaboron.spwlyrics.provider.KuwoMusicProvider
 import dev.gaboron.spwlyrics.provider.LrclibProvider
 import dev.gaboron.spwlyrics.provider.LunaBeatRecord
@@ -27,6 +33,7 @@ internal object ExtendedProvidersChecks {
         lunaBeatIndexMatching()
         unisonAttributionLinks()
         defaultPreferenceConfigCheck()
+        manualSearchHidesDisabledSources()
     }
 
     private fun lyricsfileWordSyncAndRanking() {
@@ -225,7 +232,7 @@ internal object ExtendedProvidersChecks {
             "source_enabled_apple" to false,
             "source_enabled_petitlyrics" to false,
             "source_enabled_lrcshare" to false,
-            "source_enabled_musicbrainz" to true,
+            "source_enabled_musicbrainz" to false,
         )
         check("source_enabled_simpmusic" !in json)
         check("source_enabled_musixmatch" !in json)
@@ -235,6 +242,50 @@ internal object ExtendedProvidersChecks {
             check(match.groupValues[1].toBooleanStrict() == expected) {
                 "Expected default_value=$expected for $key, got ${match.groupValues[1]}"
             }
+        }
+    }
+
+    private fun manualSearchHidesDisabledSources() {
+        var enabled = setOf(LyricsSource.AMLL, LyricsSource.QQ, LyricsSource.MUSICBRAINZ)
+        val ops = object : ManualSearchOperations {
+            override fun currentQuery(): TrackQuery? = null
+            override fun searchSource(): String = LyricsSource.MUSICBRAINZ.name
+            override fun enabledSources(): Set<LyricsSource> = enabled
+            override fun applied(query: TrackQuery) = null
+            override fun search(
+                query: TrackQuery,
+                keywords: String,
+                source: LyricsSource?,
+                onStatus: (ProviderSearchStatus) -> Unit,
+            ): List<CandidateScore> = emptyList()
+            override fun preview(candidate: LyricsCandidate) = null
+            override fun automatic(query: TrackQuery) = null
+            override fun inspect(candidates: List<LyricsCandidate>, report: (LyricsCandidate) -> Unit) = Unit
+            override fun apply(query: TrackQuery, candidate: LyricsCandidate, content: LyricsPlaybackContent) = false
+            override fun useLocal(query: TrackQuery) = false
+            override fun useAutomatic(query: TrackQuery) = false
+            override fun delay(query: TrackQuery) = 0
+            override fun setDelay(query: TrackQuery, delayMs: Int) = false
+            override fun metadata(candidate: LyricsCandidate) = candidate
+            override fun editMetadata(query: TrackQuery, candidate: LyricsCandidate, document: LyricsDocument?, preserveDraft: Boolean) = Unit
+        }
+        ManualSearchController(ops).use { controller ->
+            check(controller.enabledSources == listOf(LyricsSource.AMLL, LyricsSource.QQ, LyricsSource.MUSICBRAINZ))
+            check(controller.state.source == LyricsSource.MUSICBRAINZ)
+            check(controller.state.sourceStatuses.keys == enabled)
+            check(LyricsSource.LRCLIB !in controller.state.sourceStatuses)
+
+            // Turning off the currently selected source hides it and resets filter to "全部来源".
+            enabled = setOf(LyricsSource.AMLL, LyricsSource.QQ)
+            controller.reloadEnabledSources()
+            check(controller.enabledSources == listOf(LyricsSource.AMLL, LyricsSource.QQ))
+            check(controller.state.source == null)
+            check(controller.state.sourceStatuses.keys == enabled)
+        }
+        // Saved disabled source falls back to null on fresh controller creation.
+        ManualSearchController(ops).use { controller ->
+            check(controller.state.source == null)
+            check(controller.state.sourceStatuses.keys == enabled)
         }
     }
 }
