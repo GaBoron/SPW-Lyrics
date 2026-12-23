@@ -1,7 +1,7 @@
 {
   "configs": [
     {
-      "title": "SPW Lyrics",
+      "title": "歌词匹配与显示",
       "config": "spw-lyrics.json",
       "preferences": [
         {
@@ -41,7 +41,13 @@
             "original"
           ],
           "default_value": "romanization_translation"
-        },
+        }
+      ]
+    },
+    {
+      "title": "歌词与元数据来源",
+      "config": "spw-lyrics.json",
+      "preferences": [
         {
           "key": "source_enabled_amll",
           "type": "switch",
@@ -97,6 +103,19 @@
           "title": "MusicBrainz（元数据）",
           "summary": "启用 MusicBrainz 元数据查询（仅用于手动搜索元数据，不参与自动歌词选择）。",
           "default_value": true
+        }
+      ]
+    },
+    {
+      "title": "数据与诊断",
+      "config": "spw-lyrics.json",
+      "preferences": [
+        {
+          "type": "button",
+          "title": "查看本地缓存文件夹",
+          "summary": "在文件资源管理器中打开已缓存的歌词",
+          "arrow_type": "none",
+          "on_click": "dev.gaboron.spwlyrics.integration.SpwLyricsActions.openCacheFolder"
         },
         {
           "type": "button",
@@ -104,13 +123,6 @@
           "summary": "重新显示手动搜索、元数据编辑和批量管理的首次使用教程。",
           "arrow_type": "none",
           "on_click": "dev.gaboron.spwlyrics.integration.SpwLyricsActions.resetTutorials"
-        },
-        {
-          "type": "button",
-          "title": "查看本地缓存文件夹",
-          "summary": "在文件资源管理器中打开已缓存的歌词",
-          "arrow_type": "none",
-          "on_click": "dev.gaboron.spwlyrics.integration.SpwLyricsActions.openCacheFolder"
         },
         {
           "key": "log_level",
@@ -127,7 +139,13 @@
           "summary": "遇到问题时可切到调试档，复现后点击这里。将近期日志打包为 ZIP 并打开所在文件夹，仅保存在本机。",
           "arrow_type": "none",
           "on_click": "dev.gaboron.spwlyrics.integration.SpwLyricsActions.exportLogs"
-        },
+        }
+      ]
+    },
+    {
+      "title": "隐私与支持",
+      "config": "spw-lyrics.json",
+      "preferences": [
         {
           "type": "button",
           "title": "隐私条款与匿名遥测",
