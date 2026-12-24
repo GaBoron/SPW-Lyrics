@@ -1,20 +1,31 @@
 # 本地歌词 API (Local Lyrics API v1)
 
+[快速上手](#快速上手) · [字段说明](#字段说明) · [时间同步](#客户端时间同步) · [错误码](#错误码)
+
 面向独立桌面歌词软件、动态壁纸等**跨进程**客户端的只读 HTTP/SSE 接口，无需引入专有 SDK 或依赖 SPW 插件类加载器。
 
 同 JVM 内的 SPW 插件请继续使用 [当前歌词 API（JMX）](current-lyrics-api.md)；外部音源插件发布播放状态请使用 [外部播放 API（JMX）](external-playback-api.md)。本接口开关**不影响**现有 JMX 协议。
 
 ## 快速上手
 
-只想拿一次整首歌词，用 `GET /v1/current`。要让桌面歌词跟着播放器切歌、暂停和跳转，直接连接 `GET /v1/events`。订阅成功时就会收到完整数据，无需先请求一次 `/current`。
+**第一次接入的目标**是让终端显示 SPW 正在播放的歌名，再让它跟着你切歌。只需在运行 SPW 的电脑上打开 PowerShell。下面的命令可以在任意目录运行，无需下载源码。
+
+| 想做什么 | 请求 | 请求结束后 |
+| --- | --- | --- |
+| 点击按钮查看歌词 | `GET /v1/current` | 返回一次数据，程序可以退出 |
+| 桌面歌词跟随播放 | `GET /v1/events` | 连接保持打开，持续读取消息 |
+
+### 第一步 · 开启服务
+
+订阅时直接连接 `GET /v1/events`。订阅成功时就会收到完整数据，无需先请求一次 `/current`。
 
 1. 打开「设置 → 创意工坊 → 模组设置 → SPW Lyrics」。
 2. 开启「允许外部应用读取歌词」（默认关闭）。开关状态保存在 `spw-lyrics.json`。
 3. 点击「本地歌词 API 设置」，查看本地地址、配置端口（默认 `47831`，范围 `1024–65535`），并复制或重新生成随机访问令牌。
 
-### 读取正在播放的歌曲
+### 第二步 · 读取正在播放的歌曲
 
-在 SPW 播放一首有歌词的歌，在 PowerShell 中运行以下命令。改过端口时，请把第一行换成设置页显示的地址。
+在 SPW 播放一首有歌词的歌，在 PowerShell 中逐行运行以下命令。改过端口时，请把第一行换成设置页显示的地址。
 
 ```powershell
 $base = 'http://127.0.0.1:47831'
@@ -26,9 +37,23 @@ $s.lyrics.status
 $s.lyrics.spl
 ```
 
-先看歌名和状态。收到 `ready` 时可读取整首歌词，需要原始 TTML 时看 `$s.lyrics.ttml`。若 `active` 为 `false`，当前没有曲目；若状态为 `loading`，稍后重新请求或继续下面的订阅。遇到 `401` 请重新复制令牌，遇到 `403` 请检查地址是否用了 `localhost` 代替 `127.0.0.1`。
+运行到 `Read-Host` 时粘贴设置页复制的令牌并按回车。令牌相当于本机访问密码，请勿把它贴到问题反馈、截图或源代码中。新开终端后要重新设置变量。
 
-### 实时跟随播放
+例如播放《示例歌曲》时，前两行可能是：
+
+```text
+示例歌曲
+ready
+```
+
+后面是歌词正文。只想看歌名时可以单独输入 `$s.track.title`。变量 `$s` 保存的是上次请求的结果，切歌后需要重新执行请求才能看到变化。
+
+收到 `ready` 时可读取整首歌词，需要原始 TTML 时看 `$s.lyrics.ttml`。若 `active` 为 `false`，当前没有曲目；若状态为 `loading`，稍后重新请求或继续下面的订阅。
+
+> [!TIP]
+> 遇到 `401` 请重新复制令牌，遇到 `403` 请检查地址是否用了 `localhost` 代替 `127.0.0.1`。
+
+### 第三步 · 实时跟随播放
 
 在同一个 PowerShell 窗口中运行以下命令，试着暂停、继续播放，再切换歌曲。按 Ctrl+C 结束订阅。
 
@@ -42,9 +67,24 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
 - 暂停或跳转时收到 `playback`，只更新播放进度和状态，保留原来的歌词。
 - 正常播放时没有连续的进度消息。比如收到 30 秒的位置后，按 1 倍速播放 2 秒，客户端就可以显示 32 秒处的歌词。`: heartbeat` 是服务端用来确认连接仍在的心跳注释，不含歌词。
 
+### 第四步 · 验证自己的客户端
+
+| 在 SPW 中操作 | 客户端应有的表现 |
+| --- | --- |
+| 开始订阅时歌曲已经播放到一半 | 立即显示当前歌曲，进度从收到的位置开始 |
+| 暂停 5 秒再继续 | 暂停期间进度停住，恢复时从原位置继续 |
+| 拖到另一段 | 用新位置替换旧进度，保留歌词正文 |
+| 从 A 切到 B，再切回 A | 识别两次切换，加载期间不残留上一首的歌词 |
+| 关闭本地 API 再开启 | 断开时清空显示，重连后用第一份快照恢复 |
+
+如果用自己的代码订阅，请用支持**流式读取**的 HTTP 客户端。逐行读取响应，遇到空行才处理一条完整事件。跳过以 `:` 开头的注释，将同一条事件的 `data:` 内容按行拼接后再解析 JSON。不要等整个响应结束才读取，否则正常播放时程序会一直等待。
+
 ## 最小接入示例
 
-完整的零依赖客户端与 `curl` 快速验证见 [examples/README.md](../examples/README.md) 及 [examples/local-lyrics-api/client.py](../examples/local-lyrics-api/client.py)。原生 `EventSource` 无法自定义 `Authorization` 请求头，请使用支持请求头的 HTTP 流客户端。
+完整的零依赖客户端与 `curl` 快速验证见 [examples/README.md](../examples/README.md) 及 [examples/local-lyrics-api/client.py](../examples/local-lyrics-api/client.py)。
+
+> [!NOTE]
+> 原生 `EventSource` 无法自定义 `Authorization` 请求头，请使用支持请求头的 HTTP 流客户端。
 
 ## 如何使用返回值
 
@@ -55,6 +95,9 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
 ## `GET /v1/current` 快照格式
 
 所有时间字段单位均为**毫秒**。`track` 在无当前曲目或已停止播放时为 `null`。
+
+<details>
+<summary>查看完整快照 JSON</summary>
 
 ```json
 {
@@ -100,7 +143,11 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
 }
 ```
 
+</details>
+
 ### 字段说明
+
+#### 会话与曲目
 
 | 字段 | 类型 | 含义 |
 | --- | --- | --- |
@@ -112,11 +159,21 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
 | `identity.trackKey` | `string` | 不透明的 SHA-256 曲目身份哈希，不含本地路径或 URI |
 | `track.artist` / `track.artists` | `string` / `string[]` | 拼接后的歌手文本与拆分数组 |
 | `track.durationMs` | `long` | 曲目时长（毫秒），未知为 `0` |
+
+#### 播放状态
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
 | `playback.state` | `string` | `playing`、`paused`、`buffering`、`ended`、`stopped` |
 | `playback.playing` | `boolean` | 当前是否处于播放推进状态 |
 | `playback.positionMs` | `long` | `sampledAtMs` 时刻的播放进度（毫秒） |
 | `playback.playbackRate` | `double` | 播放倍率，未知时回退为 `1.0` |
 | `playback.sampledAtMs` | `long` | 进度采样对应的 Unix 毫秒时间戳 |
+
+#### 歌词正文与偏移
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
 | `lyrics.available` | `boolean` | 仅当 `status == "ready"`（存在可渲染歌词正文）时为 `true` |
 | `lyrics.status` | `string` | 见下表 |
 | `lyrics.updating` | `boolean` | 是否仍有匹配或升级任务进行中；可与 `ready` 同时为 `true`，升级完成前当前正文仍有效 |
@@ -161,6 +218,9 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
 
 ### `playback` 轻量事件格式
 
+<details>
+<summary>查看播放事件 JSON</summary>
+
 ```json
 {
   "protocolVersion": 1,
@@ -178,6 +238,8 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
   "sampledAtMs": 1766566142000
 }
 ```
+
+</details>
 
 `reason` 取值：`play`、`pause`、`state`、`rate`、`seek`、`sync`。
 
@@ -212,7 +274,9 @@ effectiveLyricTimeMs = nowPos - lyrics.offsetMs
 - **会话变更**：`sessionId` 改变时代表插件已重启，客户端应丢弃旧缓存并用新快照重置状态。
 - **快照去重与乱序保护**：在同一 `sessionId` 下，忽略 `revision` 小于当前已应用值的 `snapshot`；忽略 `revision` 与当前不一致或 `playbackRevision` 小于当前已应用值的 `playback`。
 - **切歌识别**：判断是否为同一首歌曲应同时比较 `sessionId`、`trackRevision` 与 `trackKey`，不要只比较 `trackKey`（A → B → A 或 A → 停止 → A 都会递增 `trackRevision`）。
-- **断线重连**：断线期间应清空当前显示状态。连接断开后按服务端 `retry: 3000` 退避重连；每次重连服务端都会立即推送最新完整 `snapshot`（`Last-Event-ID` 会被安全忽略）。关闭再开启本地 API 服务时，`sessionId` 可能保持不变，但新服务的 `playbackRevision` 会从头计数，因此每次 SSE 重连成功时应重置 `playbackRevision`，并将收到的首个完整 `snapshot` 作为新基线。
+- **断线重连**：断线期间应清空当前显示状态。连接断开后按服务端 `retry: 3000` 退避重连；每次重连服务端都会立即推送最新完整 `snapshot`（`Last-Event-ID` 会被安全忽略）。
+
+  关闭再开启本地 API 服务时，`sessionId` 可能保持不变，但新服务的 `playbackRevision` 会从头计数，因此每次 SSE 重连成功时应重置 `playbackRevision`，并将收到的首个完整 `snapshot` 作为新基线。
 
 ## 开启与安全配置
 
@@ -235,6 +299,16 @@ effectiveLyricTimeMs = nowPos - lyrics.offsetMs
 | `GET /v1/events` | 建立 SSE 实时订阅，连接时立即发送完整快照 | `text/event-stream; charset=utf-8` |
 
 公共响应头包含 `Cache-Control: no-store`（SSE 为 `no-cache, no-store`）、`X-Content-Type-Options: nosniff`、`Vary: Authorization`。
+
+### 常见问题
+
+| 现象 | 先检查什么 |
+| --- | --- |
+| 连接被拒绝，连 HTTP 状态码都没有 | 在设置页确认服务已启动，端口与命令一致。地址应是运行 SPW 的这台电脑上的 `127.0.0.1` |
+| 能看到歌名，读不到歌词 | 查看 `$s.lyrics.status`，用一首在 SPW 中能看到歌词的歌曲重试 |
+| 订阅后终端一直不返回提示符 | 收到第一条快照后保持连接是正常现象，按暂停验证是否收到事件 |
+| 重置令牌后无法重连 | 重新复制令牌，更新请求头，再建立连接 |
+| curl 能读，浏览器页面读不到 | 检查跨域和自定义请求头限制，先用上方安全约束核对接入方式 |
 
 ### 错误码
 
