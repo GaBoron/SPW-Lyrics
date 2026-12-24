@@ -8,9 +8,17 @@
 
 ## 最小接入
 
+**先确认运行位置。** JVM 指 Java 虚拟机，SPW 和它加载的 Java 或 Kotlin 插件运行在同一个 JVM 中。JMX 在这里相当于 SPW 进程内部的查询入口。单独打开终端运行 Java 程序会创建另一个 JVM，即使电脑上的 SPW 正在播放，也查不到它的歌词。
+
+### 第一步 · 把读取工具放进插件项目
+
 将 [CurrentLyrics.java](../api/CurrentLyrics.java) 复制到调用插件的 `src/main/java/dev/gaboron/spw/api/`，需要 JDK 17。保留版权声明，并随插件附带本仓库的 [MIT 许可证](../LICENSE)。完整可编译示例见 [CurrentLyricsExample.java](../examples/current-lyrics-api/CurrentLyricsExample.java)。
 
-在插件的刷新任务里调用下面的方法。返回空字符串时，用空内容替换旧歌词，避免下一首还在加载时显示上一首。
+如果项目主要用 Kotlin，也可以把 Java 文件放进同一模块的 Java 源码目录。保留文件里的 `package dev.gaboron.spw.api;`。编译器找不到 `CurrentLyrics` 时，先确认复制的是源码文件，并且当前模块会编译该目录。
+
+### 第二步 · 读取一次歌词
+
+下面是一个 Java 工具类。保存为 `LyricsReader.java`，放进调用方所在的包，在文件首行加上与调用方一致的 `package` 声明。然后在插件已有的刷新任务中调用 `LyricsReader.readBody()`。返回空字符串时，用空内容替换旧歌词，避免下一首还在加载时显示上一首。
 
 ```java
 import dev.gaboron.spw.api.CurrentLyrics;
@@ -26,7 +34,19 @@ class LyricsReader {
 }
 ```
 
-这里有两个容易忽略的细节。
+### 第三步 · 跟随切歌
+
+第一次读取成功后，让插件的刷新任务继续调用读取方法。需要显示同步歌词时，请保留完整快照，按下面的顺序更新界面。上面的工具类只演示取正文。
+
+| 读取结果 | 应做什么 |
+| --- | --- |
+| `CurrentLyrics.read()` 返回 `null` | 清空显示和缓存的歌曲身份，检查 Lyrics 是否启用 |
+| 会话或曲目变了 | 丢弃上一首的异步结果，重新判断当前状态 |
+| 状态为 `loading`、`empty` 等非 `ready` 值 | 清空旧歌词，继续等待下一次刷新 |
+| `ready` 且 `updating=true` | 保留可用正文，等版本变化再更新 |
+| 会话、曲目和快照版本都没变 | 可以跳过重复解析 |
+
+在[完整示例](../examples/current-lyrics-api/CurrentLyricsExample.java)中，先看 `poll()` 如何比较版本，再看 `clearLyrics()` 如何清空当前结果。
 
 - `available()` 在 `empty` 时也可能为真。判断能否显示歌词时要检查 `status`。
 - 想分开显示原文、翻译和音译时，读取 `snapshot.lyrics().lines()` 中的 `text`、`translation`、`romanization`，不用根据行序猜测。
@@ -107,6 +127,13 @@ helper 不创建线程、不缓存结果。调用方可在现有歌曲／歌词�
 切歌会改变身份令牌，包括经过加载回调的 A → B → A；元数据变化也可能使旧令牌失效。不要用 `trackKey` 单独判断异步工作的有效性。保存过的 `CompositeData`／Java record 是历史快照，调用方仍需继续读取以获知撤回或停用。
 
 ## 快捷操作
+
+给插件加搜索按钮时，保存界面当前对应的快照，例如命名为 `displayed`。用户点击后调用 `CurrentLyrics.openSearch(displayed)`。如果已切歌，旧请求可能被拒绝，此时应重新读取并刷新界面。不要自动对下一首歌重试。
+
+> [!WARNING]
+> `CurrentLyrics.rematch(displayed)` 会清除当前曲目的手动或本地覆盖。只在用户明确选择恢复自动匹配时调用，日常刷新只需 `read()`。
+
+下面是底层 JMX 操作签名。使用 Java 工具类时直接传快照即可。
 
 ```java
 boolean openSearch(String sessionId, long trackRevision, String trackKey);

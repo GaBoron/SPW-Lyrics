@@ -16,9 +16,34 @@
 
 将 [ExternalPlayback.java](../api/ExternalPlayback.java) 复制到音源插件的 `src/main/java/dev/gaboron/spw/api/`。该文件仅依赖 JDK 17，保留版权声明并随插件附带本仓库的 [MIT 许可证](../LICENSE)。完整可编译示例（含 `Controls`、`Extras`、异步 `publishLyrics`、心跳与交还）见 [ExternalPlaybackExample.java](../examples/external-playback-api/ExternalPlaybackExample.java)。
 
-### 从开始播放到交还
+### 第一步 · 注册自己的音源
 
-先按示例创建并注册 `playback`。下面各行代表**不同时间发生的操作**，请分别放入对应的回调。假设音量为 80%，播放速度为 1 倍。
+一个音源只创建一个 `ExternalPlayback` 实例，保存到插件字段中。切歌时复用它。如果只想发布歌曲和进度，可以先用单参数构造方法，暂时不用实现控制按钮和频谱。
+
+在 Java 文件顶部导入 `import dev.gaboron.spw.api.ExternalPlayback;`，然后把下面的字段放到音源插件类里。假设插件类只在启用时创建一次。
+
+```java
+private final ExternalPlayback playback = new ExternalPlayback("example.radio");
+```
+
+把 `example.radio` 换成你自己的稳定标识。它标识整个音源。同一个音源播出的不同歌曲则靠下面的 URI 区分。
+
+### 第二步 · 描述当前歌曲
+
+在开始播放的回调里创建曲目信息。这里的 180 秒要写成 180000 毫秒。
+
+```java
+var track = new ExternalPlayback.Track(
+    "urn:example:track:123", "示例歌曲", "示例歌手",
+    "示例专辑", "", 180_000L
+);
+```
+
+六个参数依次为曲目标识、歌名、歌手、专辑、封面地址和时长。没有封面就传空字符串，未知时长传 `0L`。实际接入时把当前 `track` 保存到插件字段中，暂停和交还回调也要用到它。换歌时更新这个字段。
+
+### 第三步 · 从开始播放到交还
+
+下面各行代表**不同时间发生的操作**，请分别放入对应的回调。假设音量为 80%，播放速度为 1 倍。
 
 ```java
 // 开始播放
@@ -40,6 +65,17 @@ playback.close();
 > [!IMPORTANT]
 > `active` 回答“现在该跟随哪个播放器”，`playing` 回答“进度是否在走”。如果一暂停就把 `active` 设为 `false`，歌词组件就会切回宿主。
 
+### 第四步 · 验证播放权
+
+| 操作 | active | playing | 预期结果 |
+| --- | --- | --- | --- |
+| 开始播放电台 | true | true | 歌词组件跟随电台，进度推进 |
+| 暂停电台，保持心跳 20 秒 | true | false | 仍显示电台曲目，进度不动 |
+| 恢复播放 | true | true | 从播放器实际位置继续 |
+| 切回 SPW | false | false | 歌词组件重新读取宿主曲目 |
+
+这些调用只报告状态。真正的播放、暂停和跳转仍由音源完成。比如用户拖到 45 秒，音源完成跳转后，再用实际位置调用 `publish`。
+
 ### 为什么需要心跳
 
 音源暂停时可能很久没有新进度。定期调用 `touch()` 表示音源仍在运行，这样即使没有新的播放事件，歌词也会留在当前曲目上。
@@ -51,6 +87,9 @@ playback.close();
 `touch()` 刷新租约并保留进度采样时间。停止更新超过 15 秒、失活或注销后，歌词插件恢复宿主来源。
 
 过期后再次 `publish` 或 `touch` 会作为新的激活，递增 `trackRevision`、清空旧歌词并重设激活时刻。`close()` 可重复调用，注销失败时可再次尝试。
+
+> [!TIP]
+> 暂停一会儿就跳回本地歌曲时，先看定时任务是否也跟着暂停了。暂停期间仍要每隔至多 5 秒调用一次 `touch()` 或 `publish(...)`。交还时先停掉任务，避免后续回调继续发布旧状态。
 
 ## 歌曲身份与元数据
 
