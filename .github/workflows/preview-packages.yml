@@ -36,12 +36,18 @@ jobs:
             throw "A full JDK 25 with java.base.jmod is required to build SPW Lyrics: $javaBase"
           }
 
-      - name: Build the plugin
-        if: github.event_name != 'pull_request'
-        run: .\gradlew.bat --no-daemon --console=plain plugin
+      # Generate LrcShare access code once for both the preview and regression checks.
+      - name: Build plugin and run regression checks
+        id: build
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            .\gradlew.bat --no-daemon --console=plain regressionTest
+          } else {
+            .\gradlew.bat --no-daemon --console=plain plugin regressionTest
+          }
 
       - name: Name preview package
-        if: github.event_name != 'pull_request'
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.build.outcome != 'skipped' }}
         id: package
         run: |
           $packages = @(Get-ChildItem -LiteralPath build/libs -Filter '*.spmod' -File)
@@ -56,7 +62,7 @@ jobs:
           "path=$path" >> $env:GITHUB_OUTPUT
 
       - name: Upload preview package
-        if: github.event_name != 'pull_request'
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         id: upload
         uses: actions/upload-artifact@v7
         with:
@@ -66,7 +72,7 @@ jobs:
           retention-days: 14
 
       - name: Add download link to run summary
-        if: github.event_name != 'pull_request'
+        if: ${{ !cancelled() && steps.upload.outcome == 'success' }}
         env:
           ARTIFACT_NAME: ${{ steps.package.outputs.name }}
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
@@ -76,6 +82,3 @@ jobs:
           "[$env:ARTIFACT_NAME]($env:ARTIFACT_URL)" >> $env:GITHUB_STEP_SUMMARY
           "" >> $env:GITHUB_STEP_SUMMARY
           "Commit: $env:GITHUB_SHA. GitHub sign-in is required. The download expires after 14 days. This is not a Release." >> $env:GITHUB_STEP_SUMMARY
-
-      - name: Run existing regression checks
-        run: .\gradlew.bat --no-daemon --console=plain regressionTest
