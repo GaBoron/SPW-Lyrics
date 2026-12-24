@@ -12,7 +12,7 @@ import dev.gaboron.spwlyrics.integration.timingui.LyricsTimingController
 import dev.gaboron.spwlyrics.integration.timingui.TimingPanel
 
 internal enum class MetadataLyricsView(val title: String) {
-    STRUCTURED("逐句编辑"), SOURCE("编辑原文"), PREVIEW("歌词预览"), TIMING("打轴")
+    STRUCTURED("逐句编辑"), SOURCE("编辑原文"), PREVIEW("歌词预览"), DIFF("差异对比"), TIMING("打轴")
 }
 
 @Composable
@@ -30,6 +30,7 @@ internal fun MetadataLyricsPanel(controller: MetadataEditorController, timing: L
                     when (section) {
                         MetadataLyricsView.STRUCTURED -> MetadataStructuredEditor(controller)
                         MetadataLyricsView.PREVIEW -> MetadataLyricsPreview(state)
+                        MetadataLyricsView.DIFF -> MetadataLyricsDiff(state)
                         else -> MetadataTextArea(state.draft.lyrics, controller::lyrics, Modifier.fillMaxSize(),
                             enabled = state.loaded != null && !state.busy, invalid = state.previewError != null,
                             placeholder = "粘贴 TTML、LRC、增强 LRC 或 SPL，也可以从搜索结果或歌词文件导入。")

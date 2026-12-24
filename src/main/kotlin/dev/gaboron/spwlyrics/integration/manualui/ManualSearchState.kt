@@ -22,6 +22,8 @@ internal data class ManualSearchState(
     val automatic: CandidateScore? = null,
     val applied: CandidateScore? = null,
     val appliedContent: LyricsPlaybackContent = LyricsPlaybackContent(),
+    val currentDocument: LyricsDocument? = null,
+    val currentMainAgent: String = "v1",
     val automaticDocument: LyricsDocument? = null,
     val matchingAutomatic: Boolean = false,
     val sourceStatuses: Map<LyricsSource, ProviderSearchStatus> = ProviderSearchStatus.unchecked(LyricsPreferences.DEFAULT_ENABLED_SOURCES),

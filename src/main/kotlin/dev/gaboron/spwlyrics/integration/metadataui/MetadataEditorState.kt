@@ -28,6 +28,8 @@ internal data class MetadataEditorState(
     val draft: AudioMetadata = AudioMetadata(),
     val format: MetadataLyricsFormat = MetadataLyricsFormat.TTML,
     val lyricsWritingEnabled: Boolean = true,
+    val originalPreview: LyricsDocument? = null,
+    val originalMainAgent: String = "v1",
     val preview: LyricsDocument? = null,
     val structured: EditableLyrics? = null,
     val structuredError: String? = null,

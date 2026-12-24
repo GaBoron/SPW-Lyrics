@@ -4,7 +4,10 @@ import dev.gaboron.spwlyrics.integration.tutorialui.tutorialTarget
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.*
@@ -13,6 +16,7 @@ import dev.gaboron.spwlyrics.integration.composeui.DesktopButton
 import dev.gaboron.spwlyrics.integration.composeui.DesktopCheck
 import dev.gaboron.spwlyrics.domain.OnlineMetadataImport
 import dev.gaboron.spwlyrics.domain.AudioMetadataField
+import dev.gaboron.spwlyrics.domain.LyricsDiff
 import dev.gaboron.spwlyrics.domain.LyricsPart
 import dev.gaboron.spwlyrics.domain.availableParts
 import dev.gaboron.spwlyrics.codec.selectParts
@@ -63,7 +67,31 @@ internal fun MetadataImportPanel(controller: MetadataEditorController, pending: 
                         }
                     }
                     val lines = remember(document, pending.lyricsParts) { document.lines.selectParts(pending.lyricsParts) }
-                    LyricsDocumentPreview(lines, pending.lyricsMainAgent, state.importId, Modifier.fillMaxWidth().height(320.dp))
+                    val canCompare = state.preview != null
+                    var showDiff by remember(state.importId, canCompare) { mutableStateOf(canCompare) }
+                    if (canCompare) {
+                        LyricsTabs(listOf("差异对比", "歌词预览"), if (showDiff) 0 else 1, { showDiff = it == 0 }, compact = true)
+                    }
+                    if (canCompare && showDiff) {
+                        val diff = remember(state.preview, state.previewMainAgent, lines, pending.lyricsMainAgent) {
+                            LyricsDiff.compareLines(
+                                oldLines = state.preview.lines,
+                                newLines = lines,
+                                oldMainAgent = state.previewMainAgent,
+                                newMainAgent = pending.lyricsMainAgent,
+                            )
+                        }
+                        LyricsDiffView(
+                            diff = diff,
+                            resetKey = state.importId to pending.lyricsParts,
+                            modifier = Modifier.fillMaxWidth().height(360.dp),
+                            oldLabel = "当前草稿",
+                            newLabel = "待导入歌词",
+                            noChangesDetail = "待导入歌词与当前草稿的解析内容一致。",
+                        )
+                    } else {
+                        LyricsDocumentPreview(lines, pending.lyricsMainAgent, state.importId, Modifier.fillMaxWidth().height(320.dp))
+                    }
                 } else Text(pending.lyricsText)
             } else {
                 LyricsStatus("此候选没有可导入的歌词，可更换歌词来源后重试。")

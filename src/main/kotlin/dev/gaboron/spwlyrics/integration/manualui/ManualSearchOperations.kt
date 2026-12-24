@@ -22,6 +22,7 @@ internal interface ManualSearchOperations {
     fun defaultContentMode(): LyricsContentMode = LyricsContentMode.DEFAULT
     fun enabledSources(): Set<LyricsSource> = LyricsPreferences.DEFAULT_ENABLED_SOURCES
     fun applied(query: TrackQuery): ManualLyricsSelection?
+    fun currentLyrics(query: TrackQuery): LyricsDocument? = null
     fun search(query: TrackQuery, keywords: String, source: LyricsSource?,
         onStatus: (ProviderSearchStatus) -> Unit): List<CandidateScore>
     fun preview(candidate: LyricsCandidate): ResolvedLyrics?

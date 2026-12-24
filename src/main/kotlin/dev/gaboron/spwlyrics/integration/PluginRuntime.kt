@@ -340,6 +340,17 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             override fun enabledSources() = settings?.lyricsPreferences()?.enabledSources
                 ?: dev.gaboron.spwlyrics.domain.LyricsPreferences.DEFAULT_ENABLED_SOURCES
             override fun applied(query: TrackQuery) = coordinator?.manualSelection(query)
+            override fun currentLyrics(query: TrackQuery): LyricsDocument? {
+                val selection = coordinator?.currentLyrics()?.takeIf { it.query == query } ?: return null
+                val raw = selection.document ?: if (query.isExternalPlayback) {
+                    externalPlayback.snapshot()?.takeIf { it.identity == externalTrackIdentity(query) }?.let(::originalExternalLyrics)
+                } else {
+                    localTtmlLyrics.original(query.path, selection.embedded)
+                }
+                return raw?.let {
+                    if (selection.delayMs != 0) dev.gaboron.spwlyrics.codec.LyricsTimingOffset.shift(it, selection.delayMs) else it
+                }
+            }
             override fun currentQuery() = this@PluginRuntimeSession.currentQuery()
             override fun search(query: TrackQuery, keywords: String, source: LyricsSource?, onStatus: (ProviderSearchStatus) -> Unit) =
                 checkNotNull(coordinator) { "歌词搜索尚未启用。" }.searchManual(query, keywords, source, onStatus)
