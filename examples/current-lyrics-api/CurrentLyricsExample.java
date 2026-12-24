@@ -16,7 +16,9 @@ public final class CurrentLyricsExample {
         CurrentLyrics.Snapshot snapshot = CurrentLyrics.read();
         // 独立运行或 Lyrics 未启用时，当前 JVM 里找不到可用端点。
         if (snapshot == null) {
-            clearLyrics("unavailable");
+            latest = null;
+            lastSessionId = "";
+            clearDisplay("unavailable");
             return;
         }
 
@@ -37,13 +39,13 @@ public final class CurrentLyricsExample {
 
         lastTrackRevision = id.trackRevision();
         lastRevision = snapshot.revision();
-        latest = snapshot;
 
         CurrentLyrics.Lyrics lyrics = snapshot.lyrics();
+        latest = snapshot; // 即使还没找到歌词，也可以为当前歌曲打开搜索。
         // empty 也可能返回 available=true，例如明确标记的纯音乐。
         // 只有 ready 才能展示正文；加载中、无歌词等状态都要清除上一首的内容。
         if (!lyrics.available() || !"ready".equals(lyrics.status())) {
-            clearLyrics(lyrics.status());
+            clearDisplay(lyrics.status());
             return;
         }
 
@@ -60,6 +62,19 @@ public final class CurrentLyricsExample {
             offsetMs,
             lyrics.updating()
         );
+        printLines(lyrics);
+    }
+
+    // 没有结构化行的旧版本仍可读取上面的 TTML 或 SPL。
+    static void printLines(CurrentLyrics.Lyrics lyrics) {
+        for (var line : lyrics.lines()) {
+            // 时间单位是毫秒，-1 表示未知。这里输出原始时间，不提前叠加偏移。
+            String voice = line.background() ? "背景人声" : "主唱";
+            System.out.printf("[%d → %d] %s %s %s%n",
+                line.startMs(), line.endMs(), voice, line.agent(), line.text());
+            if (!line.translation().isEmpty()) System.out.println("翻译：" + line.translation());
+            if (!line.romanization().isEmpty()) System.out.println("音译：" + line.romanization());
+        }
     }
 
     // 搜索按钮使用界面对应的快照，避免切歌后误操作下一首。返回 true 表示请求已入队。
@@ -72,9 +87,8 @@ public final class CurrentLyricsExample {
         return CurrentLyrics.rematch(latest);
     }
 
-    private void clearLyrics(String status) {
-        // 同时丢弃按钮使用的旧快照。实际插件还应在这里清空界面。
-        latest = null;
+    private void clearDisplay(String status) {
+        // 实际插件在这里清空歌词控件。按钮是否可用取决于有没有当前曲目的快照。
         System.out.printf("[clear] status=%s%n", status);
     }
 

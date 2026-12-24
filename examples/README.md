@@ -84,11 +84,11 @@ python examples/local-lyrics-api/client.py          # 持续订阅 GET /v1/event
 
 ```powershell
 # Current Lyrics API 示例
-javac --release 17 -d "$env:TEMP\spw-api-examples" api/CurrentLyrics.java examples/current-lyrics-api/CurrentLyricsExample.java
+javac -encoding UTF-8 --release 17 -d "$env:TEMP\spw-api-examples" api/CurrentLyrics.java examples/current-lyrics-api/CurrentLyricsExample.java
 java -cp "$env:TEMP\spw-api-examples" CurrentLyricsExample
 
 # External Playback API 示例
-javac --release 17 -d "$env:TEMP\spw-api-examples" api/ExternalPlayback.java examples/external-playback-api/ExternalPlaybackExample.java
+javac -encoding UTF-8 --release 17 -d "$env:TEMP\spw-api-examples" api/ExternalPlayback.java examples/external-playback-api/ExternalPlaybackExample.java
 java -cp "$env:TEMP\spw-api-examples" ExternalPlaybackExample
 ```
 
@@ -98,3 +98,54 @@ java -cp "$env:TEMP\spw-api-examples" ExternalPlaybackExample
 | `ExternalPlaybackExample` | 以 `Published identity:` 开头的身份信息 | 把[发布与交还](../docs/external-playback-api.md#最小接入)接到音源实际的播放回调 |
 
 外部播放示例会在自己的进程里注册 JMX 对象，演示状态发布和交还，退出时注销。运行后 SPW 没有切歌是正常的。
+
+### 读取结构化歌词与绑定按钮
+
+[CurrentLyricsExample.java](current-lyrics-api/CurrentLyricsExample.java) 中的 `printLines` 分别读取原文、翻译、音译、声部和起止时间。以下三处调用共用一个实例。把它们放进对应回调，避免在刷新时反复触发搜索。
+
+```java
+// 插件创建时保存为字段
+private final CurrentLyricsExample reader = new CurrentLyricsExample();
+
+// 由现有的刷新任务调用
+void onRefresh() { reader.poll(); }
+
+// 仅在用户点击搜索时调用
+boolean onSearchClick() { return reader.openSearchForCurrent(); }
+
+// 仅在用户确认清除手动或本地覆盖并恢复自动匹配后调用
+boolean onRematchConfirmed() { return reader.rematchCurrent(); }
+```
+
+两个按钮返回 `true` 表示请求已入队。独立运行没有宿主端点，无法在 SPW 打开窗口。切歌后请求被拒绝时，先刷新界面，别对新歌自动重试。
+
+### 让调用方和音源在同一进程里通信
+
+运行 [PlaybackExchangeExample.java](external-playback-api/PlaybackExchangeExample.java) 即可观察完整交换过程，不需要启动 SPW。
+
+```powershell
+javac -encoding UTF-8 --release 17 -d "$env:TEMP\spw-api-examples" api/ExternalPlayback.java examples/external-playback-api/PlaybackExchangeExample.java
+java -cp "$env:TEMP\spw-api-examples" PlaybackExchangeExample
+```
+
+| 看哪里 | 能看到什么 |
+| --- | --- |
+| `main` | 模拟音源发布曲目，用 `setSourceLyrics` 设置已有的 LRC。异步取词时参考另一个示例中的 `identity` 和 `publishLyrics` |
+| `connect` | 通过 JMX 检查协议版本，读取快照，用同一份快照的会话、选曲序号和 URI 发起请求 |
+| `show` | 先读到音源原文，提交 TTML 后读到匹配结果，撤回后再次读到原文 |
+| `Extras` | 读取模拟频谱（48000 Hz、16 个点）和后续歌曲，使用队列令牌 101 点歌 |
+| `log` | 打印播放、暂停、跳转、音量、模式、队列、上一首和下一首共 8 条控制请求 |
+
+示例固定连接自己注册的音源。控制回调只记录参数，不会真的切歌。真实播放器处理命令时请参考 [ExternalPlaybackExample.java](external-playback-api/ExternalPlaybackExample.java) 的 `handleControl` 和 `applyControl`，在切歌后重新读取身份。
+
+### 选用哪个构造方法
+
+同一个音源只选一种注册方式。下面的 `controls` 是控制回调，`extras` 提供队列或频谱。
+
+```java
+new ExternalPlayback("example.player");                   // 仅发布状态
+new ExternalPlayback("example.player", controls);         // 同时接收控制命令
+new ExternalPlayback("example.player", controls, extras); // 额外提供队列或频谱
+```
+
+实际使用时保存返回的实例，退出时调用 `close()`。不要把三行连续执行。
