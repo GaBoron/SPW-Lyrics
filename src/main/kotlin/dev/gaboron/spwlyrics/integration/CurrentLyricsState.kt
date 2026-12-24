@@ -8,6 +8,17 @@ import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import java.util.UUID
 
+/** Structured line metadata exposed to in-process consumers so secondary roles survive SPL encoding. */
+internal data class CurrentLyricsLine(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String,
+    val translation: String,
+    val romanization: String,
+    val background: Boolean,
+    val agent: String,
+)
+
 /** Immutable snapshot derived from the active track and selection slot without starting searches. */
 internal data class CurrentLyricsSnapshot(
     val sessionId: String,
@@ -20,6 +31,7 @@ internal data class CurrentLyricsSnapshot(
     val format: String,
     val ttml: String,
     val spl: String,
+    val lines: List<CurrentLyricsLine>,
     val offsetMs: Long,
     val trackOffsetMs: Long,
     val sourceOffsetMs: Long,
@@ -130,8 +142,23 @@ internal class CurrentLyricsState(
         val instrumental = document != null && document.isInstrumental
         val empty = document != null && (document.lines.isEmpty() || instrumental)
         val raw = document?.rawTtml.orEmpty().takeUnless { empty }.orEmpty()
-        // Never apply per-track/external offsets to TTML or SPL here; clients apply offsetMs once.
+        // Never apply per-track/external offsets to TTML, SPL or structured lines here; clients apply offsetMs once.
         val spl = if (document == null || empty) "" else SpwLyricsEncoder.encode(document)
+        val lines = if (document == null || empty) {
+            emptyList()
+        } else {
+            document.lines.take(20_000).map { line ->
+                CurrentLyricsLine(
+                    startMs = line.startMs ?: -1L,
+                    endMs = line.effectiveEndMs() ?: -1L,
+                    text = line.text,
+                    translation = line.translation.orEmpty(),
+                    romanization = line.romanization.orEmpty(),
+                    background = line.background,
+                    agent = line.agent.orEmpty(),
+                )
+            }
+        }
         val trackOffset = selected?.delayMs?.toLong() ?: 0L
         val sourceOffset = (document?.metadata?.get(EXTERNAL_SOURCE_OFFSET)?.firstOrNull()?.toLongOrNull() ?: 0L)
             .coerceIn(-600_000, 600_000)
@@ -169,6 +196,7 @@ internal class CurrentLyricsState(
             },
             ttml = raw,
             spl = spl,
+            lines = lines,
             offsetMs = (trackOffset + sourceOffset).coerceIn(-600_000, 600_000),
             trackOffsetMs = trackOffset,
             sourceOffsetMs = sourceOffset,

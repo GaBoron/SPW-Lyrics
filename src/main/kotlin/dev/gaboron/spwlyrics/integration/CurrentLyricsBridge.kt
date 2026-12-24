@@ -8,6 +8,7 @@ import java.util.concurrent.Executors
 import javax.management.MBeanServer
 import javax.management.ObjectName
 import javax.management.StandardMBean
+import javax.management.openmbean.ArrayType
 import javax.management.openmbean.CompositeData
 import javax.management.openmbean.CompositeDataSupport
 import javax.management.openmbean.CompositeType
@@ -101,6 +102,7 @@ internal class CurrentLyricsBridge(
             "format" to snapshot.format,
             "ttml" to snapshot.ttml,
             "spl" to snapshot.spl,
+            "lines" to encodeLines(snapshot.lines),
             "offsetMs" to snapshot.offsetMs,
             "trackOffsetMs" to snapshot.trackOffsetMs,
             "sourceOffsetMs" to snapshot.sourceOffsetMs,
@@ -113,10 +115,27 @@ internal class CurrentLyricsBridge(
             when (field) {
                 is String -> SimpleType.STRING
                 is Boolean -> SimpleType.BOOLEAN
+                is Array<*> -> LINES_TYPE
                 else -> SimpleType.LONG
             } as OpenType<*>
         }.toTypedArray()
         return CompositeDataSupport(CompositeType("CurrentLyricsSnapshot", "CurrentLyricsSnapshot", keys, keys, types), fields)
+    }
+
+    private fun encodeLines(lines: List<CurrentLyricsLine>): Array<CompositeData> = Array(lines.size) { index ->
+        val line = lines[index]
+        CompositeDataSupport(
+            LINE_TYPE,
+            linkedMapOf<String, Any>(
+                "startMs" to line.startMs,
+                "endMs" to line.endMs,
+                "text" to line.text,
+                "translation" to line.translation,
+                "romanization" to line.romanization,
+                "background" to line.background,
+                "agent" to line.agent,
+            ),
+        )
     }
 
     override fun openSearch(sessionId: String, trackRevision: Long, trackKey: String): Boolean =
@@ -164,5 +183,17 @@ internal class CurrentLyricsBridge(
 
     companion object {
         val NAME = ObjectName("dev.gaboron.spw:type=Lyrics,version=1")
+        private val LINE_KEYS = arrayOf("startMs", "endMs", "text", "translation", "romanization", "background", "agent")
+        private val LINE_TYPES = arrayOf<OpenType<*>>(
+            SimpleType.LONG,
+            SimpleType.LONG,
+            SimpleType.STRING,
+            SimpleType.STRING,
+            SimpleType.STRING,
+            SimpleType.BOOLEAN,
+            SimpleType.STRING,
+        )
+        private val LINE_TYPE = CompositeType("CurrentLyricsLine", "CurrentLyricsLine", LINE_KEYS, LINE_KEYS, LINE_TYPES)
+        private val LINES_TYPE = ArrayType<CompositeData>(1, LINE_TYPE)
     }
 }

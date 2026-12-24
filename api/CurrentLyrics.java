@@ -4,6 +4,8 @@
 package dev.gaboron.spw.api;
 
 import java.lang.management.ManagementFactory;
+import java.util.ArrayList;
+import java.util.List;
 import javax.management.MBeanServer;
 import javax.management.ObjectName;
 import javax.management.openmbean.CompositeData;
@@ -21,9 +23,18 @@ public final class CurrentLyrics {
         String playbackProvider, String playbackUri, String playbackSessionId, long playbackTrackRevision,
         String playbackObjectName) {}
 
-    /** TTML and SPL have no per-track API offset applied. Apply offsetMs once while rendering. */
+    /** Structured lyric line with separated translation and romanization (timestamps unshifted, -1 when unknown). */
+    public record Line(long startMs, long endMs, String text, String translation, String romanization,
+        boolean background, String agent) {}
+
+    /** TTML, SPL and structured lines have no per-track API offset applied. Apply offsetMs once while rendering. */
     public record Lyrics(String origin, String source, String sourceName, String format, String ttml, String spl,
-        long offsetMs, long trackOffsetMs, long sourceOffsetMs, String status, boolean updating) {
+        long offsetMs, long trackOffsetMs, long sourceOffsetMs, String status, boolean updating, List<Line> lines) {
+        public Lyrics(String origin, String source, String sourceName, String format, String ttml, String spl,
+            long offsetMs, long trackOffsetMs, long sourceOffsetMs, String status, boolean updating) {
+            this(origin, source, sourceName, format, ttml, spl, offsetMs, trackOffsetMs, sourceOffsetMs,
+                status, updating, List.of());
+        }
         public boolean available() { return status.equals("ready") || status.equals("empty"); }
     }
 
@@ -46,7 +57,7 @@ public final class CurrentLyrics {
             Lyrics lyrics = new Lyrics(text(data, "origin"), text(data, "source"), text(data, "sourceName"),
                 text(data, "format"), text(data, "ttml"), text(data, "spl"), number(data, "offsetMs"),
                 number(data, "trackOffsetMs"), number(data, "sourceOffsetMs"), text(data, "status"),
-                Boolean.TRUE.equals(data.get("updating")));
+                Boolean.TRUE.equals(data.get("updating")), lines(data));
             return new Snapshot(identity, number(data, "revision"), track, lyrics, number(data, "updatedAtNanos"));
         } catch (Exception | LinkageError unavailable) {
             return null;
@@ -69,6 +80,18 @@ public final class CurrentLyrics {
         } catch (Exception | LinkageError unavailable) {
             return false;
         }
+    }
+
+    private static List<Line> lines(CompositeData data) {
+        if (!data.containsKey("lines") || !(data.get("lines") instanceof Object[] rawLines)) return List.of();
+        List<Line> result = new ArrayList<>(rawLines.length);
+        for (Object item : rawLines) {
+            if (!(item instanceof CompositeData row)) continue;
+            result.add(new Line(number(row, "startMs"), number(row, "endMs"), text(row, "text"),
+                text(row, "translation"), text(row, "romanization"), Boolean.TRUE.equals(row.get("background")),
+                text(row, "agent")));
+        }
+        return List.copyOf(result);
     }
 
     private static String text(CompositeData data, String key) {

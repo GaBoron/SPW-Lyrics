@@ -50,6 +50,7 @@ helper 不创建线程、不缓存结果。调用方可在现有歌曲／歌词�
 | `source`、`sourceName` | `String`，歌词来源枚举标识与显示名称；无正文时为空 |
 | `format` | `String`，`ttml`、`lrc`、`plain` 或 `empty`；无正文时为空 |
 | `ttml`、`spl` | `String`，原始 TTML（如有）和普通／SPW 扩展 LRC；`plain` 时 SPL 为普通文本 |
+| `lines` | `CompositeData[]`（`CurrentLyrics.Line`），结构化歌词行，显式区分 `translation` 与 `romanization`（包括中文谐音/空耳音译）；每行含 `startMs`（`Long`，未知 `-1`）、`endMs`（`Long`，未知 `-1`）、`text`、`translation`、`romanization`（`String`）、`background`（`Boolean`）、`agent`（`String`）；未叠加 `offsetMs`，旧调用方按字段名读取时可安全忽略 |
 | `offsetMs` | `Long`，合并后的有效偏移，限制在 ±600000 毫秒 |
 | `trackOffsetMs`、`sourceOffsetMs` | `Long`，单曲设置与外部原始来源的偏移分量 |
 | `status`、`updating` | `String`、`Boolean`，见上表 |

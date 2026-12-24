@@ -649,6 +649,44 @@ object LocalApiChecks {
             // JMX preserves "empty" for instrumental lyrics.
             check(data["status"] == "empty")
             check(data["offsetMs"] == 120L)
+            check((data["lines"] as Array<*>).isEmpty())
+
+            val krcDoc = LyricsDocument(
+                LyricsSource.KUGOU,
+                LyricsFormat.KRC,
+                listOf(
+                    LyricLine(
+                        startMs = 629L,
+                        endMs = 2485L,
+                        text = "멈춘 시간 속",
+                        translation = "寻找在停滞的时间里",
+                        romanization = "蒙村  西甘  嗖",
+                        background = false,
+                        agent = "v1",
+                    ),
+                ),
+            )
+            val krcState = CurrentLyricsState(
+                current = { query },
+                selection = { CurrentLyricsSelection(query, krcDoc, 0, false, 2L, false, false) },
+                original = { _, _ -> null },
+            )
+            bridge.close()
+            val krcBridge = CurrentLyricsBridge(krcState, canOpenSearch = { false }, open = { _, _ -> }, match = { _, _ -> }, server = mbeanServer)
+            krcBridge.start()
+            try {
+                val krcData = mbeanServer.getAttribute(CurrentLyricsBridge.NAME, "Snapshot") as CompositeData
+                val rows = krcData["lines"] as Array<*>
+                check(rows.size == 1)
+                val row = rows[0] as CompositeData
+                check(row["startMs"] == 629L && row["endMs"] == 2485L)
+                check(row["text"] == "멈춘 시간 속")
+                check(row["translation"] == "寻找在停滞的时间里")
+                check(row["romanization"] == "蒙村  西甘  嗖")
+                check(row["background"] == false && row["agent"] == "v1")
+            } finally {
+                krcBridge.close()
+            }
         } finally {
             bridge.close()
         }
