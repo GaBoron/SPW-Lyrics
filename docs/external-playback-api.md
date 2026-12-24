@@ -8,26 +8,7 @@
 
 ## 最小接入
 
-将 [ExternalPlayback.java](../api/ExternalPlayback.java) 复制到音源插件的 `src/main/java/dev/gaboron/spw/api/`。该文件仅依赖 JDK 17，保留版权声明并随插件附带本仓库的 [MIT 许可证](../LICENSE)。
-
-```java
-import dev.gaboron.spw.api.ExternalPlayback;
-
-// 插件启动时创建，provider ID 使用自己的稳定名称。
-var source = new ExternalPlayback("example.player");
-var track = new ExternalPlayback.Track(
-    "urn:example:track:123", "歌曲", "歌手", "专辑", "", 180_000);
-source.publish(track, true, true, 0, 80, 1.0);
-
-// 有来源歌词时可提供。没有时由 SPW Lyrics 按用户选择的策略匹配。
-source.setSourceLyrics(ExternalPlayback.Lyrics.lrc("[00:01.00]第一句", 0));
-
-// 在现有状态刷新任务中每秒调用，暂停时也继续保持租约。
-source.touch();
-
-// 插件停用、卸载时调用。
-source.close();
-```
+将 [ExternalPlayback.java](../api/ExternalPlayback.java) 复制到音源插件的 `src/main/java/dev/gaboron/spw/api/`。该文件仅依赖 JDK 17，保留版权声明并随插件附带本仓库的 [MIT 许可证](../LICENSE)。完整可编译示例（含 `Controls`、`Extras`、异步 `publishLyrics`、心跳与交还）见 [ExternalPlaybackExample.java](../examples/external-playback-api/ExternalPlaybackExample.java)。
 
 `publish(track, active, playing, positionMs, volumePercent, playbackSpeed)` 在元数据、进度或播放状态变化时调用。`active` 表示本机当前选择这个来源，暂停时保持 `active=true`、`playing=false`。交还播放时发布 `active=false`。音源插件可使用已有 ticker 每秒 `publish` 或 `touch`，两次调用间隔应小于等于 5 秒。helper 自身不创建后台任务。
 
@@ -48,23 +29,7 @@ source.close();
 
 ## 接入控制
 
-控制是可选能力。未提供回调或不支持的动作返回 `false`。`Controls` 在来源锁内执行，应立即完成校验或投递到已有命令队列。
-
-```java
-private ExternalPlayback external;
-
-void connectPlayer() {
-    external = new ExternalPlayback("example.player", (expected, command, value) -> {
-        if (!java.util.Set.of("play", "pause", "seek").contains(command)) return false;
-        playerCommands.execute(() -> {
-            if (external.isCurrent(expected)) dispatchToPlayer(command, value);
-        });
-        return true;
-    });
-}
-```
-
-`playerCommands` 和 `dispatchToPlayer` 由音源插件提供。异步后端在实际执行前再次检查 `isCurrent(expected)`，避免排队期间切歌或交接后执行旧命令。返回 `true` 表示接受请求，最终播放状态由后续 `publish` 确认。
+控制是可选能力。未提供回调或不支持的动作返回 `false`。`Controls` 在来源锁内执行，应立即完成校验或投递到已有命令队列。异步后端在实际执行前再次检查 `isCurrent(expected)`，避免排队期间切歌或交接后执行旧命令；完整实现见 [ExternalPlaybackExample.java](../examples/external-playback-api/ExternalPlaybackExample.java)。返回 `true` 表示接受请求，最终播放状态由后续 `publish` 确认。
 
 | 动作 | `value` |
 | --- | --- |

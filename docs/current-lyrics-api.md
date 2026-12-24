@@ -4,26 +4,9 @@
 
 ## 最小接入
 
-将 [CurrentLyrics.java](../api/CurrentLyrics.java) 复制到调用插件的 `src/main/java/dev/gaboron/spw/api/`，需要 JDK 17。保留版权声明，并随插件附带本仓库的 [MIT 许可证](../LICENSE)。
+将 [CurrentLyrics.java](../api/CurrentLyrics.java) 复制到调用插件的 `src/main/java/dev/gaboron/spw/api/`，需要 JDK 17。保留版权声明，并随插件附带本仓库的 [MIT 许可证](../LICENSE)。完整可编译示例见 [CurrentLyricsExample.java](../examples/current-lyrics-api/CurrentLyricsExample.java)。
 
-```java
-import dev.gaboron.spw.api.CurrentLyrics;
-
-var snapshot = CurrentLyrics.read();
-if (snapshot == null || !snapshot.lyrics().available()) {
-    // 撤下之前显示的歌词；不能沿用上一首的内容。
-} else {
-    var identity = snapshot.identity();
-    var lyrics = snapshot.lyrics();
-    // 使用 lyrics.ttml() 或 lyrics.spl()，渲染时仅应用一次 lyrics.offsetMs()。
-}
-
-// 用户点击相关按钮时调用，传入按钮所对应的快照。
-boolean queued = CurrentLyrics.openSearch(snapshot);
-// 或：CurrentLyrics.rematch(snapshot);
-```
-
-helper 不创建线程、不缓存结果。调用方可在现有歌曲／歌词刷新任务中读取，并比较 `sessionId`、`trackRevision` 和 `revision`。收到 `null` 或不可用状态后，应清除之前的歌词。插件停用后端点注销，重新启用会生成不同的 `sessionId`。
+helper 不创建线程、不缓存结果。调用方可在现有歌曲／歌词刷新任务中读取，并比较 `sessionId`、`trackRevision` 和 `revision`。收到 `null` 或非 `ready` 状态后，应清除之前的歌词。插件停用后端点注销，重新启用会生成不同的 `sessionId`。
 
 ## 快照与来源
 
