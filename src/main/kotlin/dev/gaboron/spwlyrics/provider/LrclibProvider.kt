@@ -27,7 +27,7 @@ import kotlin.math.roundToLong
  */
 class LrclibProvider(
     private val http: ProviderHttp,
-    private val appVersion: String = "5.0.0",
+    private val appVersion: String = "5.0.1",
     private val minIntervalMillis: Long = MIN_INTERVAL_MILLIS,
     private val maxAttempts: Int = MAX_ATTEMPTS,
     private val retryBudgetMillis: Long = RETRY_BUDGET_MILLIS,
