@@ -93,6 +93,8 @@ dependencies {
     compileOnly("org.pf4j:pf4j:3.12.0")
 
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    implementation("org.eclipse.jetty:jetty-server:12.1.16")
+    implementation("org.slf4j:slf4j-nop:2.0.20")
     implementation("com.github.houbb:opencc4j:1.14.0")
     implementation("net.jthink:jaudiotagger:3.0.1")
     implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")

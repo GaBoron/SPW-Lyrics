@@ -24,11 +24,13 @@ class PluginSettings(
     private val performance: PluginPerformance = PluginPerformance(),
     private val onContentChanged: () -> Unit = {},
     private val onLogLevel: (LogLevel) -> Unit = {},
+    private val onLocalApiEnabledChanged: (Boolean) -> Unit = {},
 ) : AutoCloseable {
     private val initialConfig = manager.getConfig(CONFIG_FILE)
     private val replacementPolicy = AtomicReference(readPolicy(initialConfig))
     private val selection = AtomicReference(readSelection(initialConfig))
     private val contentMode = AtomicReference(readContentMode(initialConfig))
+    private val localApiEnabled = AtomicReference(readLocalApiEnabled(initialConfig))
     private val lock = Any()
     @Volatile private var closed = false
     private var revision = 0L
@@ -63,7 +65,8 @@ class PluginSettings(
         val nextPolicy = readPolicy(config)
         val nextSelection = readSelection(config)
         val nextContent = readContentMode(config)
-        val (selectionChanged, contentChanged) = synchronized(lock) {
+        val nextLocalApi = readLocalApiEnabled(config)
+        val (selectionChanged, contentChanged, localApiChanged) = synchronized(lock) {
             if (closed || revision != expected) return
             onLogLevel(readLevel(config))
             val policyChanged = replacementPolicy.getAndSet(nextPolicy) != nextPolicy
@@ -72,10 +75,15 @@ class PluginSettings(
                 PluginLog.warning("所有在线歌词来源均已关闭")
                 notify("所有在线歌词来源均已关闭，自动匹配将暂停。")
             }
-            (sourcesChanged || policyChanged) to (contentMode.getAndSet(nextContent) != nextContent)
+            Triple(
+                sourcesChanged || policyChanged,
+                contentMode.getAndSet(nextContent) != nextContent,
+                localApiEnabled.getAndSet(nextLocalApi) != nextLocalApi,
+            )
         }
         if (!closed && contentChanged) onContentChanged()
         if (!closed && selectionChanged) onSelectionChanged()
+        if (!closed && localApiChanged) onLocalApiEnabledChanged(nextLocalApi)
     }
 
     init {
@@ -86,6 +94,20 @@ class PluginSettings(
     fun automaticReplacementPolicy(): AutomaticReplacementPolicy = replacementPolicy.get()
     fun lyricsPreferences(): LyricsPreferences = selection.get()
     fun defaultLyricsContent(): LyricsContentMode = contentMode.get()
+    fun localApiEnabled(): Boolean = localApiEnabled.get()
+
+    fun setLocalApiEnabled(enabled: Boolean) {
+        val target = manager.getConfig(CONFIG_FILE)
+        runCatching { target.reload() }
+        synchronized(lock) {
+            localApiEnabled.set(enabled)
+        }
+        target.set(LOCAL_API_ENABLED_KEY, enabled)
+        check(target.save()) { "save local_api_enabled failed" }
+    }
+
+    private fun readLocalApiEnabled(config: ConfigHelper): Boolean =
+        runCatching { config.get(LOCAL_API_ENABLED_KEY, false) }.getOrDefault(false)
 
     private fun readLevel(config: ConfigHelper) = LogLevel.parse(config.get("log_level", LogLevel.NORMAL.configValue))
 
@@ -117,6 +139,7 @@ class PluginSettings(
     companion object {
         const val CONFIG_FILE = "spw-lyrics.json"
         const val REPLACEMENT_POLICY_KEY = "automatic_replacement_policy"
+        const val LOCAL_API_ENABLED_KEY = "local_api_enabled"
 
         fun sourceEnabledKey(source: LyricsSource): String = "source_enabled_${source.name.lowercase()}"
     }

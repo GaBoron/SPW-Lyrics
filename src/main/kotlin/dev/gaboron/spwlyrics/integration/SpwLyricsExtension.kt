@@ -7,7 +7,13 @@ import org.pf4j.Extension
 class SpwLyricsExtension : PlaybackExtensionPoint {
     init { discovered = true }
 
-    override fun onSeekTo(position: Long) = PluginRuntime.timingSeeked()
+    override fun onStateChanged(state: PlaybackExtensionPoint.State) = PluginRuntime.playbackStateChanged(state)
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) = PluginRuntime.playbackPlayingChanged(isPlaying)
+
+    override fun onPositionUpdated(position: Long) = PluginRuntime.playbackPositionUpdated(position)
+
+    override fun onSeekTo(position: Long) = PluginRuntime.timingSeeked(position)
 
     override fun onBeforeLoadLyrics(mediaItem: PlaybackExtensionPoint.MediaItem): String? =
         PluginRuntime.beforeLoad(mediaItem)

@@ -7,6 +7,8 @@ SPW Lyrics 自有内容采用 [MIT 许可证](LICENSE)。下列代码、依赖�
 | 项目 | 版本 | 安装包 `lib/` 内的 JAR | 许可证 |
 | --- | --- | --- | --- |
 | [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization/tree/v1.9.0) | 1.9.0 | `kotlinx-serialization-core-jvm-1.9.0.jar`、`kotlinx-serialization-json-jvm-1.9.0.jar` | Apache-2.0 |
+| [Eclipse Jetty](https://github.com/jetty/jetty.project/tree/jetty-12.1.16) | 12.1.16 | `jetty-server-12.1.16.jar`、`jetty-http-12.1.16.jar`、`jetty-io-12.1.16.jar`、`jetty-util-12.1.16.jar` | EPL-2.0 或 Apache-2.0（本项目按 Apache-2.0 使用） |
+| [SLF4J](https://www.slf4j.org/) | 2.0.20 | `slf4j-api-2.0.20.jar`、`slf4j-nop-2.0.20.jar` | MIT（用于 Jetty 日志门面并静音外部请求日志） |
 | [OpenCC4J](https://github.com/houbb/opencc4j) 与其依赖 [Heaven](https://github.com/houbb/heaven)、[NLP Common](https://central.sonatype.com/artifact/com.github.houbb/nlp-common/0.0.5) | 1.14.0、0.13.0、0.0.5 | `opencc4j-1.14.0.jar`、`heaven-0.13.0.jar`、`nlp-common-0.0.5.jar` | Apache-2.0 |
 | [API Guardian](https://github.com/apiguardian-team/apiguardian) | 1.0.0 | `apiguardian-api-1.0.0.jar` | Apache-2.0 |
 | [Jaudiotagger](https://bitbucket.org/ijabz/jaudiotagger/src/v3.0.1/)（Paul Taylor / JThink） | 3.0.1 | `jaudiotagger-3.0.1.jar` | [LGPL-2.1-or-later](licenses/LGPL-2.1.txt) |

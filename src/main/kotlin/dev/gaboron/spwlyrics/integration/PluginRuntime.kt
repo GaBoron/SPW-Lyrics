@@ -138,7 +138,10 @@ object PluginRuntime {
     fun openBatchProcessing() { session?.openBatchProcessing() }
     fun openMetadataEditor() { session?.openMetadataEditor() }
     fun openWorkspace() { session?.openWorkspace() }
-    fun timingSeeked() { session?.timingSeeked() }
+    fun timingSeeked(position: Long = -1L) { session?.timingSeeked(position) }
+    fun playbackStateChanged(state: PlaybackExtensionPoint.State) { session?.playbackStateChanged(state) }
+    fun playbackPlayingChanged(playing: Boolean) { session?.playbackPlayingChanged(playing) }
+    fun playbackPositionUpdated(position: Long) { session?.playbackPositionUpdated(position) }
     fun openCacheFolder() { session?.openCacheFolder() }
     fun exportLogs() { session?.exportLogs() }
     fun openSponsor() { session?.openSponsor() }
@@ -166,6 +169,8 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
     @Volatile private var hostUi: HostUiIntegration? = null
     private var lyricsReloadClock: AutoCloseable? = null
     @Volatile private var currentLyricsApi: CurrentLyricsBridge? = null
+    @Volatile private var localApiAdapter: LocalApiAdapter? = null
+    @Volatile private var localApiService: dev.gaboron.spwlyrics.localapi.LocalApiService? = null
     @Volatile private var settings: PluginSettings? = null
     @Volatile private var cacheFolderOpener: CacheFolderOpener? = null
     @Volatile private var resetTutorialState: (() -> Boolean)? = null
@@ -212,7 +217,9 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             Telemetry.options(telemetryOptions())
             java.awt.EventQueue.invokeLater { workspace?.session?.manual?.reloadDefaultContent() }
             coordinator?.contentChanged()
-        }, onLogLevel = logs::configure) }
+        }, onLogLevel = logs::configure, onLocalApiEnabledChanged = { enabled ->
+            if (!closed) localApiService?.setEnabled(enabled, persist = false)
+        }) }
         val defaultContentMode = { settings?.defaultLyricsContent() ?: LyricsContentMode.DEFAULT }
         val http = performance.measure(Operation.HTTP) { ProviderHttpClient() }
         val providers = performance.measure(Operation.PROVIDERS) {
@@ -359,18 +366,30 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             override fun inspect(candidates: List<LyricsCandidate>, report: (LyricsCandidate) -> Unit) = resolver.inspectManual(candidates, report)
             override fun apply(query: TrackQuery, candidate: LyricsCandidate, content: LyricsPlaybackContent) =
                 (isCurrentTrack(query) && coordinator?.applyManual(query, candidate, content) == true).also {
-                    if (it) Telemetry.use(TelemetryFeature.MANUAL_APPLY)
+                    if (it) {
+                        Telemetry.use(TelemetryFeature.MANUAL_APPLY)
+                        localApiService?.notifyStateChanged()
+                    }
                 }
             override fun useLocal(query: TrackQuery) = (isCurrentTrack(query) && coordinator?.useLocal(query) == true).also {
-                if (it) Telemetry.use(TelemetryFeature.MANUAL_APPLY)
+                if (it) {
+                    Telemetry.use(TelemetryFeature.MANUAL_APPLY)
+                    localApiService?.notifyStateChanged()
+                }
             }
             override fun useAutomatic(query: TrackQuery) = (isCurrentTrack(query) && coordinator?.useAutomatic(query) == true).also {
-                if (it) Telemetry.use(TelemetryFeature.MANUAL_APPLY)
+                if (it) {
+                    Telemetry.use(TelemetryFeature.MANUAL_APPLY)
+                    localApiService?.notifyStateChanged()
+                }
             }
             override fun delay(query: TrackQuery) = delays.get(query)
             override fun setDelay(query: TrackQuery, delayMs: Int) =
                 (isCurrentTrack(query) && coordinator?.setDelay(query, delayMs) == true).also {
-                    if (it) Telemetry.use(TelemetryFeature.DELAY_ADJUST)
+                    if (it) {
+                        Telemetry.use(TelemetryFeature.DELAY_ADJUST)
+                        localApiService?.notifyStateChanged()
+                    }
                 }
             override fun metadata(candidate: LyricsCandidate) = resolver.metadata(candidate)
             override fun editMetadata(query: TrackQuery, candidate: LyricsCandidate, document: LyricsDocument?, preserveDraft: Boolean) {
@@ -380,7 +399,8 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                 workspace?.importSearch(query, candidate, document, preserveDraft)
             }
         }
-        val timingTransport = SpwTimingPlayback().also { timingPlayback = it }
+        val hostClock = HostPlaybackClock()
+        val timingTransport = SpwTimingPlayback(hostClock).also { timingPlayback = it }
         val ffmpeg = BundledFfmpeg(root.resolve("音频解码器"))
         val calibration by lazy { FileTimingCalibrationStore(root.resolve("打轴输入校准.properties")) }
         val tutorialPreferences = object : TutorialPreferences {
@@ -425,7 +445,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                 HostUiTargetCache(cacheDirectory.resolve("宿主Hook.properties")),
             ).also { it.start() }
         }
-        currentLyricsApi = CurrentLyricsBridge(
+        val sharedLyricsState = CurrentLyricsState(
             current = { if (closed) null else runCatching { libraryTracks.current() }.getOrNull() },
             selection = { coordinator?.currentLyrics() },
             original = { query, embedded ->
@@ -434,14 +454,40 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                 }?.let(::originalExternalLyrics)
                 else localTtmlLyrics.original(query.path, embedded)
             },
+        )
+        currentLyricsApi = CurrentLyricsBridge(
+            state = sharedLyricsState,
             canOpenSearch = { !closed && workspace?.available == true },
             open = { _, stillCurrent -> java.awt.EventQueue.invokeLater {
                 if (!closed && stillCurrent() && workspace?.available == true) {
                     workspace?.open(LyricsToolPage.SEARCH)
                 }
             } },
-            match = { query, stillCurrent -> if (!closed && stillCurrent()) coordinator?.useAutomatic(query) },
+            match = { query, stillCurrent ->
+                if (!closed && stillCurrent()) {
+                    coordinator?.useAutomatic(query)
+                    localApiService?.notifyStateChanged()
+                }
+            },
         ).also { it.start() }
+        val apiAdapter = LocalApiAdapter(
+            lyricsState = sharedLyricsState,
+            externalPlayback = { if (closed) null else externalPlayback.snapshot() },
+            hostPlaying = { WorkshopApi.playback.isPlaying() },
+            hostClock = hostClock,
+        ).also { localApiAdapter = it }
+        localApiService = dev.gaboron.spwlyrics.localapi.LocalApiService(
+            store = dev.gaboron.spwlyrics.localapi.LocalApiSettingsStore(
+                dev.gaboron.spwlyrics.localapi.LocalApiSettingsStore.defaultPath(root),
+            ),
+            stateProvider = apiAdapter,
+            initialEnabled = settings?.localApiEnabled() == true,
+            persistEnabled = { enabled -> settings?.setLocalApiEnabled(enabled) },
+            notify = ::toastWarning,
+        ).also {
+            dev.gaboron.spwlyrics.localapi.LocalApiSettings.activeService = it
+            it.startIfEnabled()
+        }
         maintenance.execute {
             if (!closed) runCatching {
                 performance.measure(Operation.STORAGE_PREPARE) { cache.prepare() }
@@ -519,7 +565,22 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         workspace?.open(LyricsToolPage.METADATA)
     }
     fun openWorkspace() = workspace?.open(LyricsToolPage.BATCH)
-    fun timingSeeked() { timingPlayback?.seeked() }
+    fun timingSeeked(position: Long = -1L) {
+        timingPlayback?.seeked()
+        if (position >= 0L) localApiAdapter?.onHostSeekTo(position)
+        localApiService?.notifyStateChanged()
+    }
+    fun playbackStateChanged(state: PlaybackExtensionPoint.State) {
+        localApiAdapter?.onHostStateChanged(state)
+        localApiService?.notifyStateChanged()
+    }
+    fun playbackPlayingChanged(playing: Boolean) {
+        localApiAdapter?.onHostPlayingChanged(playing)
+        localApiService?.notifyStateChanged()
+    }
+    fun playbackPositionUpdated(position: Long) {
+        localApiAdapter?.onHostPositionUpdated(position)
+    }
     fun openCacheFolder() {
         if (cacheFolderOpener?.open() != true) toastWarning("无法打开 SPW Lyrics 本地缓存文件夹。")
     }
@@ -568,8 +629,13 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         startupRecovery?.close()
         startupRecovery = null
         maintenance.shutdownNow()
-        val resources = listOfNotNull(currentLyricsApi, hostUi, workspace, lyricGeneration, settings, batchProcessor, precache,
+        val resources = listOfNotNull(localApiService, currentLyricsApi, hostUi, workspace, lyricGeneration, settings, batchProcessor, precache,
             coordinator, lyricsReloadClock)
+        if (dev.gaboron.spwlyrics.localapi.LocalApiSettings.activeService === localApiService) {
+            dev.gaboron.spwlyrics.localapi.LocalApiSettings.activeService = null
+        }
+        localApiService = null
+        localApiAdapter = null
         currentLyricsApi = null
         hostUi = null
         lyricsReloadClock = null
@@ -609,6 +675,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         )
         if (phase == LyricsLoadPhase.BEFORE_LOCAL) startupRecovery?.beforeLoadCompleted(query)
         precache?.trackChanged(query)
+        localApiService?.notifyStateChanged()
         return result
     }
 
@@ -623,6 +690,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             localEmbedded = { original })
         if (policy == AutomaticReplacementPolicy.WHEN_LOCAL_MISSING && original == null)
             coordinator?.onLoad(query, LyricsLoadPhase.AFTER_LOCAL_MISSING, policy)
+        localApiService?.notifyStateChanged()
     }
 
     private fun ExternalLyrics.document(): LyricsDocument? = runCatching {

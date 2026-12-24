@@ -178,6 +178,26 @@
       ]
     },
     {
+      "title": "本地歌词接口",
+      "config": "spw-lyrics.json",
+      "preferences": [
+        {
+          "key": "local_api_enabled",
+          "type": "switch",
+          "title": "允许外部应用读取歌词",
+          "summary": "默认关闭。开启后仅在 127.0.0.1 启动只读 HTTP/SSE 接口，需 Bearer 令牌鉴权。",
+          "default_value": false
+        },
+        {
+          "type": "button",
+          "title": "本地歌词 API 设置",
+          "summary": "查看本地地址、配置端口并复制或重新生成访问令牌。",
+          "arrow_type": "none",
+          "on_click": "dev.gaboron.spwlyrics.integration.SpwLyricsActions.openLocalApiSettings"
+        }
+      ]
+    },
+    {
       "title": "隐私与支持",
       "config": "spw-lyrics.json",
       "preferences": [

@@ -27,4 +27,7 @@ object SpwLyricsActions {
 
     @JvmStatic
     fun openPrivacy() = dev.gaboron.spwlyrics.telemetry.PrivacySettings.show()
+
+    @JvmStatic
+    fun openLocalApiSettings() = dev.gaboron.spwlyrics.localapi.LocalApiSettings.show()
 }
