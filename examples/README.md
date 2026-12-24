@@ -1,5 +1,11 @@
 # SPW Lyrics API 示例
 
+先看程序运行在哪里，再看数据往哪个方向走。
+
+- **独立应用读取 SPW**：选 Local Lyrics，先用 curl 读一次，再订阅切歌事件。
+- **SPW 插件读取歌词**：选 Current Lyrics，调用 `CurrentLyrics.read()`。
+- **SPW 音源插件提供播放信息**：选 External Playback，把自己的曲目和进度发布给歌词组件。
+
 本目录提供三种接口的最小完整接入示例。协议字段、错误码与限制请以对应规范文档为准。
 
 | 场景 | API | 规范文档 | 示例 |
@@ -30,6 +36,8 @@ curl -sS -H "Authorization: Bearer $SPW_LOCAL_API_TOKEN" http://127.0.0.1:47831/
 curl -N -sS -H "Authorization: Bearer $SPW_LOCAL_API_TOKEN" http://127.0.0.1:47831/v1/events
 ```
 
+第一条 curl 命令返回一次 JSON 后退出。第二条会保持连接，先返回完整快照，再等待播放变化。试着暂停或切歌，观察 `playback` 和 `snapshot` 的区别。按 Ctrl+C 退出后再运行 Python 示例。
+
 ### 运行 Python 完整示例（仅标准库，零第三方依赖）
 
 ```powershell
@@ -42,6 +50,8 @@ python examples/local-lyrics-api/client.py          # 持续订阅 GET /v1/event
 ## JMX API v1（JDK 17+，同 JVM SPW 插件）
 
 接入插件时将 [api/CurrentLyrics.java](../api/CurrentLyrics.java) 或 [api/ExternalPlayback.java](../api/ExternalPlayback.java) 复制到自己项目的 `src/main/java/dev/gaboron/spw/api/`，保留版权声明并附带 [MIT 许可证](../LICENSE)。
+
+独立运行只能验证示例逻辑。要读取正在播放的歌曲，请把调用代码放进 SPW 插件中。
 
 在仓库根目录直接编译并运行示例（需 JDK 17+）：
 
