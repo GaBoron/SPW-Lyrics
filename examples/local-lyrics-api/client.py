@@ -47,13 +47,34 @@ def effective_lyric_time_ms(state: ClientState, now_epoch_ms: int) -> int:
     return estimate_position_ms(state, now_epoch_ms) - state.offset_ms
 
 
-def apply_snapshot(state: ClientState, payload: dict[str, Any]) -> None:
+def clear_state(state: ClientState, reason: str) -> None:
+    was_visible = state.active or state.lyrics_available or state.session_id != ""
+    state.session_id = ""
+    state.revision = -1
+    state.track_revision = -1
+    state.track_key = ""
+    state.playback_revision = -1
+    state.active = False
+    state.playing = False
+    state.playback_state = "stopped"
+    state.position_ms = 0
+    state.playback_rate = 1.0
+    state.duration_ms = 0
+    state.sampled_at_ms = 0
+    state.offset_ms = 0
+    state.lyrics_available = False
+    state.lyrics_status = reason
+    if was_visible:
+        print(f"[clear] status={reason}")
+
+
+def apply_snapshot(state: ClientState, payload: dict[str, Any], reset_baseline: bool = False) -> None:
     session_id = str(payload.get("sessionId", ""))
     revision = int(payload.get("revision", -1))
-    if session_id == state.session_id and revision < state.revision:
+    if not reset_baseline and session_id == state.session_id and revision < state.revision:
         return
 
-    if session_id != state.session_id:
+    if reset_baseline or session_id != state.session_id:
         state.playback_revision = -1
 
     identity = payload.get("identity") or {}
@@ -136,6 +157,9 @@ def subscribe_events(base_url: str, token: str, state: ClientState) -> None:
         )
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
+                # Local API restarts can keep sessionId while resetting playbackRevision to 0.
+                state.playback_revision = -1
+                awaiting_baseline = True
                 event_name = "message"
                 data_lines: list[str] = []
                 while True:
@@ -147,8 +171,9 @@ def subscribe_events(base_url: str, token: str, state: ClientState) -> None:
                         if data_lines:
                             data = json.loads("\n".join(data_lines))
                             if event_name == "snapshot":
-                                apply_snapshot(state, data)
-                            elif event_name == "playback":
+                                apply_snapshot(state, data, reset_baseline=awaiting_baseline)
+                                awaiting_baseline = False
+                            elif event_name == "playback" and not awaiting_baseline:
                                 apply_playback(state, data)
                         event_name = "message"
                         data_lines.clear()
@@ -163,11 +188,15 @@ def subscribe_events(base_url: str, token: str, state: ClientState) -> None:
                     elif line.startswith("data:"):
                         data_lines.append(line[5:].lstrip(" "))
         except urllib.error.HTTPError as err:
+            clear_state(state, "disconnected")
             print(f"[http-error] status={err.code}", file=sys.stderr)
             if err.code in (401, 403):
                 return
         except (OSError, ValueError) as err:
+            clear_state(state, "disconnected")
             print(f"[reconnect] {err}", file=sys.stderr)
+        else:
+            clear_state(state, "disconnected")
 
         time.sleep(retry_sec)
 

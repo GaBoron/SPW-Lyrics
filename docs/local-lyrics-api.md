@@ -180,7 +180,7 @@
 - **会话变更**：`sessionId` 改变时代表插件已重启，客户端应丢弃旧缓存并用新快照重置状态。
 - **快照去重与乱序保护**：在同一 `sessionId` 下，忽略 `revision` 小于当前已应用值的 `snapshot`；忽略 `revision` 与当前不一致或 `playbackRevision` 小于当前已应用值的 `playback`。
 - **切歌识别**：判断是否为同一首歌曲应同时比较 `sessionId`、`trackRevision` 与 `trackKey`，不要只比较 `trackKey`（A → B → A 或 A → 停止 → A 都会递增 `trackRevision`）。
-- **断线重连**：连接断开后按服务端 `retry: 3000` 退避重连即可。每次重连服务端都会立即推送最新完整 `snapshot`，无需客户端自行维护回放状态（`Last-Event-ID` 会被安全忽略）。
+- **断线重连**：断线期间应清空当前显示状态。连接断开后按服务端 `retry: 3000` 退避重连；每次重连服务端都会立即推送最新完整 `snapshot`（`Last-Event-ID` 会被安全忽略）。关闭再开启本地 API 服务时，`sessionId` 可能保持不变，但新服务的 `playbackRevision` 会从头计数，因此每次 SSE 重连成功时应重置 `playbackRevision`，并将收到的首个完整 `snapshot` 作为新基线。
 
 ## 客户端时间同步
 
