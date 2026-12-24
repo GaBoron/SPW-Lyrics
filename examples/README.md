@@ -1,18 +1,12 @@
 # SPW Lyrics API 示例
 
-先看程序运行在哪里，再看数据往哪个方向走。
-
-- **独立应用读取 SPW**：选 Local Lyrics，先用 curl 读一次，再订阅切歌事件。
-- **SPW 插件读取歌词**：选 Current Lyrics，调用 `CurrentLyrics.read()`。
-- **SPW 音源插件提供播放信息**：选 External Playback，把自己的曲目和进度发布给歌词组件。
-
 本目录提供三种接口的最小完整接入示例。协议字段、错误码与限制请以对应规范文档为准。
 
 | 场景 | API | 规范文档 | 示例 |
 | --- | --- | --- | --- |
-| 独立桌面歌词、壁纸等跨进程只读客户端 | Local Lyrics API v1（HTTP/SSE） | [local-lyrics-api.md](../docs/local-lyrics-api.md) | [local-lyrics-api/client.py](local-lyrics-api/client.py) |
-| 同 JVM 的 SPW 插件读取当前歌词或触发搜索/重匹配 | Current Lyrics API v1（JMX） | [current-lyrics-api.md](../docs/current-lyrics-api.md) | [current-lyrics-api/CurrentLyricsExample.java](current-lyrics-api/CurrentLyricsExample.java) |
-| 同 JVM 的 SPW 音源/播放器插件发布状态与歌词 | External Playback API v1（JMX） | [external-playback-api.md](../docs/external-playback-api.md) | [external-playback-api/ExternalPlaybackExample.java](external-playback-api/ExternalPlaybackExample.java) |
+| 外部应用读取歌词 | HTTP/SSE | [本地歌词](../docs/local-lyrics-api.md) | [Python](local-lyrics-api/client.py) |
+| 插件读取歌词、搜索或重新匹配 | JMX | [当前歌词](../docs/current-lyrics-api.md) | [Java](current-lyrics-api/CurrentLyricsExample.java) |
+| 音源发布状态与歌词 | JMX | [外部播放](../docs/external-playback-api.md) | [Java](external-playback-api/ExternalPlaybackExample.java) |
 
 ## Local Lyrics API v1（跨进程 HTTP/SSE）
 
@@ -20,7 +14,7 @@
 
 ### curl 快速验证
 
-PowerShell：
+#### PowerShell
 
 ```powershell
 $env:SPW_LOCAL_API_TOKEN = "<你的令牌>"
@@ -28,7 +22,7 @@ curl.exe -H "Authorization: Bearer $env:SPW_LOCAL_API_TOKEN" http://127.0.0.1:47
 curl.exe -N -H "Authorization: Bearer $env:SPW_LOCAL_API_TOKEN" http://127.0.0.1:47831/v1/events
 ```
 
-Bash：
+#### Bash
 
 ```bash
 export SPW_LOCAL_API_TOKEN="<你的令牌>"
@@ -51,7 +45,8 @@ python examples/local-lyrics-api/client.py          # 持续订阅 GET /v1/event
 
 接入插件时将 [api/CurrentLyrics.java](../api/CurrentLyrics.java) 或 [api/ExternalPlayback.java](../api/ExternalPlayback.java) 复制到自己项目的 `src/main/java/dev/gaboron/spw/api/`，保留版权声明并附带 [MIT 许可证](../LICENSE)。
 
-独立运行只能验证示例逻辑。要读取正在播放的歌曲，请把调用代码放进 SPW 插件中。
+> [!NOTE]
+> 独立运行只能验证示例逻辑。要读取正在播放的歌曲，请把调用代码放进 SPW 插件中。
 
 在仓库根目录直接编译并运行示例（需 JDK 17+）：
 

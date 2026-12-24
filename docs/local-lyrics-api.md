@@ -1,5 +1,7 @@
 # 本地歌词 API (Local Lyrics API v1)
 
+[快速上手](#快速上手) · [字段说明](#字段说明) · [时间同步](#客户端时间同步) · [错误码](#错误码)
+
 面向独立桌面歌词软件、动态壁纸等**跨进程**客户端的只读 HTTP/SSE 接口，无需引入专有 SDK 或依赖 SPW 插件类加载器。
 
 同 JVM 内的 SPW 插件请继续使用 [当前歌词 API（JMX）](current-lyrics-api.md)；外部音源插件发布播放状态请使用 [外部播放 API（JMX）](external-playback-api.md)。本接口开关**不影响**现有 JMX 协议。
@@ -26,7 +28,10 @@ $s.lyrics.status
 $s.lyrics.spl
 ```
 
-先看歌名和状态。收到 `ready` 时可读取整首歌词，需要原始 TTML 时看 `$s.lyrics.ttml`。若 `active` 为 `false`，当前没有曲目；若状态为 `loading`，稍后重新请求或继续下面的订阅。遇到 `401` 请重新复制令牌，遇到 `403` 请检查地址是否用了 `localhost` 代替 `127.0.0.1`。
+先看歌名和状态。收到 `ready` 时可读取整首歌词，需要原始 TTML 时看 `$s.lyrics.ttml`。若 `active` 为 `false`，当前没有曲目；若状态为 `loading`，稍后重新请求或继续下面的订阅。
+
+> [!TIP]
+> 遇到 `401` 请重新复制令牌，遇到 `403` 请检查地址是否用了 `localhost` 代替 `127.0.0.1`。
 
 ### 实时跟随播放
 
@@ -44,7 +49,10 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
 
 ## 最小接入示例
 
-完整的零依赖客户端与 `curl` 快速验证见 [examples/README.md](../examples/README.md) 及 [examples/local-lyrics-api/client.py](../examples/local-lyrics-api/client.py)。原生 `EventSource` 无法自定义 `Authorization` 请求头，请使用支持请求头的 HTTP 流客户端。
+完整的零依赖客户端与 `curl` 快速验证见 [examples/README.md](../examples/README.md) 及 [examples/local-lyrics-api/client.py](../examples/local-lyrics-api/client.py)。
+
+> [!NOTE]
+> 原生 `EventSource` 无法自定义 `Authorization` 请求头，请使用支持请求头的 HTTP 流客户端。
 
 ## 如何使用返回值
 
@@ -55,6 +63,9 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
 ## `GET /v1/current` 快照格式
 
 所有时间字段单位均为**毫秒**。`track` 在无当前曲目或已停止播放时为 `null`。
+
+<details>
+<summary>查看完整快照 JSON</summary>
 
 ```json
 {
@@ -100,7 +111,11 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
 }
 ```
 
+</details>
+
 ### 字段说明
+
+#### 会话与曲目
 
 | 字段 | 类型 | 含义 |
 | --- | --- | --- |
@@ -112,11 +127,21 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
 | `identity.trackKey` | `string` | 不透明的 SHA-256 曲目身份哈希，不含本地路径或 URI |
 | `track.artist` / `track.artists` | `string` / `string[]` | 拼接后的歌手文本与拆分数组 |
 | `track.durationMs` | `long` | 曲目时长（毫秒），未知为 `0` |
+
+#### 播放状态
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
 | `playback.state` | `string` | `playing`、`paused`、`buffering`、`ended`、`stopped` |
 | `playback.playing` | `boolean` | 当前是否处于播放推进状态 |
 | `playback.positionMs` | `long` | `sampledAtMs` 时刻的播放进度（毫秒） |
 | `playback.playbackRate` | `double` | 播放倍率，未知时回退为 `1.0` |
 | `playback.sampledAtMs` | `long` | 进度采样对应的 Unix 毫秒时间戳 |
+
+#### 歌词正文与偏移
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
 | `lyrics.available` | `boolean` | 仅当 `status == "ready"`（存在可渲染歌词正文）时为 `true` |
 | `lyrics.status` | `string` | 见下表 |
 | `lyrics.updating` | `boolean` | 是否仍有匹配或升级任务进行中；可与 `ready` 同时为 `true`，升级完成前当前正文仍有效 |
@@ -161,6 +186,9 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
 
 ### `playback` 轻量事件格式
 
+<details>
+<summary>查看播放事件 JSON</summary>
+
 ```json
 {
   "protocolVersion": 1,
@@ -178,6 +206,8 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
   "sampledAtMs": 1766566142000
 }
 ```
+
+</details>
 
 `reason` 取值：`play`、`pause`、`state`、`rate`、`seek`、`sync`。
 
@@ -212,7 +242,9 @@ effectiveLyricTimeMs = nowPos - lyrics.offsetMs
 - **会话变更**：`sessionId` 改变时代表插件已重启，客户端应丢弃旧缓存并用新快照重置状态。
 - **快照去重与乱序保护**：在同一 `sessionId` 下，忽略 `revision` 小于当前已应用值的 `snapshot`；忽略 `revision` 与当前不一致或 `playbackRevision` 小于当前已应用值的 `playback`。
 - **切歌识别**：判断是否为同一首歌曲应同时比较 `sessionId`、`trackRevision` 与 `trackKey`，不要只比较 `trackKey`（A → B → A 或 A → 停止 → A 都会递增 `trackRevision`）。
-- **断线重连**：断线期间应清空当前显示状态。连接断开后按服务端 `retry: 3000` 退避重连；每次重连服务端都会立即推送最新完整 `snapshot`（`Last-Event-ID` 会被安全忽略）。关闭再开启本地 API 服务时，`sessionId` 可能保持不变，但新服务的 `playbackRevision` 会从头计数，因此每次 SSE 重连成功时应重置 `playbackRevision`，并将收到的首个完整 `snapshot` 作为新基线。
+- **断线重连**：断线期间应清空当前显示状态。连接断开后按服务端 `retry: 3000` 退避重连；每次重连服务端都会立即推送最新完整 `snapshot`（`Last-Event-ID` 会被安全忽略）。
+
+  关闭再开启本地 API 服务时，`sessionId` 可能保持不变，但新服务的 `playbackRevision` 会从头计数，因此每次 SSE 重连成功时应重置 `playbackRevision`，并将收到的首个完整 `snapshot` 作为新基线。
 
 ## 开启与安全配置
 

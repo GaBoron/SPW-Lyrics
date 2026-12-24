@@ -1,5 +1,7 @@
 # 当前歌词与快捷操作 API
 
+[最小接入](#最小接入) · [快照与来源](#快照与来源) · [协议参考](#jmx-v1-契约) · [快捷操作](#快捷操作)
+
 面向需要读取当前歌词或打开歌词搜索的 SPW 插件。接口使用同 JVM 的 JMX 和 JDK 类型，不依赖 SPW Lyrics 的内部类或共享插件类加载器。音源插件发布播放状态请使用[外部播放 API](external-playback-api.md)。
 
 独立运行的桌面应用请用[本地歌词 API](local-lyrics-api.md)。这里的读取和搜索操作必须在 SPW 所在的 Java 进程里执行。
@@ -29,7 +31,8 @@ class LyricsReader {
 - `available()` 在 `empty` 时也可能为真。判断能否显示歌词时要检查 `status`。
 - 想分开显示原文、翻译和音译时，读取 `snapshot.lyrics().lines()` 中的 `text`、`translation`、`romanization`，不用根据行序猜测。
 
-独立运行 Java 示例时，进程中没有 SPW Lyrics，读取到 `null` 是预期结果。接入宿主后，播放一首已匹配歌词的歌，再切换到无歌词曲目，检查旧歌词是否清空。
+> [!NOTE]
+> 独立运行 Java 示例时，进程中没有 SPW Lyrics，读取到 `null` 是预期结果。接入宿主后，播放一首已匹配歌词的歌，再切换到无歌词曲目，检查旧歌词是否清空。
 
 helper 不创建线程、不缓存结果。调用方可在现有歌曲／歌词刷新任务中读取，并比较 `sessionId`、`trackRevision` 和 `revision`。收到 `null` 或非 `ready` 状态后，应清除之前的歌词。插件停用后端点注销，重新启用会生成不同的 `sessionId`。
 
@@ -62,6 +65,8 @@ helper 不创建线程、不缓存结果。调用方可在现有歌曲／歌词�
 
 `Snapshot` 字段如下，字符串缺失值为空，未知时长为 0。
 
+### 会话与曲目
+
 | 字段 | JDK 类型与含义 |
 | --- | --- |
 | `sessionId` | `String`，端点启用身份 |
@@ -71,15 +76,33 @@ helper 不创建线程、不缓存结果。调用方可在现有歌曲／歌词�
 | `durationMs` | `Long`，时长（毫秒） |
 | `playbackProvider`、`playbackUri`、`playbackSessionId`、`playbackObjectName` | `String`，外部音源完整身份；宿主歌曲为空 |
 | `playbackTrackRevision` | `Long`，外部选曲序号；宿主歌曲为 0 |
+
+### 歌词与来源
+
+| 字段 | JDK 类型与含义 |
+| --- | --- |
 | `origin` | `String`：`plugin`、`host` 或 `external` |
 | `source`、`sourceName` | `String`，歌词来源枚举标识与显示名称；无正文时为空 |
 | `format` | `String`，`ttml`、`lrc`、`plain` 或 `empty`；无正文时为空 |
 | `ttml`、`spl` | `String`，原始 TTML（如有）和普通／SPW 扩展 LRC；`plain` 时 SPL 为普通文本 |
-| `lines` | `CompositeData[]`（`CurrentLyrics.Line`），结构化歌词行，显式区分 `translation` 与 `romanization`（包括中文谐音/空耳音译）；每行含 `startMs`（`Long`，未知 `-1`）、`endMs`（`Long`，未知 `-1`）、`text`、`translation`、`romanization`（`String`）、`background`（`Boolean`）、`agent`（`String`）；未叠加 `offsetMs`，旧调用方按字段名读取时可安全忽略 |
+| `lines` | `CompositeData[]`（`CurrentLyrics.Line`），结构化歌词行，详见下表 |
 | `offsetMs` | `Long`，合并后的有效偏移，限制在 ±600000 毫秒 |
 | `trackOffsetMs`、`sourceOffsetMs` | `Long`，单曲设置与外部原始来源的偏移分量 |
 | `status`、`updating` | `String`、`Boolean`，见上表 |
 | `updatedAtNanos` | `Long`，这次快照变化的同 JVM 单调时刻，不是租约 |
+
+### 结构化歌词行
+
+| 字段 | 类型 | 含义 |
+| --- | --- | --- |
+| `startMs`、`endMs` | `Long` | 起止时间，未知为 `-1`，未叠加 `offsetMs` |
+| `text` | `String` | 原文 |
+| `translation` | `String` | 翻译 |
+| `romanization` | `String` | 音译，包括中文谐音和空耳音译 |
+| `background` | `Boolean` | 是否为背景人声 |
+| `agent` | `String` | 声部标识 |
+
+旧调用方按字段名读取时可安全忽略 `lines`。
 
 切歌会改变身份令牌，包括经过加载回调的 A → B → A；元数据变化也可能使旧令牌失效。不要用 `trackKey` 单独判断异步工作的有效性。保存过的 `CompositeData`／Java record 是历史快照，调用方仍需继续读取以获知撤回或停用。
 
