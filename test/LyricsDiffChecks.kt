@@ -15,6 +15,7 @@ import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.TextDiffOp
+import dev.gaboron.spwlyrics.domain.WordChangeOp
 import dev.gaboron.spwlyrics.domain.WordTimingDiffKind
 
 internal object LyricsDiffChecks {
@@ -155,6 +156,32 @@ internal object LyricsDiffChecks {
         ).entries.single()
         check(changed.wordTimingDiff.kind == WordTimingDiffKind.CHANGED)
         check(changed.wordTimingDiff.changes.size == 2)
+        check(changed.wordTimingDiff.changes[0].op == WordChangeOp.TIMING)
+        check(changed.wordTimingDiff.changes[0].startDeltaMs == 0L)
+        check(changed.wordTimingDiff.changes[0].endDeltaMs == 100L)
+
+        // Inserting one word must align subsequent unchanged words instead of cascading diffs.
+        val inserted = LyricsDiff.compareLines(
+            listOf(LyricLine(startMs = 1000, text = "你好", words = baseWords)),
+            listOf(
+                LyricLine(
+                    startMs = 800,
+                    text = "啊你好",
+                    words = listOf(LyricWord(800, 1000, "啊")) + baseWords,
+                ),
+            ),
+        ).entries.single()
+        check(inserted.wordTimingDiff.changes.size == 1) { "Expected only inserted word, got ${inserted.wordTimingDiff.changes}" }
+        check(inserted.wordTimingDiff.changes.single().op == WordChangeOp.ADDED)
+        check(inserted.wordTimingDiff.changes.single().newWord == "啊")
+
+        val replaced = LyricsDiff.compareLines(
+            listOf(LyricLine(startMs = 1000, text = "你好世界", words = baseWords + listOf(LyricWord(2000, 2500, "世"), LyricWord(2500, 3000, "界")))),
+            listOf(LyricLine(startMs = 1000, text = "你呀世界", words = listOf(LyricWord(1000, 1500, "你"), LyricWord(1500, 2000, "呀"), LyricWord(2000, 2500, "世"), LyricWord(2500, 3000, "界")))),
+        ).entries.single()
+        check(replaced.wordTimingDiff.changes.single().op == WordChangeOp.TEXT_AND_TIMING)
+        check(replaced.wordTimingDiff.changes.single().oldWord == "好")
+        check(replaced.wordTimingDiff.changes.single().newWord == "呀")
 
         val added = LyricsDiff.compareLines(
             listOf(LyricLine(startMs = 1000, text = "你好")),

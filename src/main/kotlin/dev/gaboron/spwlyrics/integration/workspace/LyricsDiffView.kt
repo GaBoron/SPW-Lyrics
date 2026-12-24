@@ -40,6 +40,8 @@ import dev.gaboron.spwlyrics.domain.LyricsDiffSummary
 import dev.gaboron.spwlyrics.domain.NormalizedLyricLine
 import dev.gaboron.spwlyrics.domain.TextDiffOp
 import dev.gaboron.spwlyrics.domain.TextDiffSpan
+import dev.gaboron.spwlyrics.domain.WordChangeOp
+import dev.gaboron.spwlyrics.domain.WordTimingChange
 import dev.gaboron.spwlyrics.domain.WordTimingDiff
 import dev.gaboron.spwlyrics.domain.WordTimingDiffKind
 
@@ -527,27 +529,242 @@ private fun FieldDiffRow(label: String, field: LyricFieldDiff, palette: DiffPale
 
 @Composable
 private fun WordTimingDiffRow(diff: WordTimingDiff, palette: DiffPalette, compact: Boolean) {
-    val summary = when (diff.kind) {
+    if (diff.kind == WordTimingDiffKind.NONE) return
+    var expanded by remember(diff) { mutableStateOf(false) }
+    val (badgeText, badgeColor, badgeBg) = when (diff.kind) {
         WordTimingDiffKind.NONE -> return
-        WordTimingDiffKind.ADDED -> "逐字时间：新增（${diff.newWordCount} 个词）"
-        WordTimingDiffKind.REMOVED -> "逐字时间：移除（原 ${diff.oldWordCount} 个词）"
-        WordTimingDiffKind.UNIFORM_SHIFT -> "逐字时间：整体 ${formatDelta(diff.uniformDeltaMs ?: 0L)}"
-        WordTimingDiffKind.CHANGED -> "逐字时间：${diff.changes.size} 处变化（${diff.oldWordCount} → ${diff.newWordCount} 词）"
+        WordTimingDiffKind.ADDED -> Triple("逐字时间 · 新增 ${diff.newWordCount} 词", palette.addAccent, palette.addRowBg)
+        WordTimingDiffKind.REMOVED -> Triple("逐字时间 · 移除 ${diff.oldWordCount} 词", palette.removeAccent, palette.removeRowBg)
+        WordTimingDiffKind.UNIFORM_SHIFT -> Triple("逐字时间 · 整体平移", palette.modifyAccent, palette.modifyBadgeBg)
+        WordTimingDiffKind.CHANGED -> Triple(
+            "逐字时间 · ${diff.changes.size} 处变化（${diff.oldWordCount} → ${diff.newWordCount} 词）",
+            palette.modifyAccent,
+            palette.modifyBadgeBg,
+        )
     }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(summary, color = palette.modifyAccent, fontSize = 11.sp)
-        if (!compact && diff.kind == WordTimingDiffKind.CHANGED) {
-            val preview = LyricsDiff.formatWordChangesPreview(diff, maxItems = 6)
-            preview.forEach { change ->
-                val text = "· “${change.word}”  ${formatWordRange(change.oldStartMs, change.oldEndMs)} → ${formatWordRange(change.newStartMs, change.newEndMs)}"
-                Text(text, color = SaltTheme.colors.subText, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+    Column(Modifier.fillMaxWidth().padding(top = 3.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                badgeText,
+                Modifier.clip(RoundedCornerShape(4.dp)).background(badgeBg).padding(horizontal = 7.dp, vertical = 2.dp),
+                color = badgeColor,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            if (diff.kind == WordTimingDiffKind.UNIFORM_SHIFT) {
+                val delta = diff.uniformDeltaMs ?: 0L
+                Text(
+                    formatDelta(delta),
+                    Modifier.clip(RoundedCornerShape(4.dp))
+                        .background(if (delta >= 0) palette.addRowBg else palette.removeRowBg)
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    color = if (delta >= 0) palette.addAccent else palette.removeAccent,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
-            val remaining = diff.changes.size - preview.size
-            if (remaining > 0) {
-                Text("· … 另有 $remaining 处逐字时间变化", color = palette.gutterText, fontSize = 11.sp)
+            if (!compact && diff.kind == WordTimingDiffKind.CHANGED && diff.changes.size > 6) {
+                Text(
+                    if (expanded) "收起明细" else "展开全部 ${diff.changes.size} 处",
+                    Modifier.clip(RoundedCornerShape(4.dp))
+                        .background(palette.gapBg)
+                        .clickable(role = Role.Button) { expanded = !expanded }
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    color = SaltTheme.colors.highlight,
+                    fontSize = 11.5.sp,
+                )
+            }
+        }
+        if (!compact && diff.kind == WordTimingDiffKind.CHANGED && diff.changes.isNotEmpty()) {
+            val shown = if (expanded) diff.changes else LyricsDiff.formatWordChangesPreview(diff, maxItems = 6)
+            Row(
+                Modifier.fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(palette.gapBg),
+            ) {
+                Box(Modifier.width(3.dp).fillMaxHeight().background(palette.modifyAccent.copy(alpha = 0.65f)))
+                Column(
+                    Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    shown.forEachIndexed { index, change ->
+                        WordTimingChangeItem(change, palette)
+                        if (index < shown.lastIndex) {
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(SaltTheme.colors.subText.copy(alpha = 0.10f)))
+                        }
+                    }
+                    val remaining = diff.changes.size - shown.size
+                    if (remaining > 0) {
+                        Text(
+                            "⋯ 还有 $remaining 处逐字变化，点击展开",
+                            Modifier.clip(RoundedCornerShape(4.dp))
+                                .clickable(role = Role.Button) { expanded = true }
+                                .padding(vertical = 2.dp),
+                            color = SaltTheme.colors.highlight,
+                            fontSize = 11.5.sp,
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun WordTimingChangeItem(change: WordTimingChange, palette: DiffPalette) {
+    val (marker, accent, rowBg) = when (change.op) {
+        WordChangeOp.ADDED -> Triple("+", palette.addAccent, palette.addRowBg)
+        WordChangeOp.REMOVED -> Triple("-", palette.removeAccent, palette.removeRowBg)
+        WordChangeOp.TIMING, WordChangeOp.TEXT_AND_TIMING -> Triple("~", palette.modifyAccent, palette.modifyBadgeBg)
+    }
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            marker,
+            Modifier.width(12.dp),
+            color = accent,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.5.sp,
+        )
+        FlowRow(
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            // Word chip: clearly distinguishes added/removed/replaced word text.
+            when (change.op) {
+                WordChangeOp.TEXT_AND_TIMING -> Text(
+                    buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                color = palette.removeAccent,
+                                background = palette.removeSpanBg,
+                                textDecoration = TextDecoration.LineThrough,
+                            ),
+                        ) { append(change.oldWord.orEmpty()) }
+                        withStyle(SpanStyle(color = palette.gutterText)) { append(" → ") }
+                        withStyle(
+                            SpanStyle(
+                                color = palette.addAccent,
+                                background = palette.addSpanBg,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        ) { append(change.newWord.orEmpty()) }
+                    },
+                    Modifier.clip(RoundedCornerShape(4.dp))
+                        .background(SaltTheme.colors.subText.copy(alpha = 0.08f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    fontSize = 12.5.sp,
+                )
+                else -> Text(
+                    change.word,
+                    Modifier.clip(RoundedCornerShape(4.dp))
+                        .background(rowBg)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    color = if (change.op == WordChangeOp.TIMING) SaltTheme.colors.text else accent,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    textDecoration = if (change.op == WordChangeOp.REMOVED) TextDecoration.LineThrough else null,
+                )
+            }
+            // Highlight only the timing endpoints that actually changed.
+            val startChanged = change.oldStartMs != change.newStartMs
+            val endChanged = change.oldEndMs != change.newEndMs
+            Text(
+                buildWordTimeText(change, startChanged, endChanged, palette),
+                Modifier.align(Alignment.CenterVertically),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+            )
+            // High-contrast millisecond delta pills for quick scanning.
+            if (change.op != WordChangeOp.ADDED && change.op != WordChangeOp.REMOVED) {
+                val startDelta = change.startDeltaMs?.takeIf { it != 0L }
+                val endDelta = change.endDeltaMs?.takeIf { it != 0L }
+                if (startDelta != null && startDelta == endDelta) {
+                    WordDeltaPill("平移 ${formatDelta(startDelta)}", palette)
+                } else {
+                    startDelta?.let { WordDeltaPill("起 ${formatDelta(it)}", palette) }
+                    endDelta?.let { WordDeltaPill("止 ${formatDelta(it)}", palette) }
+                }
+            }
+        }
+    }
+}
+
+private fun buildWordTimeText(
+    change: WordTimingChange,
+    startChanged: Boolean,
+    endChanged: Boolean,
+    palette: DiffPalette,
+): AnnotatedString = buildAnnotatedString {
+    when (change.op) {
+        WordChangeOp.ADDED -> withStyle(SpanStyle(color = palette.addAccent, fontWeight = FontWeight.Medium)) {
+            append(formatWordRange(change.newStartMs, change.newEndMs))
+        }
+        WordChangeOp.REMOVED -> withStyle(
+            SpanStyle(color = palette.removeAccent, textDecoration = TextDecoration.LineThrough),
+        ) {
+            append(formatWordRange(change.oldStartMs, change.oldEndMs))
+        }
+        WordChangeOp.TIMING, WordChangeOp.TEXT_AND_TIMING -> when {
+            !startChanged && !endChanged -> withStyle(SpanStyle(color = palette.gutterText)) {
+                append(formatWordRange(change.newStartMs, change.newEndMs))
+            }
+            startChanged && !endChanged -> {
+                withStyle(SpanStyle(color = palette.gutterText)) { append("起 ") }
+                withStyle(SpanStyle(color = palette.removeAccent, background = palette.removeRowBg)) {
+                    append(formatTime(change.oldStartMs))
+                }
+                withStyle(SpanStyle(color = palette.gutterText)) { append(" → ") }
+                withStyle(SpanStyle(color = palette.addAccent, background = palette.addRowBg, fontWeight = FontWeight.SemiBold)) {
+                    append(formatTime(change.newStartMs))
+                }
+                withStyle(SpanStyle(color = palette.gutterText)) { append(" · 止 ${formatTime(change.newEndMs)}") }
+            }
+            !startChanged && endChanged -> {
+                withStyle(SpanStyle(color = palette.gutterText)) { append("起 ${formatTime(change.newStartMs)} · 止 ") }
+                withStyle(SpanStyle(color = palette.removeAccent, background = palette.removeRowBg)) {
+                    append(formatTime(change.oldEndMs))
+                }
+                withStyle(SpanStyle(color = palette.gutterText)) { append(" → ") }
+                withStyle(SpanStyle(color = palette.addAccent, background = palette.addRowBg, fontWeight = FontWeight.SemiBold)) {
+                    append(formatTime(change.newEndMs))
+                }
+            }
+            else -> {
+                withStyle(SpanStyle(color = palette.removeAccent, background = palette.removeRowBg)) {
+                    append(formatWordRange(change.oldStartMs, change.oldEndMs))
+                }
+                withStyle(SpanStyle(color = palette.gutterText)) { append(" → ") }
+                withStyle(SpanStyle(color = palette.addAccent, background = palette.addRowBg, fontWeight = FontWeight.SemiBold)) {
+                    append(formatWordRange(change.newStartMs, change.newEndMs))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WordDeltaPill(text: String, palette: DiffPalette) {
+    Text(
+        text,
+        Modifier.clip(RoundedCornerShape(4.dp))
+            .background(palette.modifyBadgeBg)
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+        color = palette.modifyAccent,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
 }
 
 private fun buildSpanText(

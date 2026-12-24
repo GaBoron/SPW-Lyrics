@@ -11,13 +11,21 @@ data class TextDiffSpan(
 
 enum class WordTimingDiffKind { NONE, ADDED, REMOVED, UNIFORM_SHIFT, CHANGED }
 
+enum class WordChangeOp { ADDED, REMOVED, TIMING, TEXT_AND_TIMING }
+
 data class WordTimingChange(
-    val word: String,
+    val op: WordChangeOp,
+    val oldWord: String?,
+    val newWord: String?,
     val oldStartMs: Long?,
     val oldEndMs: Long?,
     val newStartMs: Long?,
     val newEndMs: Long?,
-)
+) {
+    val word: String get() = newWord ?: oldWord.orEmpty()
+    val startDeltaMs: Long? get() = if (oldStartMs != null && newStartMs != null) newStartMs - oldStartMs else null
+    val endDeltaMs: Long? get() = if (oldEndMs != null && newEndMs != null) newEndMs - oldEndMs else null
+}
 
 data class WordTimingDiff(
     val kind: WordTimingDiffKind,
@@ -591,28 +599,94 @@ object LyricsDiff {
             }
         }
 
-        val count = maxOf(oldWords.size, newWords.size)
-        val changes = ArrayList<WordTimingChange>()
-        for (i in 0 until count) {
-            val oldWord = oldWords.getOrNull(i)
-            val newWord = newWords.getOrNull(i)
-            if (oldWord != newWord) {
-                changes.add(
-                    WordTimingChange(
-                        word = newWord?.text ?: oldWord?.text.orEmpty(),
-                        oldStartMs = oldWord?.startMs,
-                        oldEndMs = oldWord?.endMs,
-                        newStartMs = newWord?.startMs,
-                        newEndMs = newWord?.endMs,
-                    ),
-                )
-            }
-        }
+        val changes = alignWordChanges(oldWords, newWords)
         return WordTimingDiff(
             kind = WordTimingDiffKind.CHANGED,
             oldWordCount = oldWords.size,
             newWordCount = newWords.size,
             changes = changes,
+        )
+    }
+
+    /** Aligns words by text so inserting or removing one word doesn't cascade every following word as changed. */
+    private fun alignWordChanges(oldWords: List<LyricWord>, newWords: List<LyricWord>): List<WordTimingChange> {
+        val n = oldWords.size
+        val m = newWords.size
+        if (n.toLong() * m.toLong() > MAX_TEXT_DP_CELLS) {
+            return (0 until maxOf(n, m)).mapNotNull { i ->
+                val oldWord = oldWords.getOrNull(i)
+                val newWord = newWords.getOrNull(i)
+                if (oldWord == newWord) null else buildWordChange(oldWord, newWord)
+            }
+        }
+        val cols = m + 1
+        val dp = IntArray((n + 1) * cols)
+        for (i in n - 1 downTo 0) {
+            for (j in m - 1 downTo 0) {
+                dp[i * cols + j] = if (oldWords[i].text == newWords[j].text) {
+                    dp[(i + 1) * cols + j + 1] + 1
+                } else {
+                    maxOf(dp[(i + 1) * cols + j], dp[i * cols + j + 1])
+                }
+            }
+        }
+        val raw = ArrayList<Pair<LyricWord?, LyricWord?>>(n + m)
+        var i = 0
+        var j = 0
+        while (i < n && j < m) {
+            if (oldWords[i].text == newWords[j].text) {
+                raw.add(oldWords[i] to newWords[j])
+                i++
+                j++
+            } else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) {
+                raw.add(oldWords[i++] to null)
+            } else {
+                raw.add(null to newWords[j++])
+            }
+        }
+        while (i < n) raw.add(oldWords[i++] to null)
+        while (j < m) raw.add(null to newWords[j++])
+
+        // Pair adjacent removed/added gaps in order as TEXT_AND_TIMING replacements.
+        val changes = ArrayList<WordTimingChange>()
+        var idx = 0
+        while (idx < raw.size) {
+            val (oldW, newW) = raw[idx]
+            if (oldW != null && newW != null) {
+                if (oldW != newW) changes.add(buildWordChange(oldW, newW))
+                idx++
+                continue
+            }
+            val removed = ArrayList<LyricWord>()
+            val added = ArrayList<LyricWord>()
+            while (idx < raw.size && (raw[idx].first == null || raw[idx].second == null)) {
+                raw[idx].first?.let(removed::add)
+                raw[idx].second?.let(added::add)
+                idx++
+            }
+            val paired = minOf(removed.size, added.size)
+            for (k in 0 until paired) changes.add(buildWordChange(removed[k], added[k]))
+            for (k in paired until removed.size) changes.add(buildWordChange(removed[k], null))
+            for (k in paired until added.size) changes.add(buildWordChange(null, added[k]))
+        }
+        return changes
+    }
+
+    private fun buildWordChange(oldWord: LyricWord?, newWord: LyricWord?): WordTimingChange {
+        val op = when {
+            oldWord == null -> WordChangeOp.ADDED
+            newWord == null -> WordChangeOp.REMOVED
+            oldWord.text == newWord.text -> WordChangeOp.TIMING
+            else -> WordChangeOp.TEXT_AND_TIMING
+        }
+        return WordTimingChange(
+            op = op,
+            oldWord = oldWord?.text,
+            newWord = newWord?.text,
+            oldStartMs = oldWord?.startMs,
+            oldEndMs = oldWord?.endMs,
+            newStartMs = newWord?.startMs,
+            newEndMs = newWord?.endMs,
         )
     }
 
