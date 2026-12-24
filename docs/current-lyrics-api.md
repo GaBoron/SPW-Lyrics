@@ -2,9 +2,34 @@
 
 面向需要读取当前歌词或打开歌词搜索的 SPW 插件。接口使用同 JVM 的 JMX 和 JDK 类型，不依赖 SPW Lyrics 的内部类或共享插件类加载器。音源插件发布播放状态请使用[外部播放 API](external-playback-api.md)。
 
+独立运行的桌面应用请用[本地歌词 API](local-lyrics-api.md)。这里的读取和搜索操作必须在 SPW 所在的 Java 进程里执行。
+
 ## 最小接入
 
 将 [CurrentLyrics.java](../api/CurrentLyrics.java) 复制到调用插件的 `src/main/java/dev/gaboron/spw/api/`，需要 JDK 17。保留版权声明，并随插件附带本仓库的 [MIT 许可证](../LICENSE)。完整可编译示例见 [CurrentLyricsExample.java](../examples/current-lyrics-api/CurrentLyricsExample.java)。
+
+在插件的刷新任务里调用下面的方法。返回空字符串时，用空内容替换旧歌词，避免下一首还在加载时显示上一首。
+
+```java
+import dev.gaboron.spw.api.CurrentLyrics;
+
+class LyricsReader {
+    static String readBody() {
+        var snapshot = CurrentLyrics.read();
+        if (snapshot == null) return "";
+        var lyrics = snapshot.lyrics();
+        if (!lyrics.available() || !"ready".equals(lyrics.status())) return "";
+        return lyrics.ttml().isEmpty() ? lyrics.spl() : lyrics.ttml();
+    }
+}
+```
+
+这里有两个容易忽略的细节。
+
+- `available()` 在 `empty` 时也可能为真。判断能否显示歌词时要检查 `status`。
+- 想分开显示原文、翻译和音译时，读取 `snapshot.lyrics().lines()` 中的 `text`、`translation`、`romanization`，不用根据行序猜测。
+
+独立运行 Java 示例时，进程中没有 SPW Lyrics，读取到 `null` 是预期结果。接入宿主后，播放一首已匹配歌词的歌，再切换到无歌词曲目，检查旧歌词是否清空。
 
 helper 不创建线程、不缓存结果。调用方可在现有歌曲／歌词刷新任务中读取，并比较 `sessionId`、`trackRevision` 和 `revision`。收到 `null` 或非 `ready` 状态后，应清除之前的歌词。插件停用后端点注销，重新启用会生成不同的 `sessionId`。
 

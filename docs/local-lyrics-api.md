@@ -4,47 +4,53 @@
 
 同 JVM 内的 SPW 插件请继续使用 [当前歌词 API（JMX）](current-lyrics-api.md)；外部音源插件发布播放状态请使用 [外部播放 API（JMX）](external-playback-api.md)。本接口开关**不影响**现有 JMX 协议。
 
-## 开启与安全配置
+## 快速上手
+
+只想拿一次整首歌词，用 `GET /v1/current`。要让桌面歌词跟着播放器切歌、暂停和跳转，直接连接 `GET /v1/events`。订阅成功时就会收到完整数据，无需先请求一次 `/current`。
 
 1. 打开「设置 → 创意工坊 → 模组设置 → SPW Lyrics」。
 2. 开启「允许外部应用读取歌词」（默认关闭）。开关状态保存在 `spw-lyrics.json`。
 3. 点击「本地歌词 API 设置」，查看本地地址、配置端口（默认 `47831`，范围 `1024–65535`），并复制或重新生成随机访问令牌。
 
-端口与访问令牌独立保存在数据根目录的 `本地歌词API.properties`（Windows：`%LOCALAPPDATA%\SPW Lyrics\本地歌词API.properties`；Linux：`~/SPW Lyrics/本地歌词API.properties`，创建/更新时设为 `0600`），不会写入 `spw-lyrics.json` 或插件日志。
+### 读取正在播放的歌曲
 
-安全约束：
+在 SPW 播放一首有歌词的歌，在 PowerShell 中运行以下命令。改过端口时，请把第一行换成设置页显示的地址。
 
-- **仅绑定 `127.0.0.1`**：不监听 `0.0.0.0`、`::` 或局域网地址；`Host` 请求头必须精确为 `127.0.0.1:<端口>`。
-- **Bearer 鉴权**：所有请求必须携带唯一的请求头 `Authorization: Bearer <令牌>`。不支持通过 URL 查询参数传令牌，携带任何查询参数都会返回 `400`。
-- **不开放通配 CORS**：不返回 `Access-Control-Allow-Origin`，`OPTIONS` 请求返回 `405`。
-- **只读与脱敏**：仅提供 `GET /v1/current` 与 `GET /v1/events`。不提供搜索、播放控制、文件操作或配置读写；响应不包含本地文件路径、`trackId`、`playbackUri` 或内部 MBean 名称。
-- **即时停用与令牌轮换**：关闭开关或停用插件会立即停止监听并断开所有 SSE 订阅。点击「重新生成」会立即使旧令牌失效并断开现有 SSE 连接。
-- **端口冲突隔离**：若端口被其他程序占用，设置页状态栏和提示会报告冲突并指导更换端口；插件本身的歌词加载和 JMX 接口不受影响。
+```powershell
+$base = 'http://127.0.0.1:47831'
+$token = Read-Host '粘贴本地歌词 API 令牌'
+$headers = @{ Authorization = "Bearer $token" }
+$s = Invoke-RestMethod "$base/v1/current" -Headers $headers
+$s.track.title
+$s.lyrics.status
+$s.lyrics.spl
+```
 
-## 接口一览
+先看歌名和状态。收到 `ready` 时可读取整首歌词，需要原始 TTML 时看 `$s.lyrics.ttml`。若 `active` 为 `false`，当前没有曲目；若状态为 `loading`，稍后重新请求或继续下面的订阅。遇到 `401` 请重新复制令牌，遇到 `403` 请检查地址是否用了 `localhost` 代替 `127.0.0.1`。
 
-| 方法与路径 | 说明 | Content-Type |
-| --- | --- | --- |
-| `GET /v1/current` | 返回当前完整快照 JSON | `application/json; charset=utf-8` |
-| `GET /v1/events` | 建立 SSE 实时订阅，连接时立即发送完整快照 | `text/event-stream; charset=utf-8` |
+### 实时跟随播放
 
-公共响应头包含 `Cache-Control: no-store`（SSE 为 `no-cache, no-store`）、`X-Content-Type-Options: nosniff`、`Vary: Authorization`。
+在同一个 PowerShell 窗口中运行以下命令，试着暂停、继续播放，再切换歌曲。按 Ctrl+C 结束订阅。
 
-### 错误码
+```powershell
+curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
+```
 
-错误响应均为 JSON：`{"error":"<code>","message":"<说明>"}`。
+这是一个持续返回数据的 HTTP 请求（SSE）。看每条消息的 `event:` 判断类型，`data:` 后面是 JSON。
 
-| HTTP 状态 | `error` | 触发条件 |
-| --- | --- | --- |
-| `400` | `bad_request` | 携带 URL 查询参数（请勿将令牌放在 URL 中）或 `GET` 请求包含请求体 |
-| `401` | `unauthorized` | 缺少、重复或无效的 `Authorization: Bearer` 令牌（附 `WWW-Authenticate: Bearer`） |
-| `403` | `forbidden_host` | `Host` 请求头不是精确的 `127.0.0.1:<端口>` |
-| `404` | `not_found` | 未知路径（仅在鉴权通过后返回） |
-| `405` | `method_not_allowed` | 非 `GET` 请求（含 `OPTIONS`，返回 `Allow: GET`） |
-| `413` | `payload_too_large` | `Content-Length` 超过请求体上限 |
-| `429` | `too_many_connections` | 同时在线的 SSE 订阅达到上限（默认 8 个） |
-| `431` | — | 请求头超过 8 KiB（由 HTTP 层直接拒绝） |
-| `503` | `service_unavailable` | 服务正在关闭或暂不可用 |
+- 连接或切歌时收到 `snapshot`（完整快照），用它替换本地保存的歌曲、歌词和播放状态。
+- 暂停或跳转时收到 `playback`，只更新播放进度和状态，保留原来的歌词。
+- 正常播放时没有连续的进度消息。比如收到 30 秒的位置后，按 1 倍速播放 2 秒，客户端就可以显示 32 秒处的歌词。`: heartbeat` 是服务端用来确认连接仍在的心跳注释，不含歌词。
+
+## 最小接入示例
+
+完整的零依赖客户端与 `curl` 快速验证见 [examples/README.md](../examples/README.md) 及 [examples/local-lyrics-api/client.py](../examples/local-lyrics-api/client.py)。原生 `EventSource` 无法自定义 `Authorization` 请求头，请使用支持请求头的 HTTP 流客户端。
+
+## 如何使用返回值
+
+1. 先看 `active` 和 `track`，切歌或停止时清除上一首的显示。
+2. 看 `lyrics.status` 决定有没有可用正文。`ready` 和 `updating=true` 可以同时出现，此时继续显示现有歌词。
+3. 按时间轴找当前句。比如某句从 10 秒开始，`offsetMs=200` 时应在播放到 10.2 秒时显示。
 
 ## `GET /v1/current` 快照格式
 
@@ -175,13 +181,6 @@
 
 `reason` 取值：`play`、`pause`、`state`、`rate`、`seek`、`sync`。
 
-## 身份、Revision 与重连语义
-
-- **会话变更**：`sessionId` 改变时代表插件已重启，客户端应丢弃旧缓存并用新快照重置状态。
-- **快照去重与乱序保护**：在同一 `sessionId` 下，忽略 `revision` 小于当前已应用值的 `snapshot`；忽略 `revision` 与当前不一致或 `playbackRevision` 小于当前已应用值的 `playback`。
-- **切歌识别**：判断是否为同一首歌曲应同时比较 `sessionId`、`trackRevision` 与 `trackKey`，不要只比较 `trackKey`（A → B → A 或 A → 停止 → A 都会递增 `trackRevision`）。
-- **断线重连**：断线期间应清空当前显示状态。连接断开后按服务端 `retry: 3000` 退避重连；每次重连服务端都会立即推送最新完整 `snapshot`（`Last-Event-ID` 会被安全忽略）。关闭再开启本地 API 服务时，`sessionId` 可能保持不变，但新服务的 `playbackRevision` 会从头计数，因此每次 SSE 重连成功时应重置 `playbackRevision`，并将收到的首个完整 `snapshot` 作为新基线。
-
 ## 客户端时间同步
 
 服务端不会逐帧发送进度。客户端在本地渲染循环中按最近一次 `snapshot.playback` 或 `playback` 事件外推当前进度：
@@ -206,13 +205,56 @@ effectiveLyricTimeMs = nowPos - lyrics.offsetMs
 
 （正 `offsetMs` 表示歌词延后出现。）
 
+## 身份、Revision 与重连语义
+
+例如从 A 切到 B 又切回 A，歌名和曲目标识都与第一次相同。靠 `trackRevision` 才能区分两次播放，避免把第一次请求的结果误用到当前播放。
+
+- **会话变更**：`sessionId` 改变时代表插件已重启，客户端应丢弃旧缓存并用新快照重置状态。
+- **快照去重与乱序保护**：在同一 `sessionId` 下，忽略 `revision` 小于当前已应用值的 `snapshot`；忽略 `revision` 与当前不一致或 `playbackRevision` 小于当前已应用值的 `playback`。
+- **切歌识别**：判断是否为同一首歌曲应同时比较 `sessionId`、`trackRevision` 与 `trackKey`，不要只比较 `trackKey`（A → B → A 或 A → 停止 → A 都会递增 `trackRevision`）。
+- **断线重连**：断线期间应清空当前显示状态。连接断开后按服务端 `retry: 3000` 退避重连；每次重连服务端都会立即推送最新完整 `snapshot`（`Last-Event-ID` 会被安全忽略）。关闭再开启本地 API 服务时，`sessionId` 可能保持不变，但新服务的 `playbackRevision` 会从头计数，因此每次 SSE 重连成功时应重置 `playbackRevision`，并将收到的首个完整 `snapshot` 作为新基线。
+
+## 开启与安全配置
+
+端口与访问令牌独立保存在数据根目录的 `本地歌词API.properties`（Windows：`%LOCALAPPDATA%\SPW Lyrics\本地歌词API.properties`；Linux：`~/SPW Lyrics/本地歌词API.properties`，创建/更新时设为 `0600`），不会写入 `spw-lyrics.json` 或插件日志。
+
+安全约束：
+
+- **仅绑定 `127.0.0.1`**：不监听 `0.0.0.0`、`::` 或局域网地址；`Host` 请求头必须精确为 `127.0.0.1:<端口>`。
+- **Bearer 鉴权**：所有请求必须携带唯一的请求头 `Authorization: Bearer <令牌>`。不支持通过 URL 查询参数传令牌，携带任何查询参数都会返回 `400`。
+- **不开放通配 CORS**：不返回 `Access-Control-Allow-Origin`，`OPTIONS` 请求返回 `405`。
+- **只读与脱敏**：仅提供 `GET /v1/current` 与 `GET /v1/events`。不提供搜索、播放控制、文件操作或配置读写；响应不包含本地文件路径、`trackId`、`playbackUri` 或内部 MBean 名称。
+- **即时停用与令牌轮换**：关闭开关或停用插件会立即停止监听并断开所有 SSE 订阅。点击「重新生成」会立即使旧令牌失效并断开现有 SSE 连接。
+- **端口冲突隔离**：若端口被其他程序占用，设置页状态栏和提示会报告冲突并指导更换端口；插件本身的歌词加载和 JMX 接口不受影响。
+
+## 接口一览
+
+| 方法与路径 | 说明 | Content-Type |
+| --- | --- | --- |
+| `GET /v1/current` | 返回当前完整快照 JSON | `application/json; charset=utf-8` |
+| `GET /v1/events` | 建立 SSE 实时订阅，连接时立即发送完整快照 | `text/event-stream; charset=utf-8` |
+
+公共响应头包含 `Cache-Control: no-store`（SSE 为 `no-cache, no-store`）、`X-Content-Type-Options: nosniff`、`Vary: Authorization`。
+
+### 错误码
+
+错误响应均为 JSON：`{"error":"<code>","message":"<说明>"}`。
+
+| HTTP 状态 | `error` | 触发条件 |
+| --- | --- | --- |
+| `400` | `bad_request` | 携带 URL 查询参数（请勿将令牌放在 URL 中）或 `GET` 请求包含请求体 |
+| `401` | `unauthorized` | 缺少、重复或无效的 `Authorization: Bearer` 令牌（附 `WWW-Authenticate: Bearer`） |
+| `403` | `forbidden_host` | `Host` 请求头不是精确的 `127.0.0.1:<端口>` |
+| `404` | `not_found` | 未知路径（仅在鉴权通过后返回） |
+| `405` | `method_not_allowed` | 非 `GET` 请求（含 `OPTIONS`，返回 `Allow: GET`） |
+| `413` | `payload_too_large` | `Content-Length` 超过请求体上限 |
+| `429` | `too_many_connections` | 同时在线的 SSE 订阅达到上限（默认 8 个） |
+| `431` | — | 请求头超过 8 KiB（由 HTTP 层直接拒绝） |
+| `503` | `service_unavailable` | 服务正在关闭或暂不可用 |
+
 ## 限制与性能保护
 
 - 全局最大并发 TCP 连接：32；最大并发 SSE 订阅：8。
 - 最大请求头：8 KiB；`GET` 不接受请求体。
 - 单个 SSE 客户端待发送积压上限：32 帧或 4 MiB；新 `snapshot` 会合并替代旧未发送的 `snapshot`/`playback`，连续未发送 `playback` 只保留最新一条；写超时 10 秒或仍超出上限时主动断开该慢客户端，不影响其他订阅者、播放或 UI。
 - SSE 服务端心跳间隔 15 秒，空闲超时 60 秒。
-
-## 最小接入示例
-
-完整的零依赖客户端与 `curl` 快速验证见 [examples/README.md](../examples/README.md) 及 [examples/local-lyrics-api/client.py](../examples/local-lyrics-api/client.py)。原生 `EventSource` 无法自定义 `Authorization` 请求头，请使用支持请求头的 HTTP 流客户端。

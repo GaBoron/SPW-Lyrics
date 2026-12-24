@@ -6,9 +6,40 @@
 
 已经通过 SPW 播放接口提供歌曲和进度的插件会沿用宿主链路。持有私有播放器、未向宿主暴露这些信息的插件可通过此 API 补全。音源插件负责播放音频、切换播放所有权及暂停其他播放器。
 
+例如，电台插件自己解码音频时，SPW 可能仍显示上一首本地歌曲。电台开始播放后，插件可以发布当前节目和进度，让歌词组件跟随电台。暂停时仍保留电台身份，退出电台时再交还给宿主。
+
+如果你只想在独立程序中跟随 SPW 播放，请改用[本地歌词 API](local-lyrics-api.md)。
+
 ## 最小接入
 
 将 [ExternalPlayback.java](../api/ExternalPlayback.java) 复制到音源插件的 `src/main/java/dev/gaboron/spw/api/`。该文件仅依赖 JDK 17，保留版权声明并随插件附带本仓库的 [MIT 许可证](../LICENSE)。完整可编译示例（含 `Controls`、`Extras`、异步 `publishLyrics`、心跳与交还）见 [ExternalPlaybackExample.java](../examples/external-playback-api/ExternalPlaybackExample.java)。
+
+### 从开始播放到交还
+
+先按示例创建并注册 `playback`。下面各行代表**不同时间发生的操作**，请分别放入对应的回调。假设音量为 80%，播放速度为 1 倍。
+
+```java
+// 开始播放
+playback.publish(track, true, true, 0L, 80, 1.0);
+
+// 播放到 30 秒时暂停，仍由这个音源提供歌词
+playback.publish(track, true, false, 30_000L, 80, 1.0);
+
+// 持有播放权期间定期调用，暂停时也要继续
+playback.touch();
+
+// 切回宿主时停止定时更新，交还播放权
+playback.publish(track, false, false, 30_000L, 80, 1.0);
+
+// 插件退出时注销
+playback.close();
+```
+
+`active` 回答“现在该跟随哪个播放器”，`playing` 回答“进度是否在走”。如果一暂停就把 `active` 设为 `false`，歌词组件就会切回宿主。
+
+### 为什么需要心跳
+
+音源暂停时可能很久没有新进度。定期调用 `touch()` 表示音源仍在运行，这样即使没有新的播放事件，歌词也会留在当前曲目上。
 
 `publish(track, active, playing, positionMs, volumePercent, playbackSpeed)` 在元数据、进度或播放状态变化时调用。`active` 表示本机当前选择这个来源，暂停时保持 `active=true`、`playing=false`。交还播放时发布 `active=false`。音源插件可使用已有 ticker 每秒 `publish` 或 `touch`，两次调用间隔应小于等于 5 秒。helper 自身不创建后台任务。
 
