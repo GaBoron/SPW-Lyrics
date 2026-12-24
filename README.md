@@ -8,20 +8,7 @@
   为 <a href="https://github.com/Moriafly/SPW">Salt Player for Windows（SPW）</a> 提供多来源歌词搜索、匹配与管理。
 </p>
 
-<p align="center">
-  <a href="https://github.com/GaBoron/SPW-Lyrics/releases/latest"><img src="https://img.shields.io/github/v/release/GaBoron/SPW-Lyrics?label=Release&color=6750A4" alt="最新版本"></a>
-  <a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3821567732"><img src="https://img.shields.io/badge/Steam-Workshop-1B2838?logo=steam&logoColor=white" alt="Steam 创意工坊"></a>
-  <img src="https://img.shields.io/badge/SPW-1.20.0-3A7AFE" alt="目标 SPW 版本">
-  <img src="https://img.shields.io/badge/Windows%20%2F%20Linux-0078D4" alt="Windows 和 Linux">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/GaBoron/SPW-Lyrics?color=2E8B57" alt="MIT 许可证"></a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/GaBoron/SPW-Lyrics/releases/latest">下载插件</a> ·
-  <a href="docs/使用说明.md">使用说明</a> ·
-  <a href="docs/常见问题.md">常见问题</a> ·
-  <a href="https://afdian.com/a/gaboron">赞助支持（爱发电）</a>
-</p>
+<p align="center"><a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3821567732"><img src="docs/badges/workshop.svg" alt="创意工坊"></a> <a href="https://github.com/GaBoron/SPW-Lyrics/releases/latest"><img src="docs/badges/release.svg" alt="最新版本"></a> <img src="docs/badges/spw-120.svg" alt="SPW 1.20.0"> <img src="docs/badges/windows-linux.svg" alt="Windows / Linux"> <a href="docs/使用说明.md"><img src="docs/badges/guide.svg" alt="使用指南"></a> <a href="docs/常见问题.md"><img src="docs/badges/faq.svg" alt="常见问题"></a> <a href="examples/README.md"><img src="docs/badges/sample.svg" alt="示例代码"></a> <a href="https://afdian.com/a/gaboron"><img src="docs/badges/sponsor.svg" alt="赞助支持"></a> <a href="LICENSE"><img src="docs/badges/mit.svg" alt="MIT 许可证"></a></p>
 
 播放歌曲即可自动获取歌词；结果不合适时，可以在 SPW 内搜索、预览并手动选择。也可编辑歌曲标签、封面和内嵌歌词，或批量处理音乐库。
 
