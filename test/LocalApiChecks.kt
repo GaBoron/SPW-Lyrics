@@ -383,14 +383,23 @@ object LocalApiChecks {
                 check(rawHttp(port, "GET /v1/current HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer ${initial.token}\r\nConnection: close\r\n\r\n").status == 401)
                 check(rawHttp(port, "GET /v1/current HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer ${rotated.token}\r\nConnection: close\r\n\r\n").status == 200)
 
-                // Re-running reconcile path must not revert the token or kick a valid new-token subscriber.
+                // Re-running reconcile path must not revert the token, re-read disk, or kick a valid new-token subscriber.
+                val configFile = dir.resolve("本地歌词API.properties")
+                Files.move(configFile, dir.resolve("本地歌词API.properties.bak"))
                 val sse = openSseSocket(port, rotated.token)
                 try {
                     val reader = openSseBodyReader(sse)
                     check(readSseBlock(reader).contains("retry: 3000"))
                     check(readSseBlock(reader).contains("event: snapshot"))
+                    service.setEnabled(false, persist = false)
+                    awaitCondition(3_000L) {
+                        service.uiState().takeIf { it.status == LocalApiStatus.Stopped }
+                    }
                     service.setEnabled(true, persist = false)
-                    Thread.sleep(200)
+                    awaitCondition(3_000L) {
+                        service.uiState().takeIf { it.status is LocalApiStatus.Running }
+                    }
+                    check(!Files.exists(configFile))
                     check(rawHttp(port, "GET /v1/current HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer ${rotated.token}\r\nConnection: close\r\n\r\n").status == 200)
                     check(rawHttp(port, "GET /v1/current HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer ${initial.token}\r\nConnection: close\r\n\r\n").status == 401)
                 } finally {

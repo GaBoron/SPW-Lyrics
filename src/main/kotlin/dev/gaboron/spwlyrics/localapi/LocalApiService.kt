@@ -208,38 +208,41 @@ internal class LocalApiService(
         }
     }
 
-    private fun ensureConfigLoaded(): Pair<LocalApiConfig, Long>? = synchronized(storeLock) {
-        synchronized(lock) {
-            if (closed) return@synchronized null
-            config?.let { return@synchronized it to tokenVersion }
-        }
-        try {
-            val loaded = store.loadOrInitialize()
-            synchronized(lock) {
-                if (closed) return@synchronized null
-                val existing = config
-                if (existing != null) {
-                    existing to tokenVersion
-                } else {
-                    if (tokenVersion == 0L) tokenVersion = 1L
-                    config = loaded
-                    configError = null
-                    loaded to tokenVersion
-                }
+    private fun ensureConfigLoaded(): Pair<LocalApiConfig, Long>? {
+        synchronized(storeLock) {
+            val (isClosed, existing) = synchronized(lock) {
+                closed to config?.let { it to tokenVersion }
             }
-        } catch (error: Throwable) {
-            PluginLog.warning("本地歌词 API 配置初始化失败", error)
-            synchronized(lock) {
-                if (!closed) {
-                    configError = "无法读取或初始化本地歌词 API 配置，请检查数据目录权限。"
-                    status = LocalApiStatus.Failed(
-                        port = LOCAL_API_DEFAULT_PORT,
-                        kind = LocalApiStatus.FailureKind.INTERNAL_ERROR,
-                        message = configError.orEmpty(),
-                    )
+            if (isClosed) return null
+            if (existing != null) return existing
+            return try {
+                val loaded = store.loadOrInitialize()
+                synchronized(lock) {
+                    if (closed) return null
+                    val alreadyLoaded = config
+                    if (alreadyLoaded != null) {
+                        alreadyLoaded to tokenVersion
+                    } else {
+                        if (tokenVersion == 0L) tokenVersion = 1L
+                        config = loaded
+                        configError = null
+                        loaded to tokenVersion
+                    }
                 }
+            } catch (error: Throwable) {
+                PluginLog.warning("本地歌词 API 配置初始化失败", error)
+                synchronized(lock) {
+                    if (!closed) {
+                        configError = "无法读取或初始化本地歌词 API 配置，请检查数据目录权限。"
+                        status = LocalApiStatus.Failed(
+                            port = LOCAL_API_DEFAULT_PORT,
+                            kind = LocalApiStatus.FailureKind.INTERNAL_ERROR,
+                            message = configError.orEmpty(),
+                        )
+                    }
+                }
+                null
             }
-            null
         }
     }
 
