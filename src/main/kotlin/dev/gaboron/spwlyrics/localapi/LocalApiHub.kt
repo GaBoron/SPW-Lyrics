@@ -94,6 +94,8 @@ internal class SseBackpressureQueue(
  */
 internal class LocalApiHub(
     private val stateProvider: LocalApiStateProvider,
+    initialToken: String = "",
+    initialTokenVersion: Long = 0L,
     private val maxClients: Int = MAX_SSE_CLIENTS,
     private val heartbeatIntervalNanos: Long = HEARTBEAT_INTERVAL_NANOS,
     private val driftThresholdMs: Long = DRIFT_THRESHOLD_MS,
@@ -102,6 +104,13 @@ internal class LocalApiHub(
     private val nanoTime: () -> Long = System::nanoTime,
     private val epochMs: () -> Long = System::currentTimeMillis,
 ) {
+    internal sealed interface SubscribeResult {
+        data object Subscribed : SubscribeResult
+        data object Unauthorized : SubscribeResult
+        data object CapacityReached : SubscribeResult
+        data object Closed : SubscribeResult
+        data object Aborted : SubscribeResult
+    }
     private data class Anchor(
         val sessionId: String,
         val revision: Long,
@@ -128,6 +137,8 @@ internal class LocalApiHub(
 
     private val lock = Any()
     private val clients = LinkedHashSet<SseClientSink>()
+    private var expectedTokenBytes: ByteArray = initialToken.toByteArray(StandardCharsets.UTF_8)
+    private var tokenVersion: Long = initialTokenVersion
     private var playbackRevision = 0L
     private var lastAnchor: Anchor? = null
     private var lastSyncAtNanos = Long.MIN_VALUE
@@ -135,6 +146,27 @@ internal class LocalApiHub(
     private var closed = false
 
     fun clientCount(): Int = synchronized(lock) { clients.size }
+
+    fun currentTokenVersion(): Long = synchronized(lock) { tokenVersion }
+
+    /**
+     * Monotonically updates the active token under the same lock used by SSE subscription
+     * registration. Older or identical versions are ignored so stale reconciles cannot roll back
+     * a newly rotated token or spuriously drop subscribers.
+     */
+    fun rotateToken(token: String, version: Long, disconnectExisting: Boolean = true) {
+        val toDisconnect = synchronized(lock) {
+            if (version <= tokenVersion) return
+            expectedTokenBytes = token.toByteArray(StandardCharsets.UTF_8)
+            tokenVersion = version
+            if (disconnectExisting) clients.toList().also { clients.clear() } else emptyList()
+        }
+        for (client in toDisconnect) client.close("Access token rotated")
+    }
+
+    fun authorize(authorizationHeaders: List<String>): Boolean = synchronized(lock) {
+        !closed && LocalApiAuth.matches(expectedTokenBytes, authorizationHeaders)
+    }
 
     fun currentSnapshotBytes(): ByteArray {
         val source = stateProvider.readSource()
@@ -144,12 +176,16 @@ internal class LocalApiHub(
     }
 
     /**
-     * Registers an SSE client and immediately queues retry + a full current snapshot.
-     * Returns false when at connection capacity or already closed.
+     * Atomically verifies the Bearer token and registers the SSE subscriber so a concurrent token
+     * rotation can never disconnect existing clients before an old-token request registers.
      */
-    fun subscribe(sink: SseClientSink): Boolean {
+    fun subscribeAuthorized(authorizationHeaders: List<String>, sink: SseClientSink): SubscribeResult {
         val initial = synchronized(lock) {
-            if (closed || clients.size >= maxClients) return false
+            if (closed) return SubscribeResult.Closed
+            if (!LocalApiAuth.matches(expectedTokenBytes, authorizationHeaders)) {
+                return SubscribeResult.Unauthorized
+            }
+            if (clients.size >= maxClients) return SubscribeResult.CapacityReached
             clients.add(sink)
             val source = stateProvider.readSource()
             val playback = stateProvider.readPlayback(source)
@@ -168,8 +204,9 @@ internal class LocalApiHub(
         if (!accepted) {
             unsubscribe(sink)
             sink.close("Initial SSE enqueue failed")
+            return SubscribeResult.Aborted
         }
-        return accepted
+        return SubscribeResult.Subscribed
     }
 
     fun unsubscribe(sink: SseClientSink) {

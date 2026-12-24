@@ -98,12 +98,15 @@ internal class LocalApiSettingsDialog(
 
                     val address = "http://$LOCAL_API_HOST:${state.port}"
                     val statusText = when {
+                        state.configError != null -> "配置不可用 · ${state.configError}"
                         !state.pluginRunning -> "插件当前未启用，启用后将按以下配置启动。"
                         state.status is LocalApiStatus.Running -> "运行中 · ${(state.status as LocalApiStatus.Running).baseUrl}"
                         state.status is LocalApiStatus.Failed -> "启动失败 · ${(state.status as LocalApiStatus.Failed).message}"
+                        !state.configLoaded && state.enabled -> "正在读取配置…"
                         else -> "已停止"
                     }
                     val statusColor = when {
+                        state.configError != null -> colors.error
                         !state.pluginRunning -> colors.subText
                         state.status is LocalApiStatus.Running -> colors.highlight
                         state.status is LocalApiStatus.Failed -> colors.error
@@ -233,14 +236,19 @@ internal class LocalApiSettingsDialog(
 
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("访问令牌（勿放入 URL 或日志）", color = colors.text, style = SaltTheme.textStyles.sub)
-                                ReadOnlyValueBox(state.token, Modifier.fillMaxWidth())
+                                ReadOnlyValueBox(
+                                    if (state.token.isNotEmpty()) state.token else if (state.configError != null) "配置不可用" else "正在读取…",
+                                    Modifier.fillMaxWidth(),
+                                )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(
                                         onClick = {
+                                            if (state.token.isEmpty()) return@Button
                                             copyToClipboard(state.token)
                                             feedback = "已复制访问令牌。"
                                             feedbackError = false
                                         },
+                                        enabled = state.token.isNotEmpty(),
                                         text = "复制令牌",
                                         appearance = ButtonAppearance.Subtle,
                                         size = ControlSize.Regular,
@@ -248,7 +256,7 @@ internal class LocalApiSettingsDialog(
                                     Button(
                                         onClick = {
                                             onRegenerateToken().onSuccess { updated ->
-                                                state = state.copy(token = updated.token)
+                                                state = state.copy(token = updated.token, configLoaded = true, configError = null)
                                                 feedback = "已重新生成令牌，原有 SSE 连接已断开。"
                                                 feedbackError = false
                                             }.onFailure { error ->

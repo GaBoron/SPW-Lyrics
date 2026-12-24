@@ -21,6 +21,7 @@ import dev.gaboron.spwlyrics.localapi.LocalApiLyrics
 import dev.gaboron.spwlyrics.localapi.LocalApiPlaybackEvent
 import dev.gaboron.spwlyrics.localapi.LocalApiPlaybackSample
 import dev.gaboron.spwlyrics.localapi.LocalApiServer
+import dev.gaboron.spwlyrics.localapi.LocalApiService
 import dev.gaboron.spwlyrics.localapi.LocalApiSettingsStore
 import dev.gaboron.spwlyrics.localapi.LocalApiSnapshot
 import dev.gaboron.spwlyrics.localapi.LocalApiSourceSnapshot
@@ -41,6 +42,11 @@ import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.management.MBeanServerFactory
@@ -57,6 +63,8 @@ object LocalApiChecks {
         authChecks()
         backpressureQueueChecks()
         hubDiffChecks()
+        lazyInitAndFaultIsolationChecks()
+        tokenRotationRaceChecks()
         httpAndSseIntegrationChecks()
         jmxCompatibilityChecks()
     }
@@ -159,8 +167,12 @@ object LocalApiChecks {
             override fun readSource(): LocalApiSourceSnapshot = sourceRef.get()
             override fun readPlayback(source: LocalApiSourceSnapshot): LocalApiPlaybackSample = playbackRef.get()
         }
+        val token = LocalApiSettingsStore.generateToken()
+        val auth = listOf("Bearer $token")
         val hub = LocalApiHub(
             stateProvider = provider,
+            initialToken = token,
+            initialTokenVersion = 1L,
             maxClients = 2,
             heartbeatIntervalNanos = 15_000_000_000L,
             nanoTime = { nowNanos.get() },
@@ -172,7 +184,7 @@ object LocalApiChecks {
             override fun checkTimeout(nowNanos: Long): Boolean = false
             override fun close(reason: String) {}
         }
-        check(hub.subscribe(sink))
+        check(hub.subscribeAuthorized(auth, sink) == LocalApiHub.SubscribeResult.Subscribed)
         check(frames.size == 2 && frames[0].kind == SseFrameKind.RETRY && frames[1].kind == SseFrameKind.SNAPSHOT)
 
         // Small drift (< 250ms) emits nothing.
@@ -225,6 +237,180 @@ object LocalApiChecks {
         sourceRef.set(sourceRef.get().copy(revision = 2L, trackRevision = 2L, trackKey = "k2"))
         hub.pollOnce()
         check(frames.last().kind == SseFrameKind.SNAPSHOT)
+    }
+
+    private fun lazyInitAndFaultIsolationChecks() {
+        val dir = Files.createTempDirectory("spw-localapi-lazy-")
+        try {
+            val disabledPath = dir.resolve("should-not-exist").resolve("本地歌词API.properties")
+            val notifications = CopyOnWriteArrayList<String>()
+            val dummyProvider = object : LocalApiStateProvider {
+                override fun readSource() = LocalApiSourceSnapshot.stopped("s0", 0L, 0L)
+                override fun readPlayback(source: LocalApiSourceSnapshot) =
+                    LocalApiPlaybackSample("stopped", false, 0L, 1.0, 0L, System.currentTimeMillis(), System.nanoTime())
+            }
+            val disabledService = LocalApiService(
+                store = LocalApiSettingsStore(disabledPath),
+                stateProvider = dummyProvider,
+                initialEnabled = false,
+                persistEnabled = {},
+                notify = { notifications.add(it) },
+            )
+            try {
+                disabledService.startIfEnabled()
+                check(!Files.exists(disabledPath))
+                check(!Files.exists(disabledPath.parent))
+                val ui = disabledService.uiState()
+                check(!ui.configLoaded && ui.configError == null && ui.status == LocalApiStatus.Stopped)
+            } finally {
+                disabledService.close()
+            }
+
+            // A regular file blocking parent directory creation forces a deterministic store I/O error.
+            val blocker = Files.createFile(dir.resolve("blocker"))
+            val brokenPath = blocker.resolve("本地歌词API.properties")
+            val failedService = LocalApiService(
+                store = LocalApiSettingsStore(brokenPath),
+                stateProvider = dummyProvider,
+                initialEnabled = true,
+                persistEnabled = {},
+                notify = { notifications.add(it) },
+            )
+            try {
+                failedService.startIfEnabled()
+                val failedState = awaitCondition(3_000L) {
+                    failedService.uiState().takeIf { it.status is LocalApiStatus.Failed && it.configError != null }
+                }
+                check(!failedState.configLoaded && failedState.status is LocalApiStatus.Failed)
+                check(notifications.isNotEmpty())
+            } finally {
+                failedService.close()
+            }
+        } finally {
+            runCatching { dir.toFile().deleteRecursively() }
+        }
+    }
+
+    private fun tokenRotationRaceChecks() {
+        val oldToken = LocalApiSettingsStore.generateToken()
+        val newToken = LocalApiSettingsStore.generateToken()
+        val provider = object : LocalApiStateProvider {
+            override fun readSource() = LocalApiSourceSnapshot.stopped("race", 1L, 1L)
+            override fun readPlayback(source: LocalApiSourceSnapshot) =
+                LocalApiPlaybackSample("stopped", false, 0L, 1.0, 0L, System.currentTimeMillis(), System.nanoTime())
+        }
+
+        // Atomic version monotonicity + concurrent subscribeAuthorized vs rotateToken.
+        repeat(20) {
+            val hub = LocalApiHub(provider, initialToken = oldToken, initialTokenVersion = 1L, maxClients = 64)
+            val subscribedSinks = CopyOnWriteArrayList<AtomicBoolean>()
+            val pool = Executors.newFixedThreadPool(8)
+            val start = CountDownLatch(1)
+            val rotated = CountDownLatch(1)
+            val workers = (0 until 6).map {
+                pool.submit {
+                    start.await(5, TimeUnit.SECONDS)
+                    repeat(50) {
+                        val closedFlag = AtomicBoolean(false)
+                        val sink = object : SseClientSink {
+                            override fun enqueue(frame: SseFrame): Boolean = !closedFlag.get()
+                            override fun checkTimeout(nowNanos: Long): Boolean = false
+                            override fun close(reason: String) { closedFlag.set(true) }
+                        }
+                        val res = hub.subscribeAuthorized(listOf("Bearer $oldToken"), sink)
+                        if (res == LocalApiHub.SubscribeResult.Subscribed) {
+                            subscribedSinks.add(closedFlag)
+                        }
+                    }
+                }
+            }
+            val rotator = pool.submit {
+                start.await(5, TimeUnit.SECONDS)
+                Thread.yield()
+                hub.rotateToken(newToken, version = 2L, disconnectExisting = true)
+                // Stale version must be ignored and must never roll back to oldToken.
+                hub.rotateToken(oldToken, version = 1L, disconnectExisting = true)
+                rotated.countDown()
+            }
+            start.countDown()
+            rotator.get(5, TimeUnit.SECONDS)
+            workers.forEach { it.get(5, TimeUnit.SECONDS) }
+            pool.shutdownNow()
+
+            check(rotated.count == 0L)
+            check(hub.currentTokenVersion() == 2L)
+            check(hub.clientCount() == 0)
+            check(subscribedSinks.all { it.get() })
+            check(!hub.authorize(listOf("Bearer $oldToken")))
+            check(hub.authorize(listOf("Bearer $newToken")))
+        }
+
+        // Rotation while candidate server is binding must not be reverted or bypassed by reconcile.
+        val dir = Files.createTempDirectory("spw-localapi-reconcile-")
+        try {
+            val port = findFreePort()
+            val store = LocalApiSettingsStore(dir.resolve("本地歌词API.properties"))
+            val initial = store.savePort(port)
+            val bindingStarted = CountDownLatch(1)
+            val allowFinishBind = CountDownLatch(1)
+            val factoryCalls = AtomicInteger(0)
+            val service = LocalApiService(
+                store = store,
+                stateProvider = provider,
+                initialEnabled = true,
+                persistEnabled = {},
+                notify = {},
+                serverFactory = { cfg, version, stateProv ->
+                    val call = factoryCalls.incrementAndGet()
+                    val real = LocalApiServer(cfg, stateProv, version)
+                    if (call == 1) {
+                        bindingStarted.countDown()
+                        check(allowFinishBind.await(5, TimeUnit.SECONDS))
+                    }
+                    real
+                },
+            )
+            try {
+                service.startIfEnabled()
+                check(bindingStarted.await(5, TimeUnit.SECONDS))
+                val rotated = service.regenerateToken().getOrThrow()
+                check(rotated.token != initial.token)
+                allowFinishBind.countDown()
+
+                awaitCondition(3_000L) {
+                    service.uiState().takeIf { it.status is LocalApiStatus.Running }
+                }
+                check(rawHttp(port, "GET /v1/current HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer ${initial.token}\r\nConnection: close\r\n\r\n").status == 401)
+                check(rawHttp(port, "GET /v1/current HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer ${rotated.token}\r\nConnection: close\r\n\r\n").status == 200)
+
+                // Re-running reconcile path must not revert the token or kick a valid new-token subscriber.
+                val sse = openSseSocket(port, rotated.token)
+                try {
+                    val reader = openSseBodyReader(sse)
+                    check(readSseBlock(reader).contains("retry: 3000"))
+                    check(readSseBlock(reader).contains("event: snapshot"))
+                    service.setEnabled(true, persist = false)
+                    Thread.sleep(200)
+                    check(rawHttp(port, "GET /v1/current HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer ${rotated.token}\r\nConnection: close\r\n\r\n").status == 200)
+                    check(rawHttp(port, "GET /v1/current HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer ${initial.token}\r\nConnection: close\r\n\r\n").status == 401)
+                } finally {
+                    runCatching { sse.close() }
+                }
+            } finally {
+                service.close()
+            }
+        } finally {
+            runCatching { dir.toFile().deleteRecursively() }
+        }
+    }
+
+    private fun <T : Any> awaitCondition(timeoutMs: Long, probe: () -> T?): T {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        while (System.nanoTime() < deadline) {
+            probe()?.let { return it }
+            Thread.sleep(20)
+        }
+        error("Timed out after ${timeoutMs}ms waiting for condition")
     }
 
     private fun httpAndSseIntegrationChecks() {
@@ -412,7 +598,7 @@ object LocalApiChecks {
 
                 // Token rotation disconnects existing SSE stream immediately and invalidates old token.
                 val newToken = LocalApiSettingsStore.generateToken()
-                server.updateToken(newToken, disconnectExisting = true)
+                server.updateToken(newToken, version = 2L, disconnectExisting = true)
                 check(rawHttp(port, "GET /v1/current HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer $token\r\nConnection: close\r\n\r\n").status == 401)
                 check(rawHttp(port, "GET /v1/current HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nAuthorization: Bearer $newToken\r\nConnection: close\r\n\r\n").status == 200)
                 val afterRotate = runCatching { reader.readLine() }.getOrNull()

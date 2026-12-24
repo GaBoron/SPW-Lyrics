@@ -21,7 +21,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Embedded Jetty 12 Core HTTP/SSE server bound strictly to 127.0.0.1.
@@ -30,11 +29,15 @@ import java.util.concurrent.atomic.AtomicReference
 internal class LocalApiServer(
     initialConfig: LocalApiConfig,
     private val stateProvider: LocalApiStateProvider,
+    initialTokenVersion: Long = 1L,
 ) : AutoCloseable {
     val port: Int = initialConfig.port
 
-    private val expectedTokenBytes = AtomicReference(initialConfig.token.toByteArray(StandardCharsets.UTF_8))
-    private val hub = LocalApiHub(stateProvider)
+    private val hub = LocalApiHub(
+        stateProvider = stateProvider,
+        initialToken = initialConfig.token,
+        initialTokenVersion = initialTokenVersion,
+    )
     private val pollPending = AtomicBoolean(false)
     @Volatile private var closed = false
     @Volatile private var server: Server? = null
@@ -88,12 +91,11 @@ internal class LocalApiServer(
         }
     }
 
-    fun updateToken(token: String, disconnectExisting: Boolean = true) {
-        expectedTokenBytes.set(token.toByteArray(StandardCharsets.UTF_8))
-        if (disconnectExisting) {
-            hub.disconnectAll("Access token rotated")
-        }
+    fun updateToken(token: String, version: Long, disconnectExisting: Boolean = true) {
+        hub.rotateToken(token, version, disconnectExisting)
     }
+
+    internal fun currentTokenVersion(): Long = hub.currentTokenVersion()
 
     fun notifyStateChanged() {
         val activeScheduler = scheduler ?: return
@@ -189,14 +191,13 @@ internal class LocalApiServer(
                 return true
             }
             val authValues = headers.getValuesList(HttpHeader.AUTHORIZATION)
-            if (!LocalApiAuth.matches(expectedTokenBytes.get(), authValues)) {
-                response.headers.put(HttpHeader.WWW_AUTHENTICATE, "Bearer realm=\"SPW Lyrics Local API\"")
-                writeError(response, callback, 401, "unauthorized", "Missing or invalid Bearer token.")
-                return true
-            }
             val path = request.httpURI.path
             return when (path) {
                 "/v1/current" -> {
+                    if (!hub.authorize(authValues)) {
+                        writeUnauthorized(response, callback)
+                        return true
+                    }
                     val bytes = hub.currentSnapshotBytes()
                     response.status = 200
                     applyCommonHeaders(response, "application/json; charset=utf-8", "no-store")
@@ -205,30 +206,47 @@ internal class LocalApiServer(
                     true
                 }
                 "/v1/events" -> {
-                    openEventStream(request, response, callback)
+                    openEventStream(request, response, callback, authValues)
                     true
                 }
                 else -> {
-                    writeError(response, callback, 404, "not_found", "Unknown endpoint.")
+                    if (!hub.authorize(authValues)) {
+                        writeUnauthorized(response, callback)
+                    } else {
+                        writeError(response, callback, 404, "not_found", "Unknown endpoint.")
+                    }
                     true
                 }
             }
         }
     }
 
-    private fun openEventStream(request: Request, response: Response, callback: Callback) {
+    private fun writeUnauthorized(response: Response, callback: Callback) {
+        response.headers.put(HttpHeader.WWW_AUTHENTICATE, "Bearer realm=\"SPW Lyrics Local API\"")
+        writeError(response, callback, 401, "unauthorized", "Missing or invalid Bearer token.")
+    }
+
+    private fun openEventStream(
+        request: Request,
+        response: Response,
+        callback: Callback,
+        authValues: List<String>,
+    ) {
         val client = SseClient(response, callback)
-        if (!hub.subscribe(client)) {
-            if (client.hasStartedResponse()) {
-                client.close("SSE subscription failed")
-            } else {
-                writeError(response, callback, 429, "too_many_connections", "Maximum SSE client limit reached.")
+        when (hub.subscribeAuthorized(authValues, client)) {
+            LocalApiHub.SubscribeResult.Subscribed -> {
+                request.addFailureListener { cause ->
+                    hub.unsubscribe(client)
+                    client.failFromTransport(cause)
+                }
             }
-            return
-        }
-        request.addFailureListener { cause ->
-            hub.unsubscribe(client)
-            client.failFromTransport(cause)
+            LocalApiHub.SubscribeResult.Unauthorized -> writeUnauthorized(response, callback)
+            LocalApiHub.SubscribeResult.CapacityReached ->
+                writeError(response, callback, 429, "too_many_connections", "Maximum SSE client limit reached.")
+            LocalApiHub.SubscribeResult.Closed ->
+                writeError(response, callback, 503, "service_unavailable", "Local API is shutting down.")
+            // Client was registered and closed concurrently (e.g. token rotation); its close owns mainCallback.
+            LocalApiHub.SubscribeResult.Aborted -> Unit
         }
     }
 
@@ -259,8 +277,6 @@ internal class LocalApiServer(
         private var writeStartedAtNanos = 0L
         private var closedClient = false
         private var closeReason: String? = null
-
-        fun hasStartedResponse(): Boolean = headersPrepared
 
         override fun enqueue(frame: SseFrame): Boolean {
             val next: SseFrame? = synchronized(lock) {

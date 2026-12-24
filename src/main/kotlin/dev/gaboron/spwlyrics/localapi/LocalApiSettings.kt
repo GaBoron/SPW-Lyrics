@@ -19,7 +19,9 @@ internal object LocalApiSettings {
         }
         thread(isDaemon = true, name = "spw-lyrics-localapi-settings") {
             val store = LocalApiSettingsStore(LocalApiSettingsStore.defaultPath())
-            val config = store.loadOrInitialize()
+            val loaded = runCatching { store.loadOrInitialize() }
+            val config = loaded.getOrNull()
+            val configError = loaded.exceptionOrNull()?.let { "无法读取或初始化本地歌词 API 配置，请检查数据目录权限。" }
             val configHelper = runCatching {
                 WorkshopApi.manager.createConfigManager().getConfig(PluginSettings.CONFIG_FILE)
             }.getOrNull()
@@ -34,9 +36,11 @@ internal object LocalApiSettings {
                 var current = LocalApiUiState(
                     pluginRunning = false,
                     enabled = enabled,
-                    port = config.port,
-                    token = config.token,
+                    port = config?.port ?: LOCAL_API_DEFAULT_PORT,
+                    token = config?.token.orEmpty(),
                     status = LocalApiStatus.Stopped,
+                    configLoaded = config != null,
+                    configError = configError,
                 )
                 val listeners = linkedSetOf<(LocalApiUiState) -> Unit>()
                 fun publish(next: LocalApiUiState) {
@@ -57,12 +61,12 @@ internal object LocalApiSettings {
                     },
                     onApplyPort = { port ->
                         runCatching { store.savePort(port) }.onSuccess { updated ->
-                            publish(current.copy(port = updated.port))
+                            publish(current.copy(port = updated.port, token = updated.token, configLoaded = true, configError = null))
                         }
                     },
                     onRegenerateToken = {
                         runCatching { store.regenerateToken() }.onSuccess { updated ->
-                            publish(current.copy(token = updated.token))
+                            publish(current.copy(port = updated.port, token = updated.token, configLoaded = true, configError = null))
                         }
                     },
                     subscribe = { listener ->
