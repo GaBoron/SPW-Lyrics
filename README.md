@@ -8,7 +8,7 @@
   为 <a href="https://github.com/Moriafly/SPW">Salt Player for Windows（SPW）</a> 提供多来源歌词搜索、匹配与管理。
 </p>
 
-<p align="center"><a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3821567732"><img src="docs/badges/workshop.svg" alt="创意工坊"></a> <a href="https://github.com/GaBoron/SPW-Lyrics/releases/latest"><img src="docs/badges/release.svg" alt="最新版本"></a> <img src="docs/badges/spw-120.svg" alt="SPW 1.20.0"> <img src="docs/badges/windows-linux.svg" alt="Windows / Linux"> <a href="docs/使用说明.md"><img src="docs/badges/guide.svg" alt="使用指南"></a> <a href="docs/常见问题.md"><img src="docs/badges/faq.svg" alt="常见问题"></a> <a href="examples/README.md"><img src="docs/badges/sample.svg" alt="示例代码"></a> <a href="https://afdian.com/a/gaboron"><img src="docs/badges/sponsor.svg" alt="赞助支持"></a> <a href="LICENSE"><img src="docs/badges/mit.svg" alt="MIT 许可证"></a></p>
+<p align="center"><a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3821567732"><img src="docs/badges/workshop.svg" alt="创意工坊"></a> <a href="https://github.com/GaBoron/SPW-Lyrics/releases/latest"><img src="docs/badges/release.svg" alt="最新版本"></a> <img src="docs/badges/spw-121.svg" alt="SPW 1.21.0"> <img src="docs/badges/windows-linux.svg" alt="Windows / Linux"> <a href="docs/使用说明.md"><img src="docs/badges/guide.svg" alt="使用指南"></a> <a href="docs/常见问题.md"><img src="docs/badges/faq.svg" alt="常见问题"></a> <a href="examples/README.md"><img src="docs/badges/sample.svg" alt="示例代码"></a> <a href="https://afdian.com/a/gaboron"><img src="docs/badges/sponsor.svg" alt="赞助支持"></a> <a href="LICENSE"><img src="docs/badges/mit.svg" alt="MIT 许可证"></a></p>
 
 播放歌曲即可自动获取歌词；结果不合适时，可以在 SPW 内搜索、预览并手动选择。也可编辑歌曲标签、封面和内嵌歌词，或批量处理音乐库。
 
@@ -28,7 +28,7 @@
 
 ## 📦 安装与开始使用
 
-面向 **SPW 1.20.0 / Workshop API dev24 / JVM 25**。Windows 与 Linux 共用 `.spmod`，直接导入 SPW，无需解压或另装 JVM。仍在使用 SPW 1.19 / dev23 时，请下载 [v3.5.0](https://github.com/GaBoron/SPW-Lyrics/releases/tag/v3.5.0)。
+面向 **SPW 1.21.0 / Workshop API dev25 / JVM 25**。Windows 与 Linux 共用 `.spmod`，直接导入 SPW，无需解压或另装 JVM。仍在使用 SPW 1.19 / dev23 时，请下载 [v3.5.0](https://github.com/GaBoron/SPW-Lyrics/releases/tag/v3.5.0)。
 
 1. 从 [Releases](https://github.com/GaBoron/SPW-Lyrics/releases/latest) 下载 `.spmod`，在 SPW「设置 → 创意工坊」中导入并启用。
 2. 授予「读取曲库」权限；使用管理页面和播放器菜单时，还需「类变换」权限。

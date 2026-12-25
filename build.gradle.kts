@@ -5,8 +5,8 @@ plugins {
     kotlin("jvm") version "2.4.20"
     kotlin("plugin.serialization") version "2.4.20"
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.20"
-    id("org.jetbrains.compose") version "1.13.0-rc01"
-    id("com.xuncorp.spw.workshop") version "0.1.0-dev24"
+    id("org.jetbrains.compose") version "1.13.0"
+    id("com.xuncorp.spw.workshop") version "0.1.0-dev25"
 }
 
 group = "dev.gaboron.spwlyrics"
@@ -87,7 +87,7 @@ dependencies {
     implementation(files(desktopOnnx))
     implementation("pl.edu.icm:JLargeArrays:1.5") { isTransitive = false }
     compileOnly(kotlin("stdlib"))
-    compileOnly("com.github.Moriafly.spw-workshop-api:spw-workshop-api:0.1.0-dev24") {
+    compileOnly("com.github.Moriafly.spw-workshop-api:spw-workshop-api:0.1.0-dev25") {
         isTransitive = false
     }
     compileOnly("org.pf4j:pf4j:3.12.0")
@@ -99,8 +99,8 @@ dependencies {
     implementation("net.jthink:jaudiotagger:3.0.1")
     implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
     // Share Compose, Skiko and Salt UI types and theme state with the host.
-    compileOnly("org.jetbrains.compose.desktop:desktop:1.13.0-rc01")
-    compileOnly("io.github.moriafly:salt-ui:3.1.0-alpha02")
+    compileOnly("org.jetbrains.compose.desktop:desktop:1.13.0")
+    compileOnly("io.github.moriafly:salt-ui:3.1.0")
 }
 
 // Shared runtimes and the native dispatcher belong to SPW.

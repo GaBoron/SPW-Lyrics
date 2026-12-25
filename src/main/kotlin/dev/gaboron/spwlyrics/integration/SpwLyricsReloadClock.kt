@@ -33,10 +33,13 @@ internal class SpwLyricsReloadClock private constructor(
 
     companion object {
         private const val SERVICE = "com.xuncorp.voxzen.service.PlaybackService"
+        private const val LYRICS_CLOCK = "com.xuncorp.voxzen.service.PlaybackLyricsClock"
 
         fun install(isActive: () -> Boolean): AutoCloseable? = runCatching {
             if (!WorkshopApi.manager.isPermissionGranted(PluginPermission.CLASS_TRANSFORM)) return null
             val service = Class.forName(SERVICE, false, WorkshopApi.instance.javaClass.classLoader)
+            // SPW 1.21.0+ delegates lyric timing to PlaybackLyricsClock, which checks playback state natively on load.
+            if (hasManagedLyricsClock(service)) return null
             val target = discover(service)
             val apply = target.applyDocument
             val reported = AtomicBoolean()
@@ -52,6 +55,9 @@ internal class SpwLyricsReloadClock private constructor(
                     }
                 })
         }.onFailure { PluginLog.hostWarning("当前宿主的歌词时钟补丁未接入", it) }.getOrNull()
+
+        internal fun hasManagedLyricsClock(service: Class<*>): Boolean =
+            service.declaredFields.any { !Modifier.isStatic(it.modifiers) && it.type.name == LYRICS_CLOCK }
 
         internal fun discover(service: Class<*>): SpwLyricsReloadClock {
             val emitter = service.getDeclaredField("lyricsEmitter").also { check(it.trySetAccessible()) }
