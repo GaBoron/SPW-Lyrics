@@ -9,6 +9,7 @@ internal interface BatchProcessingActions {
     fun includeCached(value: Boolean)
     fun select(key: String)
     fun selectAll(value: Boolean)
+    fun selectKeys(keys: Collection<String>, selected: Boolean)
     fun start(metadata: BatchMetadataOptions? = null)
     fun pauseOrResume()
     fun stop()

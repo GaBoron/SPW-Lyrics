@@ -34,6 +34,7 @@ object RegressionChecks {
         TimingTextChecks.run()
         AnalysisProcessChecks.run()
         BatchMetadataChecks.run()
+        BatchTrackFilterChecks.run()
         GenerationPlaybackChecks.run()
         GenerationTimingChecks.run()
         GenerationChecks.run()

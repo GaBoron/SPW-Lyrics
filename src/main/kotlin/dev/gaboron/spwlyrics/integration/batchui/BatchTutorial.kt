@@ -56,6 +56,7 @@ internal class BatchTutorialDemo : AutoCloseable {
         override fun includeCached(value: Boolean) = Unit
         override fun select(key: String) = Unit
         override fun selectAll(value: Boolean) = Unit
+        override fun selectKeys(keys: Collection<String>, selected: Boolean) = Unit
         override fun start(metadata: BatchMetadataOptions?) = Unit
         override fun pauseOrResume() = Unit
         override fun stop() = Unit

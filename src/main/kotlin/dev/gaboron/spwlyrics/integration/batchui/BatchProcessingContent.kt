@@ -36,7 +36,11 @@ internal fun BatchProcessingContent(
     editGenerated: () -> Unit = {},
 ) {
     val state = controller.state
-    var results by remember { mutableStateOf(false) }
+    var subPage by remember { mutableStateOf(BatchSubPage.MAIN) }
+    var listKeyword by remember { mutableStateOf("") }
+    var listFilterTab by remember { mutableStateOf(BatchTrackFilterTab.ALL) }
+    var resultsTab by remember { mutableStateOf(BatchTrackFilterTab.SUCCEEDED) }
+    var resultsKeyword by remember { mutableStateOf("") }
     val timing = generation?.state
     LaunchedEffect(generation, timing?.busy, state.busy, state.keys.isEmpty()) {
         if (generation != null && !state.busy && state.keys.isNotEmpty() && !generation.initialized &&
@@ -68,7 +72,15 @@ internal fun BatchProcessingContent(
         editor.requestDiscard { editing = false; afterClose = action }
     }
     val summary = remember(state.snapshot, state.selectedKeys) { BatchProgressSummary.from(state) }
-    val failedTotal = remember(state.snapshot) { state.snapshot.items.count { it.state == LyricsBatchItemState.FAILED } }
+    val counts = remember(state.snapshot) { BatchFilterCounts.from(state.snapshot.items) }
+    val failedTotal = counts.failed
+    val hasResults = remember(state.snapshot) { hasBatchTaskResults(state.snapshot) }
+    val openResults: (BatchTrackFilterTab?) -> Unit = { tab ->
+        closeEditor {
+            resultsTab = tab ?: defaultBatchResultsTab(counts)
+            subPage = BatchSubPage.RESULTS
+        }
+    }
     val showGenerationFeedback = generation != null && !state.active && !generation.state.single &&
         (running || generation.state.progress.isNotEmpty() || generation.state.error != null)
     val showBatchProgress = !showGenerationFeedback && (
@@ -85,22 +97,52 @@ internal fun BatchProcessingContent(
     val showStatusLine = state.error ||
         (state.snapshot.items.isEmpty() && !state.busy) ||
         (state.snapshot.writingMetadata && (state.active || state.snapshot.state == LyricsBatchState.COMPLETED))
+    val effectiveSubPage = when {
+        tutorial != null -> BatchSubPage.MAIN
+        subPage == BatchSubPage.GENERATION && generation == null -> BatchSubPage.MAIN
+        else -> subPage
+    }
 
     LyricsPageTransition(
-        value = generation != null && results,
-        order = { if (it) 1 else 0 },
+        value = effectiveSubPage,
+        order = { it.ordinal },
         modifier = Modifier.fillMaxSize(),
-    ) { showResults ->
-        if (showResults && generation != null) {
-            GenerationResults(generation, canEdit, editGenerated) { results = false }
-        } else Column(
-            Modifier.fillMaxSize().onPreviewKeyEvent {
-                if (it.type == KeyEventType.KeyDown && it.key == Key.F5) {
-                    controller.refresh()
-                    true
-                } else false
-            },
-        ) {
+    ) { page ->
+        when (page) {
+            BatchSubPage.GENERATION -> if (generation != null) {
+                GenerationResults(generation, canEdit, editGenerated) { subPage = BatchSubPage.MAIN }
+            }
+            BatchSubPage.RESULTS -> BatchResultsPage(
+                state = state,
+                counts = counts,
+                selectedTab = resultsTab,
+                onSelectTab = { resultsTab = it },
+                keyword = resultsKeyword,
+                onKeywordChange = { resultsKeyword = it },
+                editable = editable,
+                retryEnabled = editable && failedTotal > 0,
+                onRetry = { closeEditor { controller.retry() } },
+                onEdit = { query ->
+                    if (afterClose == null && !running) {
+                        editing = true
+                        editor.openPath(Path.of(query.path))
+                    }
+                },
+                onBack = { closeEditor { subPage = BatchSubPage.MAIN } },
+                shownEditing = shownEditing,
+                paneWidth = paneWidth,
+                editorContent = { modifier ->
+                    BatchTrackEditor(editor, { closeEditor {} }, modifier)
+                },
+            )
+            BatchSubPage.MAIN -> Column(
+                Modifier.fillMaxSize().onPreviewKeyEvent {
+                    if (it.type == KeyEventType.KeyDown && it.key == Key.F5) {
+                        controller.refresh()
+                        true
+                    } else false
+                },
+            ) {
         // Slim top toolbar: library summary and non-batch navigation utilities only.
         Row(
             Modifier.fillMaxWidth().padding(bottom = 12.dp),
@@ -120,13 +162,27 @@ internal fun BatchProcessingContent(
                     maxLines = 1,
                 )
             }
+            if (failedTotal > 0) {
+                DesktopButton(
+                    "失败汇总 ($failedTotal)",
+                    { openResults(BatchTrackFilterTab.FAILED) },
+                    enabled = !state.busy && !editor.state.busy && afterClose == null,
+                )
+            }
+            if (hasResults) {
+                DesktopButton(
+                    if (state.snapshot.writingMetadata) "写入结果" else "处理结果",
+                    { openResults(null) },
+                    enabled = !state.busy && !editor.state.busy && afterClose == null,
+                )
+            }
             if (generation != null) {
                 DesktopButton(
                     "打轴结果",
                     {
                         closeEditor {
                             generation.viewResults()
-                            results = true
+                            subPage = BatchSubPage.GENERATION
                         }
                     },
                     enabled = state.editable && !editor.state.busy && afterClose == null && !(generation.state.single && running),
@@ -148,8 +204,14 @@ internal fun BatchProcessingContent(
                 BatchTrackList(
                     state = state,
                     selectedCount = summary.selected,
+                    counts = counts,
+                    keyword = if (tutorial != null) "" else listKeyword,
+                    onKeywordChange = { listKeyword = it },
+                    filterTab = if (tutorial != null) BatchTrackFilterTab.ALL else listFilterTab,
+                    onFilterTabChange = { listFilterTab = it },
                     select = controller::select,
                     selectAll = controller::selectAll,
+                    selectKeys = controller::selectKeys,
                     edit = { query ->
                         if (afterClose == null && !running) {
                             editing = true
@@ -201,6 +263,8 @@ internal fun BatchProcessingContent(
                         pauseOrResume = controller::pauseOrResume,
                         stop = controller::stop,
                         retry = { closeEditor { controller.retry() } },
+                        onViewResults = { openResults(null) },
+                        onViewFailed = { openResults(BatchTrackFilterTab.FAILED) },
                         modifier = Modifier.fillMaxWidth().tutorialTarget(BatchTutorialTarget.PROGRESS),
                     )
                 }
@@ -239,6 +303,7 @@ internal fun BatchProcessingContent(
             onWrite = { closeEditor { writeOptions = true } },
             onCache = { closeEditor { controller.start() } },
         )
+            }
         }
     }
 
@@ -248,6 +313,7 @@ internal fun BatchProcessingContent(
     }
 }
 
+private enum class BatchSubPage { MAIN, RESULTS, GENERATION }
 private enum class BatchProgressKind { NONE, BATCH, GENERATION }
 
 @Composable

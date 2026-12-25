@@ -10,8 +10,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -39,6 +41,8 @@ internal fun BatchProgressPanel(
     pauseOrResume: () -> Unit,
     stop: () -> Unit,
     retry: () -> Unit,
+    onViewResults: () -> Unit,
+    onViewFailed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val progress by animateFloatAsState(summary.progress.coerceIn(0f, 1f), tween(300), label = "batch progress")
@@ -89,7 +93,11 @@ internal fun BatchProgressPanel(
                         style = SaltTheme.textStyles.sub,
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    DesktopButton("查看结果", onViewResults, enabled = !state.busy)
                     AnimatedVisibility(
                         visible = state.active,
                         enter = fadeIn(tween(180)) + expandHorizontally(tween(200)),
@@ -141,11 +149,22 @@ internal fun BatchProgressPanel(
                     style = SaltTheme.textStyles.sub,
                 )
                 Text("已有缓存 ${summary.cached}", color = SaltTheme.colors.subText, style = SaltTheme.textStyles.sub)
-                Text(
-                    "失败 ${summary.failed}",
-                    color = if (summary.failed > 0) SaltTheme.colors.error else SaltTheme.colors.subText,
-                    style = SaltTheme.textStyles.sub,
-                )
+                if (failedTotal > 0) {
+                    Text(
+                        "失败 ${summary.failed} · 集中排查",
+                        Modifier.clip(RoundedCornerShape(4.dp))
+                            .clickable(onClick = onViewFailed)
+                            .padding(horizontal = 4.dp),
+                        color = SaltTheme.colors.error,
+                        style = SaltTheme.textStyles.sub,
+                    )
+                } else {
+                    Text(
+                        "失败 ${summary.failed}",
+                        color = SaltTheme.colors.subText,
+                        style = SaltTheme.textStyles.sub,
+                    )
+                }
                 if (failedTotal > 0) ExportLogsLink()
                 Text(
                     if (state.snapshot.writingMetadata) "最多同时处理 3 首 · 写入已选择的歌曲数据"

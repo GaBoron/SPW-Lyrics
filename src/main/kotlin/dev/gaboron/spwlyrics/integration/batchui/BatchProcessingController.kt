@@ -42,6 +42,13 @@ internal class BatchProcessingController(
     override fun selectAll(value: Boolean) {
         if (state.editable) state = state.copy(selectedKeys = if (value) state.keys.toSet() else emptySet())
     }
+    override fun selectKeys(keys: Collection<String>, selected: Boolean) {
+        if (!state.editable || keys.isEmpty()) return
+        val known = state.keys.toSet()
+        val valid = keys.filterTo(LinkedHashSet()) { it in known }
+        if (valid.isEmpty()) return
+        state = state.copy(selectedKeys = if (selected) state.selectedKeys + valid else state.selectedKeys - valid)
+    }
 
     override fun start(metadata: BatchMetadataOptions?) {
         if (!state.editable || state.selectedKeys.isEmpty()) return
