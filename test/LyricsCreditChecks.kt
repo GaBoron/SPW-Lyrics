@@ -13,6 +13,7 @@ import dev.gaboron.spwlyrics.integration.JmxTtmlReceiver
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.management.MBeanServerFactory
+import javax.management.ObjectName
 import javax.management.StandardMBean
 
 internal object LyricsCreditChecks {
@@ -42,7 +43,12 @@ internal object LyricsCreditChecks {
 
         val server = MBeanServerFactory.newMBeanServer()
         val footer = TestFooter()
+        val ttmlReceiver = TestTtmlReceiver()
         server.registerMBean(StandardMBean(footer, FooterContract::class.java), JmxLyricsFooter.NAME)
+        server.registerMBean(
+            StandardMBean(ttmlReceiver, TtmlReceiverContract::class.java),
+            ObjectName("io.github.gaboron.amllspw:type=TtmlReceiver,version=1"),
+        )
         val worker = Executors.newSingleThreadScheduledExecutor()
         LyricsOutputRouter(JmxTtmlReceiver(server), isCurrent = { it == track }, refresh = {}, worker = worker).use { router ->
             router.render(track, document, delayMs = 0)
@@ -52,6 +58,7 @@ internal object LyricsCreditChecks {
             router.offer(track, document.copy(format = LyricsFormat.TTML, rawTtml = "<tt/>"), delayMs = 0)
             worker.submit {}.get(5, TimeUnit.SECONDS)
             check(footer.fields.isEmpty())
+            check(ttmlReceiver.calls == 0) { "SPW Lyrics must not push TTML to TtmlReceiver" }
 
             router.offer(track, document, delayMs = 0)
             worker.submit {}.get(5, TimeUnit.SECONDS)
@@ -59,6 +66,34 @@ internal object LyricsCreditChecks {
             router.followHost(track)
             worker.submit {}.get(5, TimeUnit.SECONDS)
             check(footer.fields.isEmpty())
+            check(ttmlReceiver.calls == 0) { "SPW Lyrics must not invoke TtmlReceiver on followHost/clear" }
+        }
+    }
+
+    interface TtmlReceiverContract {
+        fun getProtocolVersion(): Int
+        fun isActive(): Boolean
+        fun submitTtml(trackId: String, audioPath: String, ttml: String, offsetMs: Long): Boolean
+        fun selectLyrics(trackId: String, audioPath: String, ttml: String, offsetMs: Long): Boolean
+        fun clearTtml(trackId: String, audioPath: String): Boolean
+    }
+
+    private class TestTtmlReceiver : TtmlReceiverContract {
+        var calls = 0
+            private set
+        override fun getProtocolVersion() = 1
+        override fun isActive() = true
+        override fun submitTtml(trackId: String, audioPath: String, ttml: String, offsetMs: Long): Boolean {
+            calls++
+            return true
+        }
+        override fun selectLyrics(trackId: String, audioPath: String, ttml: String, offsetMs: Long): Boolean {
+            calls++
+            return true
+        }
+        override fun clearTtml(trackId: String, audioPath: String): Boolean {
+            calls++
+            return true
         }
     }
 
