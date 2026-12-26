@@ -91,7 +91,7 @@ internal class HostUiIntegration(
             checkActive()
             val main = HostUiDiscovery.discover(index)
             checkActive()
-            val menu = runCatching { HostPlayerMenuDiscovery.discover(index) }
+            val menu = runCatching { HostPlayerMenuDiscovery.discover(host.classLoader) }
             prepareTargets(host, HostUiTargets(main, menu.getOrNull()), source, cached = false, menuFailure = menu.exceptionOrNull())
         }
     }

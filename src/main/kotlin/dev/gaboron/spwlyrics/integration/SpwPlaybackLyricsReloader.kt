@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.integration
 
+import dev.gaboron.spwlyrics.spwhooks.SpwHooks
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -56,12 +57,7 @@ internal class SpwPlaybackLyricsReloader(
     }
 
     private fun controllerService(): Any? = runCatching {
-        val controller = Class.forName(PLAYBACK_CONTROLLER)
-        val field = controller.declaredFields.firstOrNull { candidate ->
-            Modifier.isStatic(candidate.modifiers) && candidate.type.name == PLAYBACK_SERVICE
-        } ?: return@runCatching null
-        field.trySetAccessible()
-        field.get(null)
+        SpwHooks(WorkshopApi::class.java.classLoader).resolve(SpwHooks.SERVICE_FIELD).get(null)
     }.getOrNull()
 
     // The host silently ignores reloads before its first onLoaded or after release. Observe its
@@ -77,8 +73,7 @@ internal class SpwPlaybackLyricsReloader(
     private data class PreparedInvocation(val loader: Any, val method: Method, val lock: Any, val generation: Field)
 
     companion object {
-        private const val PLAYBACK_SERVICE = "com.xuncorp.voxzen.service.PlaybackService"
-        private const val PLAYBACK_CONTROLLER = "com.xuncorp.voxzen.service.PlaybackController"
+        private const val PLAYBACK_SERVICE = SpwHooks.SERVICE
         private const val LYRICS_LOADER = "com.xuncorp.voxzen.service.PlaybackLyricsLoader"
     }
 }
