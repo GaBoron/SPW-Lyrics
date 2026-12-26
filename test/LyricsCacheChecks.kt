@@ -9,6 +9,7 @@ import dev.gaboron.spwlyrics.domain.LyricLine
 import dev.gaboron.spwlyrics.domain.LyricWord
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
+import dev.gaboron.spwlyrics.domain.LyricsPart
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.integration.confirmedAbsent
@@ -23,6 +24,8 @@ import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -78,6 +81,7 @@ internal object LyricsCacheChecks {
             val disk = root.resolve("cache")
             roundTrips(disk, track)
             upgradesAndCollisions(disk, track)
+            manualOverrideStoreAndMigration(root.resolve("override-store"), track)
         } finally {
             Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
         }
@@ -132,12 +136,24 @@ internal object LyricsCacheChecks {
         cache.putOverride(track, ManualOverride(local = true))
         val obsolete = listOf(
             root.resolve("AMLL 索引/index.jsonl"),
+            root.resolve("AMLL 索引/raw-lyrics-index.jsonl"),
+            root.resolve("LunaBeat 索引/index.json"),
+            root.resolve("LunaBeat 索引/revision.txt"),
+            root.resolve("LrcShare 目录/catalog.json"),
             root.parent.resolve("amll/amll-index.jsonl"),
             file.resolveSibling("外部歌词 [123456789abc].json"),
             file.resolveSibling("old - uri [0123456789ab].json"),
         )
-        val keep = listOf(root.resolve("AMLL 索引/raw-lyrics-index.jsonl"), root.resolve("index.jsonl"),
-            root.parent.resolve("歌词延迟/song.json"), root.parent.resolve("song.ttml"), root.parent.resolve("amll/other.jsonl"))
+        val keep = listOf(
+            cache.indexDirectory("AMLL").resolve("raw-lyrics-index.jsonl"),
+            cache.indexDirectory("LunaBeat").resolve("index.json"),
+            cache.indexDirectory("LrcShare").resolve("catalog.json"),
+            root.resolve("宿主Hook.properties"),
+            root.resolve("index.jsonl"),
+            root.parent.resolve("歌词延迟/song.json"),
+            root.parent.resolve("song.ttml"),
+            root.parent.resolve("amll/other.jsonl"),
+        )
         for (path in obsolete + keep) {
             Files.createDirectories(path.parent)
             Files.writeString(path, "fixture")
@@ -155,6 +171,9 @@ internal object LyricsCacheChecks {
             check(Files.notExists(file))
         }
         check(obsolete.all { Files.notExists(it) } && keep.all { Files.readString(it) == "fixture" })
+        check(Files.notExists(root.resolve("AMLL 索引")))
+        check(Files.notExists(root.resolve("LunaBeat 索引")))
+        check(Files.notExists(root.resolve("LrcShare 目录")))
         check(FileLyricsCache(root).getOverride(track)?.local == true)
 
         // Simulate another full identity occupying the same short name.
@@ -179,9 +198,123 @@ internal object LyricsCacheChecks {
         Files.createDirectories(legacy.parent)
         Files.writeString(legacy, """{"local":true,"modelVersion":2}""")
         cache.purgeObsolete()
+        // Unresolved external legacy file must be preserved rather than discarded.
+        check(Files.isRegularFile(legacy))
         check(FileLyricsCache(root).getOverride(external)?.local == true)
+        // Once confirmed by full identity, it is imported into 手动匹配.json and the legacy directory is cleaned up.
+        check(Files.notExists(legacy) && Files.notExists(root.resolve("手动匹配")))
+        check(Files.isRegularFile(root.resolve("手动匹配.json")))
         cache.putLyrics(external, fresh)
         check(FileLyricsCache(root).getLyrics(external.copy(title = "changed"))?.document == fresh.document)
+    }
+
+    private fun manualOverrideStoreAndMigration(root: Path, baseTrack: TrackQuery) {
+        val cache = FileLyricsCache(root)
+        val layout = ReadableCacheLayout(root)
+        // Verify outdated 缓存说明.txt is refreshed on prepare().
+        Files.createDirectories(root)
+        val instructions = root.resolve("缓存说明.txt")
+        Files.writeString(instructions, "old instructions")
+        cache.prepare()
+        val updatedInstructions = Files.readString(instructions)
+        check("手动匹配.json" in updatedInstructions && "索引" in updatedInstructions && "宿主Hook.properties" in updatedInstructions)
+        check(Files.notExists(root.resolve("手动匹配")))
+
+        // Prepare legacy manual overrides: local song (known via lyrics cache), saved local lock (known via library),
+        // and an unresolvable record whose full identity is not yet known.
+        val cachedSong = baseTrack.copy(title = "Cached Song", artists = listOf("Artist A"), path = "C:/music/a.flac", trackId = "a")
+        val librarySong = baseTrack.copy(title = "Library Song", artists = listOf("Artist B"), path = "C:/music/b.flac", trackId = "b")
+        val unknownSong = baseTrack.copy(title = "Unknown Song", artists = listOf("Artist C"), path = "C:/music/c.flac", trackId = "c")
+        val savedLockQuery = TrackQuery("", emptyList(), "", path = librarySong.path)
+
+        val candidate = LyricsCandidate(
+            source = LyricsSource.NETEASE,
+            remoteId = "123456",
+            title = cachedSong.title,
+            artists = cachedSong.artists,
+            album = cachedSong.album,
+            durationMs = 200_000,
+            context = mapOf("k" to "v"),
+        )
+        val richOverride = ManualOverride(
+            local = false,
+            source = LyricsSource.NETEASE,
+            candidate = candidate,
+            parts = setOf(LyricsPart.ORIGINAL, LyricsPart.TRANSLATION),
+            romanizationFirst = true,
+        )
+        val savedLockOverride = ManualOverride(local = true, sidecarExtension = "ttml")
+        val unknownOverride = ManualOverride(local = true)
+
+        cache.putLyrics(cachedSong, fresh)
+        val legacyDir = Files.createDirectories(root.resolve("手动匹配"))
+        val cachedLegacyFile = legacyDir.resolve(layout.legacyLocalOverrideName(cachedSong.title, cachedSong.artists, cachedSong.key))
+        val savedLegacyFile = legacyDir.resolve(layout.legacyLocalOverrideName("", emptyList(), savedLockQuery.key))
+        val unknownLegacyFile = legacyDir.resolve(layout.legacyLocalOverrideName(unknownSong.title, unknownSong.artists, unknownSong.key))
+        val json = Json { encodeDefaults = true }
+        Files.writeString(cachedLegacyFile, json.encodeToString(richOverride))
+        Files.writeString(savedLegacyFile, json.encodeToString(savedLockOverride))
+        Files.writeString(unknownLegacyFile, json.encodeToString(unknownOverride))
+
+        // Startup import resolves cachedSong from lyrics cache, while keeping librarySong & unknownSong untouched.
+        cache.purgeObsolete()
+        check(Files.notExists(cachedLegacyFile))
+        check(Files.isRegularFile(savedLegacyFile))
+        check(Files.isRegularFile(unknownLegacyFile))
+        check(Files.isDirectory(legacyDir))
+        check(FileLyricsCache(root).getOverride(cachedSong) == richOverride)
+
+        // Library maintenance resolves savedLockQuery from library, still preserving unknownSong.
+        cache.maintain(listOf(librarySong), { true }, { emptySet() }, limitBytes = 0)
+        check(Files.notExists(savedLegacyFile))
+        check(Files.isRegularFile(unknownLegacyFile))
+        check(FileLyricsCache(root).getSelection(librarySong) == savedLockOverride)
+        // Manual overrides survive cache expiry and size-cap cleanup.
+        check(FileLyricsCache(root).getOverride(cachedSong) == richOverride)
+
+        // Verify stored JSON is indexed by full 64-char SHA-256 track key.
+        val storeJson = Json.parseToJsonElement(Files.readString(root.resolve("手动匹配.json"))).jsonObject
+        val records = storeJson.getValue("records").jsonObject
+        check(cachedSong.key in records && savedLockQuery.key in records && unknownSong.key !in records)
+
+        // Resolving the last legacy record on access imports it and removes the empty 手动匹配 directory.
+        check(FileLyricsCache(root).getOverride(unknownSong) == unknownOverride)
+        check(Files.notExists(unknownLegacyFile) && Files.notExists(legacyDir))
+
+        // Concurrent atomic writes must not lose updates.
+        val concurrentCache = FileLyricsCache(root)
+        val pool = Executors.newFixedThreadPool(8)
+        val latch = CountDownLatch(1)
+        val tracks = (1..16).map { i ->
+            baseTrack.copy(title = "Concurrent $i", path = "C:/music/c$i.flac", trackId = "c$i")
+        }
+        try {
+            val futures = tracks.mapIndexed { i, q ->
+                pool.submit {
+                    check(latch.await(5, TimeUnit.SECONDS))
+                    concurrentCache.putOverride(
+                        q,
+                        ManualOverride(
+                            local = false,
+                            source = LyricsSource.QQ,
+                            candidate = candidate.copy(source = LyricsSource.QQ, remoteId = "id-$i", title = q.title),
+                        ),
+                    )
+                }
+            }
+            latch.countDown()
+            futures.forEach { it.get(10, TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
+        }
+        val reopened = FileLyricsCache(root)
+        for ((i, q) in tracks.withIndex()) {
+            val stored = checkNotNull(reopened.getOverride(q)) { "Missing concurrent override for $i" }
+            check(stored.candidate?.remoteId == "id-$i")
+        }
+        reopened.removeOverride(tracks.first())
+        check(FileLyricsCache(root).getOverride(tracks.first()) == null)
+        check(FileLyricsCache(root).getOverride(tracks.last())?.candidate?.remoteId == "id-15")
     }
 
     private fun temporaryAndConcurrent(root: Path, track: TrackQuery, layout: ReadableCacheLayout) {

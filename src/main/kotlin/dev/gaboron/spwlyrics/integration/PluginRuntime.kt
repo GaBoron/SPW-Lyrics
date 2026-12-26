@@ -189,7 +189,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             listOf(
                 performance.measure(Operation.AMLL) {
                     AmllProvider(
-                        cacheDirectory.resolve("AMLL 索引"),
+                        cache.indexDirectory("AMLL"),
                         ProviderHttpClient(requestTimeout = Duration.ofSeconds(6)),
                         indexHttp = ProviderHttpClient(connectTimeout = Duration.ofSeconds(5), requestTimeout = Duration.ofSeconds(30)),
                     )
@@ -198,7 +198,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                 performance.measure(Operation.LRCLIB) { LrclibProvider(http, pluginVersion) },
                 performance.measure(Operation.LUNABEAT) {
                     LunaBeatProvider(
-                        cacheDirectory.resolve("LunaBeat 索引"),
+                        cache.indexDirectory("LunaBeat"),
                         ProviderHttpClient(requestTimeout = Duration.ofSeconds(6)),
                         indexHttp = ProviderHttpClient(connectTimeout = Duration.ofSeconds(5), requestTimeout = Duration.ofSeconds(30)),
                     )
@@ -213,7 +213,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                 performance.measure(Operation.LRCSHARE) {
                     LrcShareProvider(
                         ProviderHttpClient(connectTimeout = Duration.ofSeconds(5), requestTimeout = Duration.ofSeconds(12)),
-                        cacheDirectory.resolve("LrcShare 目录"),
+                        cache.indexDirectory("LrcShare"),
                     )
                 },
                 performance.measure(Operation.MUSICBRAINZ) { MusicBrainzProvider(http, pluginVersion) },

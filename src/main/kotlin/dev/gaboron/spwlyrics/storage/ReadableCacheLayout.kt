@@ -2,6 +2,7 @@ package dev.gaboron.spwlyrics.storage
 
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import java.nio.charset.StandardCharsets
+import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -9,22 +10,49 @@ import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
 
 internal class ReadableCacheLayout(private val root: Path) {
-    private val lyricsDirectory = root.resolve("歌词")
-    private val overridesDirectory = root.resolve("手动匹配")
+    val lyricsDirectory: Path = root.resolve("歌词")
+    val overridesFile: Path = root.resolve("手动匹配.json")
+    val legacyOverridesDirectory: Path = root.resolve("手动匹配")
+    val indexesDirectory: Path = root.resolve("索引")
+
+    fun indexDirectory(name: String): Path = indexesDirectory.resolve(name)
 
     fun removeObsoleteIndexes() {
-        fun remove(path: Path) {
-            if (path.parent.safeDirectory() && Files.isRegularFile(path, NOFOLLOW_LINKS)) Files.deleteIfExists(path)
+        fun removeFile(path: Path) {
+            if (path.parent.safeDirectory() && Files.isRegularFile(path, NOFOLLOW_LINKS)) {
+                Files.deleteIfExists(path)
+            }
         }
-        if (root.safeDirectory()) remove(root.resolve("AMLL 索引/index.jsonl"))
+        fun removeLegacyDirectory(directory: Path, filePattern: Regex) {
+            if (!directory.safeDirectory()) return
+            Files.newDirectoryStream(directory).use { entries ->
+                for (entry in entries) {
+                    if (Files.isRegularFile(entry, NOFOLLOW_LINKS) && filePattern.matches(entry.fileName.toString())) {
+                        Files.deleteIfExists(entry)
+                    }
+                }
+            }
+            try {
+                Files.newDirectoryStream(directory).use { entries ->
+                    if (!entries.iterator().hasNext()) Files.deleteIfExists(directory)
+                }
+            } catch (_: DirectoryNotEmptyException) {
+                // Keep directories containing unrelated user files.
+            }
+        }
+        if (root.safeDirectory()) {
+            removeLegacyDirectory(root.resolve("AMLL 索引"), OBSOLETE_AMLL_FILES)
+            removeLegacyDirectory(root.resolve("LunaBeat 索引"), OBSOLETE_LUNABEAT_FILES)
+            removeLegacyDirectory(root.resolve("LrcShare 目录"), OBSOLETE_LRCSHARE_FILES)
+        }
         if (root.fileName.toString() == "cache" && root.parent?.safeDirectory() == true) {
-            remove(root.parent.resolve("amll/amll-index.jsonl"))
+            removeFile(root.parent.resolve("amll/amll-index.jsonl"))
         }
     }
 
     fun prepare() {
         Files.createDirectories(lyricsDirectory)
-        Files.createDirectories(overridesDirectory)
+        Files.createDirectories(indexesDirectory)
         writeInstructions()
     }
 
@@ -86,24 +114,28 @@ internal class ReadableCacheLayout(private val root: Path) {
         return path to null
     }
 
-    fun override(query: TrackQuery): Path {
-        val path = overridesDirectory.resolve(overrideName(query))
-        if (!query.isExternalPlayback || Files.exists(path)) return path
-        // Preserve selections written by the original protocol-1 integration.
-        val previous = sanitize("${query.playbackProvider} - ${query.playbackUri}").take(MAX_READABLE_LENGTH)
-        val legacy = overridesDirectory.resolve("$previous [${query.key.take(KEY_SUFFIX_LENGTH)}].json")
-        return legacy.takeIf(Files::isRegularFile) ?: path
+    fun legacyLocalOverrideName(title: String, artists: List<String>, key: String): String {
+        val artistText = artists.take(3).joinToString("、").ifBlank { "未知歌手" }
+        val titleText = title.ifBlank { "未知曲名" }
+        val readable = sanitize("$artistText - $titleText").take(MAX_READABLE_LENGTH).trimEnd(' ', '.')
+        return "$readable [${key.take(KEY_SUFFIX_LENGTH)}].json"
     }
 
-    private fun overrideName(query: TrackQuery): String {
-        if (query.isExternalPlayback) {
-            return "外部歌词 [${query.key.take(KEY_SUFFIX_LENGTH)}].json"
+    fun legacyOverrideNames(query: TrackQuery): Set<String> {
+        val primary = if (query.isExternalPlayback) {
+            "外部歌词 [${query.key.take(KEY_SUFFIX_LENGTH)}].json"
+        } else {
+            legacyLocalOverrideName(query.title, query.artists, query.key)
         }
-        val artist = query.artists.take(3).joinToString("、").ifBlank { "未知歌手" }
-        val title = query.title.ifBlank { "未知曲名" }
-        val readable = sanitize("$artist - $title").take(MAX_READABLE_LENGTH).trimEnd(' ', '.')
-        return "$readable [${query.key.take(KEY_SUFFIX_LENGTH)}].json"
+        if (!query.isExternalPlayback) return setOf(primary)
+        // Preserve selections written by the original protocol-1 integration.
+        val previous = sanitize("${query.playbackProvider} - ${query.playbackUri}").take(MAX_READABLE_LENGTH)
+        val protocol1 = "$previous [${query.key.take(KEY_SUFFIX_LENGTH)}].json"
+        return linkedSetOf(primary, protocol1)
     }
+
+    fun legacyOverridePaths(query: TrackQuery): List<Path> =
+        legacyOverrideNames(query).map(legacyOverridesDirectory::resolve)
 
     private fun sanitize(value: String): String = value
         .replace(INVALID_FILE_NAME_CHARS, "_")
@@ -113,20 +145,25 @@ internal class ReadableCacheLayout(private val root: Path) {
 
     private fun writeInstructions() {
         val instructions = root.resolve("缓存说明.txt")
-        if (Files.exists(instructions)) return
+        if (Files.isSymbolicLink(instructions)) return
+        val content = """
+            SPW Lyrics 缓存目录
+
+            “歌词”保存自动及手动加载的歌词，按“曲名-歌手-7位哈希.json”命名，删除后会在下次播放时重新获取。
+            “手动匹配.json”保存手动选择的歌词来源、本地歌词锁定等用户记录，不受缓存过期清理影响；删除后会恢复自动匹配。
+            “索引”保存 AMLL、LunaBeat、LrcShare 等词源的本地索引与目录，由插件自动更新，删除后会重新下载。
+            “宿主Hook.properties”保存宿主页面入口定位缓存，删除后会在下次启用插件时重新生成。
+        """.trimIndent()
+        if (Files.isRegularFile(instructions, NOFOLLOW_LINKS) &&
+            runCatching { Files.readString(instructions, StandardCharsets.UTF_8) }.getOrNull() == content
+        ) return
         runCatching {
             Files.writeString(
                 instructions,
-                """
-                    SPW Lyrics 缓存目录
-
-                    “歌词”保存自动及手动加载的歌词，删除后会在下次播放时重新获取。
-                    “手动匹配”保存手动选择或使用本地歌词的记录，删除后会恢复自动匹配。
-                    “AMLL 索引”保存 AMLL 歌词源的本地索引，由插件自动检查和更新。
-                    歌词按“曲名-歌手-7位哈希”命名，手动匹配记录按“歌手 - 曲名”查找。
-                """.trimIndent(),
+                content,
                 StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.CREATE,
+                StandardOpenOption.TRUNCATE_EXISTING,
             )
         }
     }
@@ -135,5 +172,8 @@ internal class ReadableCacheLayout(private val root: Path) {
         val INVALID_FILE_NAME_CHARS = Regex("[<>:\"/\\\\|?*\\u0000-\\u001F]")
         const val MAX_READABLE_LENGTH = 120
         const val KEY_SUFFIX_LENGTH = 12
+        val OBSOLETE_AMLL_FILES = Regex("""(index\.jsonl|raw-lyrics-index\.jsonl|amll-index.*\.tmp)""")
+        val OBSOLETE_LUNABEAT_FILES = Regex("""(index\.json|revision\.txt|lunabeat-.*\.tmp)""")
+        val OBSOLETE_LRCSHARE_FILES = Regex("""(catalog\.json|catalog-.*\.tmp)""")
     }
 }

@@ -19,7 +19,6 @@ import java.time.Duration
 import java.time.Instant
 import java.util.LinkedHashMap
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 
 data class CachedLyrics(
     val document: LyricsDocument,
@@ -86,13 +85,10 @@ class FileLyricsCache(
     private val clock: Clock = Clock.systemUTC(),
     private val successTtl: Duration = Duration.ofDays(30),
 ) : LyricsCache {
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val layout = ReadableCacheLayout(root)
+    private val overrideStore = ManualOverrideStore(root, layout)
     private val memory = object : LinkedHashMap<String, CachedLyrics>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedLyrics>?): Boolean = size > 64
-    }
-    private val overrides = object : LinkedHashMap<String, ManualOverride?>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ManualOverride?>?): Boolean = size > 64
     }
     @Volatile private var libraryIds = emptyMap<String, String>()
     private companion object {
@@ -101,6 +97,8 @@ class FileLyricsCache(
 
     /** Optional background warmup; normal writes create their own parent directories. */
     fun prepare() = layout.prepare()
+
+    fun indexDirectory(name: String): Path = layout.indexDirectory(name)
 
     override fun getLyrics(query: TrackQuery): CachedLyrics? {
         val key = query.key
@@ -146,37 +144,11 @@ class FileLyricsCache(
         }
     }
 
-    override fun getOverride(query: TrackQuery): ManualOverride? {
-        val key = query.key
-        synchronized(overrides) { if (overrides.containsKey(key)) return overrides[key] }
-        return synchronized(trackLock(key)) {
-            synchronized(overrides) { if (overrides.containsKey(key)) return overrides[key] }
-            val stored = read(layout.override(query))
-                ?.let { raw ->
-                    runCatching { json.decodeFromString<ManualOverride>(raw) }
-                        .onFailure { PluginLog.taskFailure("解析单曲选择失败", it) }.getOrNull()
-                }
-                ?.takeIf { it.modelVersion == MANUAL_OVERRIDE_MODEL_VERSION }
-            synchronized(overrides) { overrides[key] = stored }
-            stored
-        }
-    }
+    override fun getOverride(query: TrackQuery): ManualOverride? = overrideStore.get(query)
 
-    override fun putOverride(query: TrackQuery, override: ManualOverride) {
-        val key = query.key
-        synchronized(trackLock(key)) {
-            write(layout.override(query), json.encodeToString(override))
-            synchronized(overrides) { overrides[key] = override }
-        }
-    }
+    override fun putOverride(query: TrackQuery, override: ManualOverride) = overrideStore.put(query, override)
 
-    override fun removeOverride(query: TrackQuery) {
-        val key = query.key
-        synchronized(trackLock(key)) {
-            Files.deleteIfExists(layout.override(query))
-            synchronized(overrides) { overrides[key] = null }
-        }
-    }
+    override fun removeOverride(query: TrackQuery) = overrideStore.remove(query)
 
     private fun trackLock(key: String): Any = trackLocks[(key.take(LYRICS_PREFIX).hashCode() and Int.MAX_VALUE) % trackLocks.size]
 
@@ -186,12 +158,14 @@ class FileLyricsCache(
         protectedKeys: () -> Set<String>,
         limitBytes: Long = 128L * 1024 * 1024,
     ) {
+        overrideStore.importLegacy(library)
         val keyed = library.map { it.key to it }
         libraryIds = keyed.associate { (key, query) -> key to query.trackId }
         sweep(keyed.toMap(), removed, protectedKeys, limitBytes)
     }
 
     internal fun purgeObsolete() {
+        overrideStore.importLegacy()
         layout.removeObsoleteIndexes()
         sweep(null, { false }, { emptySet() }, 0)
     }
@@ -225,13 +199,6 @@ class FileLyricsCache(
 
     private fun expired(epochMs: Long, ttl: Duration): Boolean =
         Instant.ofEpochMilli(epochMs).plus(ttl).isBefore(clock.instant())
-
-    private fun read(path: Path): String? = if (Files.isRegularFile(path)) {
-        runCatching { Files.readString(path, StandardCharsets.UTF_8) }
-            .onFailure { PluginLog.taskFailure("读取歌词缓存失败", it) }.getOrNull()
-    } else {
-        null
-    }
 
     private fun write(path: Path, content: String, atomicOnly: Boolean = false) {
         Files.createDirectories(path.parent)
