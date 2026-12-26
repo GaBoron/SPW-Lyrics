@@ -31,7 +31,11 @@ data class CachedLyrics(
     val encoderVersion: Int = SpwLyricsEncoder.VERSION,
     val selectionKey: String = "",
     val candidate: LyricsCandidate? = null,
+    val origin: CacheOrigin? = null,
 )
+
+@Serializable
+data class CacheOrigin(val path: String, val trackId: String, val inLibrary: Boolean)
 
 @Serializable
 data class ManualOverride(
@@ -92,6 +96,7 @@ class FileLyricsCache(
     private val overrides = object : LinkedHashMap<String, ManualOverride?>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ManualOverride?>?): Boolean = size > 64
     }
+    @Volatile private var libraryIds = emptyMap<String, String>()
     private val trackLocks = Array(32) { Any() }
 
     /** Optional background warmup; normal writes create their own parent directories. */
@@ -115,7 +120,9 @@ class FileLyricsCache(
         val key = query.key
         synchronized(trackLock(key)) {
             synchronized(memory) { memory[key] = lyrics }
-            write(layout.lyrics(query), json.encodeToString(lyrics))
+            val id = libraryIds[key]
+            val origin = if (query.isExternalPlayback) null else CacheOrigin(query.path, id ?: query.trackId, id != null)
+            write(layout.lyrics(query), json.encodeToString(lyrics.copy(origin = origin)))
         }
     }
 
@@ -159,7 +166,32 @@ class FileLyricsCache(
         }
     }
 
-    private fun trackLock(key: String): Any = trackLocks[(key.hashCode() and Int.MAX_VALUE) % trackLocks.size]
+    private fun trackLock(key: String): Any = trackLocks[(key.take(12).hashCode() and Int.MAX_VALUE) % trackLocks.size]
+
+    internal fun maintain(
+        library: List<TrackQuery>,
+        removed: (CacheOrigin) -> Boolean,
+        protectedKeys: () -> Set<String>,
+        limitBytes: Long = 128L * 1024 * 1024,
+    ) {
+        val keyed = library.map { it.key to it }
+        val members = keyed.groupBy({ it.first.take(12) }, { it.second })
+        libraryIds = keyed.associate { (key, query) -> key to query.trackId }
+        LyricsCacheMaintenance(root, json, clock.instant(), successTtl, limitBytes, removed).run(members) { file, update ->
+            if (protectedKeys().any { it.startsWith(file.prefix) }) return@run false
+            val content = update?.let { json.encodeToString(it) }
+            synchronized(trackLock(file.prefix)) {
+                if (file.unchanged() && !Thread.currentThread().isInterrupted) {
+                    if (content != null) {
+                        write(file.path, content)
+                    } else if (Files.deleteIfExists(file.path) && !file.temporary && file.path.parent != root) {
+                        synchronized(memory) { memory.keys.removeIf { it.startsWith(file.prefix) } }
+                    }
+                    true
+                } else false
+            }
+        }
+    }
 
     private fun validLyrics(value: CachedLyrics): Boolean =
         value.modelVersion == LYRICS_CACHE_MODEL_VERSION &&
@@ -185,11 +217,15 @@ class FileLyricsCache(
     private fun write(path: Path, content: String) {
         Files.createDirectories(path.parent)
         val temporary = Files.createTempFile(path.parent, path.fileName.toString(), ".tmp")
-        Files.writeString(temporary, content, StandardCharsets.UTF_8)
         try {
-            Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
+            Files.writeString(temporary, content, StandardCharsets.UTF_8)
+            try {
+                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            Files.deleteIfExists(temporary)
         }
     }
 }

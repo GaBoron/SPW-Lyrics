@@ -36,6 +36,7 @@ object RegressionChecks {
         BatchMetadataChecks.run()
         BatchTrackFilterChecks.run()
         GenerationPlaybackChecks.run()
+        LyricsCacheChecks.run()
         GenerationTimingChecks.run()
         GenerationChecks.run()
         GenerationEngineChecks.run()

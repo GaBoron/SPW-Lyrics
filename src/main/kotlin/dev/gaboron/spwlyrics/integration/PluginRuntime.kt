@@ -181,6 +181,9 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
     @Volatile private var externalOriginal: ExternalOriginal? = null
     private var hostRestorePending = false
     private var hostRestoreAt = 0L
+    private val cacheWorker = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "spw-lyrics-cache").apply { isDaemon = true }
+    }
     private val libraryTracks = SpwLibraryTrackSource { externalPlayback.snapshot()?.toQuery() }
     private val localTtmlLyrics = LocalTtmlLyricsLoader()
 
@@ -488,6 +491,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             dev.gaboron.spwlyrics.localapi.LocalApiSettings.activeService = it
             it.startIfEnabled()
         }
+        scheduleCacheMaintenance(cache)
         maintenance.execute {
             if (!closed) runCatching {
                 performance.measure(Operation.STORAGE_PREPARE) { cache.prepare() }
@@ -603,6 +607,56 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         }, maintenance)
     }
 
+    private fun scheduleCacheMaintenance(cache: FileLyricsCache) {
+        val pending = AtomicBoolean()
+        // Precache refreshes the library every five minutes. Revisit unchanged files periodically
+        // for expiry and playback handoff, without parsing the entire cache on every refresh.
+        var previous: Map<String, TrackQuery>? = null
+        var completedAt = 0L
+        fun maintain() {
+            val first = libraryTracks.snapshot()
+            val byId = first.associateBy { it.trackId }
+            if (byId.size == first.size && previous == byId &&
+                System.nanoTime() - completedAt < java.util.concurrent.TimeUnit.HOURS.toNanos(1)
+            ) return
+            Thread.sleep(5_000)
+            val second = libraryTracks.snapshot()
+            if (!stableLibrary(first, second)) return
+            cache.maintain(
+                second,
+                removed = { origin -> confirmedAbsent(origin, byId, libraryTracks::findForMaintenance) },
+                protectedKeys = {
+                    check(!closed)
+                    libraryTracks.requirePermission()
+                    setOfNotNull(libraryTracks.current()?.key, coordinator?.currentQuery()?.key)
+                },
+            )
+            previous = byId
+            completedAt = System.nanoTime()
+        }
+
+        fun request() {
+            if (closed || !pending.compareAndSet(false, true)) return
+            try {
+                cacheWorker.schedule({
+                    try {
+                        maintain()
+                    } catch (failure: Exception) {
+                        if (!closed && failure !is PluginPermissionDeniedException)
+                            PluginLog.hostWarning("跳过歌词缓存维护", failure)
+                    } finally {
+                        pending.set(false)
+                    }
+                }, 10, java.util.concurrent.TimeUnit.SECONDS)
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                // A batch library read can finish during session shutdown.
+                pending.set(false)
+            }
+        }
+        libraryTracks.onLibraryLoaded = ::request
+        cacheWorker.scheduleWithFixedDelay(::request, 1, 360, java.util.concurrent.TimeUnit.MINUTES)
+    }
+
     fun closeLogs() {
         PluginLog.info("停用 SPW Lyrics")
         PluginLog.detach()
@@ -628,6 +682,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         closed = true
         startupRecovery?.close()
         startupRecovery = null
+        cacheWorker.shutdownNow()
         maintenance.shutdownNow()
         val resources = listOfNotNull(localApiService, currentLyricsApi, hostUi, workspace, lyricGeneration, settings, batchProcessor, precache,
             coordinator, lyricsReloadClock)

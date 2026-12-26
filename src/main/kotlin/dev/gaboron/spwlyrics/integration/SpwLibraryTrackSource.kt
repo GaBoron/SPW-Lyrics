@@ -10,8 +10,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 
-/** Keeps library IDs only for the current plugin session; cache keys remain recording based. */
+/** Session metadata for playback lookups. Cache keys remain recording based. */
 internal class SpwLibraryTrackSource(private val external: () -> TrackQuery? = { null }) {
+    var onLibraryLoaded: () -> Unit = {}
     private val byId = ConcurrentHashMap<String, MediaItem>()
 
     fun load(): List<TrackQuery> = load(timeoutSeconds = null)
@@ -28,12 +29,30 @@ internal class SpwLibraryTrackSource(private val external: () -> TrackQuery? = {
         } catch (error: ExecutionException) {
             throw error.cause ?: error
         }
+        onLibraryLoaded()
         byId.clear()
         tracks.filter { it.id.isNotBlank() }.forEach { byId[it.id] = it }
         return tracks.asSequence()
             .filter { it.readable && it.title.isNotBlank() && (it.artist.isNotBlank() || it.album.isNotBlank()) }
             .map { it.toQuery() }
             .toList()
+    }
+
+    /** Never use the filtered batch list as evidence that a song disappeared. */
+    fun snapshot(): List<TrackQuery> {
+        requirePermission()
+        return WorkshopApi.library.getAllTracks().toCompletableFuture().get(30, TimeUnit.SECONDS).map {
+            check(it.readable && it.id.isNotBlank() && it.title.isNotBlank() && it.path.isNotBlank())
+            it.toQuery()
+        }
+    }
+
+    fun findForMaintenance(id: String): TrackQuery? {
+        requirePermission()
+        return WorkshopApi.library.getTrackById(id).toCompletableFuture().get(5, TimeUnit.SECONDS)?.let {
+            check(it.readable && it.id == id && it.title.isNotBlank() && it.path.isNotBlank())
+            it.toQuery()
+        }
     }
 
     fun fromLyricsCallback(item: MediaItem): TrackQuery {
@@ -72,7 +91,7 @@ internal class SpwLibraryTrackSource(private val external: () -> TrackQuery? = {
         return found
     }
 
-    private fun requirePermission() {
+    fun requirePermission() {
         if (!WorkshopApi.manager.isPermissionGranted(PluginPermission.LIBRARY_READ)) {
             throw PluginPermissionDeniedException("spw-lyrics", PluginPermission.LIBRARY_READ)
         }
