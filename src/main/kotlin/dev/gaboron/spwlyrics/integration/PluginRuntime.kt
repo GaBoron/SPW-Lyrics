@@ -1,5 +1,6 @@
 package dev.gaboron.spwlyrics.integration
 
+import io.github.gaboron.spwhooks.HookPointCache
 import io.github.gaboron.spwhooks.lyrics.HostPlaybackClock
 
 import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint
@@ -52,7 +53,6 @@ import dev.gaboron.spwlyrics.integration.workspace.LyricsWorkspace
 import dev.gaboron.spwlyrics.integration.workspace.LyricsWorkspaceSession
 import dev.gaboron.spwlyrics.integration.workspace.LyricsToolPage
 import dev.gaboron.spwlyrics.integration.hostui.HostUiIntegration
-import dev.gaboron.spwlyrics.integration.hostui.HostUiTargetCache
 import dev.gaboron.spwlyrics.storage.FileLyricsDelaySettings
 import dev.gaboron.spwlyrics.storage.FileTimingCalibrationStore
 import dev.gaboron.spwlyrics.storage.LyricsUiStateStore
@@ -390,7 +390,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         hostUi = performance.measure(Operation.HOST_START) {
             HostUiIntegration(
                 checkNotNull(workspace), ::toastWarning, performance,
-                HostUiTargetCache(cacheDirectory.resolve("宿主Hook.properties")),
+                HookPointCache.at(cacheDirectory.resolve("宿主Hook.properties")),
             ).also { it.start() }
         }
         val sharedLyricsState = CurrentLyricsState(

@@ -1,6 +1,7 @@
 @file:OptIn(com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class)
 package dev.gaboron.spwlyrics.integration.hostui
 
+import io.github.gaboron.spwhooks.HookPointCache
 import io.github.gaboron.spwhooks.navigation.HostUiDiscovery
 import io.github.gaboron.spwhooks.navigation.HostPlayerMenuDiscovery
 import io.github.gaboron.spwhooks.navigation.HostBytecodeIndex
@@ -23,11 +24,15 @@ internal class HostUiIntegration(
     private val workspace: LyricsWorkspace,
     private val notify: (String) -> Unit,
     private val performance: PluginPerformance,
-    private val cache: HostUiTargetCache,
+    private val cache: HookPointCache,
 ) : AutoCloseable {
+    private data class HostUiTargets(
+        val main: HostUiDiscovery.Targets,
+        val menu: HostPlayerMenuDiscovery.Targets?,
+    )
     private data class Prepared(
         val targets: HostUiTargets,
-        val source: HostUiSource?,
+        val source: HookPointCache.HostIdentity?,
         val cached: Boolean,
         val bridge: HostUiBridge,
         val menu: Result<HostPlayerMenu>,
@@ -58,10 +63,27 @@ internal class HostUiIntegration(
         }, 1, 1, TimeUnit.SECONDS)
     }
 
+    private fun invalidateCache() {
+        cache.invalidate(HostUiDiscovery.POINT_ID)
+        cache.invalidate(HostPlayerMenuDiscovery.POINT_ID)
+    }
+
+    private fun readCached(source: HookPointCache.HostIdentity): HostUiTargets? {
+        val main = cache.read(source, HostUiDiscovery.POINT_ID, HostUiDiscovery.CACHE_CODEC) ?: return null
+        val menu = cache.read(source, HostPlayerMenuDiscovery.POINT_ID, HostPlayerMenuDiscovery.CACHE_CODEC) ?: return null
+        return HostUiTargets(main, menu)
+    }
+
+    private fun writeCached(source: HookPointCache.HostIdentity, targets: HostUiTargets) {
+        val menu = targets.menu ?: return
+        cache.write(source, HostUiDiscovery.POINT_ID, HostUiDiscovery.CACHE_CODEC, targets.main)
+        cache.write(source, HostPlayerMenuDiscovery.POINT_ID, HostPlayerMenuDiscovery.CACHE_CODEC, menu)
+    }
+
     private fun submit(useCache: Boolean, invalidate: Boolean = false) = execute {
         val result = runCatching {
             checkActive()
-            if (invalidate) cache.invalidate()
+            if (invalidate) invalidateCache()
             prepare(useCache)
         }
         if (!stopped) EventQueue.invokeLater {
@@ -74,9 +96,9 @@ internal class HostUiIntegration(
 
     private fun prepare(useCache: Boolean): Prepared {
         val host = WorkshopApi.instance.javaClass
-        val source = runCatching { HostUiSource.read(HostBytecodeIndex.source(host), host.name) }.getOrNull()
+        val source = cache.identityOf(host)
         if (useCache && source != null) {
-            val cached = performance.measure(PluginPerformance.Operation.HOST_CACHE_READ) { cache.read(source) }
+            val cached = performance.measure(PluginPerformance.Operation.HOST_CACHE_READ) { readCached(source) }
             if (cached != null) {
                 try {
                     return prepareTargets(host, cached, source, cached = true)
@@ -85,7 +107,7 @@ internal class HostUiIntegration(
                     checkActive()
                     if (error is PluginPermissionDeniedException) throw error
                     cacheFailed(error)
-                    cache.invalidate()
+                    invalidateCache()
                 }
             }
         }
@@ -103,7 +125,7 @@ internal class HostUiIntegration(
     private fun prepareTargets(
         host: Class<*>,
         targets: HostUiTargets,
-        source: HostUiSource?,
+        source: HookPointCache.HostIdentity?,
         cached: Boolean,
         menuFailure: Throwable? = null,
     ): Prepared = performance.measure(PluginPerformance.Operation.HOST_PREPARE) {
@@ -146,7 +168,7 @@ internal class HostUiIntegration(
                 workspace.available = true
                 if (!prepared.cached && menuInstalled) execute {
                     checkActive()
-                    prepared.source?.let { cache.write(it, prepared.targets) }
+                    prepared.source?.let { writeCached(it, prepared.targets) }
                 }
             }
         }
