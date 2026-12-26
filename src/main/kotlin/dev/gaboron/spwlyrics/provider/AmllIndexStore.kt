@@ -26,7 +26,6 @@ internal class AmllIndexStore(
     private val cacheDirectory: Path,
     private val http: ProviderHttp,
     private val clock: Clock,
-    private val legacyIndexPath: Path? = null,
 ) : AutoCloseable {
     private val indexPath = cacheDirectory.resolve(INDEX_FILE_NAME)
     @Volatile private var searchIndex: AmllSearchIndex? = null
@@ -125,10 +124,8 @@ internal class AmllIndexStore(
     }
 
     private fun loadIndex() {
-        val available = listOfNotNull(indexPath, cacheDirectory.resolve("index.jsonl"), legacyIndexPath)
-            .firstOrNull(Files::isRegularFile)
-        val loaded = if (available != null) {
-            Files.newBufferedReader(available, StandardCharsets.UTF_8).use { reader ->
+        val loaded = if (Files.isRegularFile(indexPath)) {
+            Files.newBufferedReader(indexPath, StandardCharsets.UTF_8).use { reader ->
                 parseRecords(reader.lineSequence())
             }
         } else {

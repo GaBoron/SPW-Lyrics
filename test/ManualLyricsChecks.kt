@@ -11,7 +11,6 @@ import dev.gaboron.spwlyrics.application.ResolvedLyrics
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
 import dev.gaboron.spwlyrics.codec.TtmlCodec
 import dev.gaboron.spwlyrics.codec.lrcRedSourceUrl
-import dev.gaboron.spwlyrics.codec.removeLegacyLrcRedCredit
 import dev.gaboron.spwlyrics.codec.selectParts
 import dev.gaboron.spwlyrics.domain.LyricLine
 import dev.gaboron.spwlyrics.domain.LyricWord
@@ -229,14 +228,6 @@ internal object ManualLyricsChecks {
         val fetched = checkNotNull(client.fetch(candidate.copy(source = LyricsSource.APPLE, remoteId = "lrc.red:$isrc")))
         check(fetched.lrcRedSourceUrl() == url)
         check(fetched.rawTtml == ttml && "lrc.red" !in SpwLyricsEncoder.encode(fetched))
-
-        val legacy = ttml.replace("</body>", """<div><p begin="4001ms" ttm:role="x-credit">lrc.red · $url</p></div></body>""")
-        val legacyDocument = codec.parse(legacy, LyricsSource.APPLE).copy(metadata = fetched.metadata)
-        check(legacyDocument.lines.last().sourceCredit)
-        val restored = legacyDocument.removeLegacyLrcRedCredit()
-        check(restored.lines == fetched.lines && restored.lrcRedSourceUrl() == url)
-        check("lrc.red" !in SpwLyricsEncoder.encode(restored))
-        check(codec.parse(checkNotNull(restored.rawTtml), LyricsSource.APPLE).lines == fetched.lines)
     }
 
     private fun manualSelectionSurvivesRefetch() {

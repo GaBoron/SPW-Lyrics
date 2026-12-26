@@ -2,7 +2,6 @@ package dev.gaboron.spwlyrics.storage
 
 import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
-import dev.gaboron.spwlyrics.codec.removeLegacyLrcRedCredit
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
@@ -22,7 +21,6 @@ import java.util.LinkedHashMap
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-@Serializable
 data class CachedLyrics(
     val document: LyricsDocument,
     val encoded: String? = null,
@@ -51,7 +49,7 @@ data class ManualOverride(
     internal val content get() = LyricsPlaybackContent(parts, romanizationFirst)
 }
 
-const val LYRICS_CACHE_MODEL_VERSION = 6
+const val LYRICS_CACHE_MODEL_VERSION = 7
 const val MANUAL_OVERRIDE_MODEL_VERSION = 2
 
 interface LyricsCache {
@@ -97,7 +95,9 @@ class FileLyricsCache(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ManualOverride?>?): Boolean = size > 64
     }
     @Volatile private var libraryIds = emptyMap<String, String>()
-    private val trackLocks = Array(32) { Any() }
+    private companion object {
+        val trackLocks = Array(32) { Any() }
+    }
 
     /** Optional background warmup; normal writes create their own parent directories. */
     fun prepare() = layout.prepare()
@@ -107,10 +107,11 @@ class FileLyricsCache(
         synchronized(memory) { memory[key]?.takeIf(::validLyrics)?.let { return it } }
         return synchronized(trackLock(key)) {
             synchronized(memory) { memory[key]?.takeIf(::validLyrics)?.let { return it } }
-            val stored = read(layout.lyrics(query))?.let { raw ->
-                runCatching { json.decodeFromString<CachedLyrics>(raw).takeIf(::validLyrics)?.restorePlayback() }
-                    .onFailure { PluginLog.taskFailure("解析歌词缓存失败", it) }.getOrNull()
-            }
+            val stored = runCatching {
+                val record = layout.locate(query).second ?: return null
+                if (expired(record.cachedAtMs, successTtl)) return null
+                record.restore()
+            }.onFailure { PluginLog.taskFailure("解析歌词缓存失败", it) }.getOrNull()
             stored?.let { synchronized(memory) { memory[key] = it } }
             stored
         }
@@ -119,10 +120,20 @@ class FileLyricsCache(
     override fun putLyrics(query: TrackQuery, lyrics: CachedLyrics) {
         val key = query.key
         synchronized(trackLock(key)) {
-            synchronized(memory) { memory[key] = lyrics }
             val id = libraryIds[key]
             val origin = if (query.isExternalPlayback) null else CacheOrigin(query.path, id ?: query.trackId, id != null)
-            write(layout.lyrics(query), json.encodeToString(lyrics.copy(origin = origin)))
+            val record = try {
+                LyricsCacheRecord.create(query, lyrics, origin)
+            } catch (failure: IllegalArgumentException) {
+                // A provider can supply words inconsistent with its display text. Keep playback
+                // usable without persisting a partial document or replacing the last good file.
+                PluginLog.taskFailure("歌词无法无损转换为 TTML，仅在内存中保留", failure)
+                synchronized(memory) { memory[key] = lyrics }
+                return
+            }
+            val path = layout.locate(query, writing = true).first
+            write(path, cacheJson.encodeToString(record), atomicOnly = true)
+            synchronized(memory) { memory[key] = lyrics }
         }
     }
 
@@ -130,7 +141,8 @@ class FileLyricsCache(
         val key = query.key
         synchronized(trackLock(key)) {
             synchronized(memory) { memory.remove(key) }
-            Files.deleteIfExists(layout.lyrics(query))
+            val (path, record) = layout.locate(query)
+            if (record != null) Files.deleteIfExists(path)
         }
     }
 
@@ -166,7 +178,7 @@ class FileLyricsCache(
         }
     }
 
-    private fun trackLock(key: String): Any = trackLocks[(key.take(12).hashCode() and Int.MAX_VALUE) % trackLocks.size]
+    private fun trackLock(key: String): Any = trackLocks[(key.take(LYRICS_PREFIX).hashCode() and Int.MAX_VALUE) % trackLocks.size]
 
     internal fun maintain(
         library: List<TrackQuery>,
@@ -175,15 +187,28 @@ class FileLyricsCache(
         limitBytes: Long = 128L * 1024 * 1024,
     ) {
         val keyed = library.map { it.key to it }
-        val members = keyed.groupBy({ it.first.take(12) }, { it.second })
         libraryIds = keyed.associate { (key, query) -> key to query.trackId }
-        LyricsCacheMaintenance(root, json, clock.instant(), successTtl, limitBytes, removed).run(members) { file, update ->
+        sweep(keyed.toMap(), removed, protectedKeys, limitBytes)
+    }
+
+    internal fun purgeObsolete() {
+        layout.removeObsoleteIndexes()
+        sweep(null, { false }, { emptySet() }, 0)
+    }
+
+    private fun sweep(
+        members: Map<String, TrackQuery>?,
+        removed: (CacheOrigin) -> Boolean,
+        protectedKeys: () -> Set<String>,
+        limitBytes: Long,
+    ) {
+        LyricsCacheMaintenance(root, clock.instant(), successTtl, limitBytes, removed).run(members) { file, update ->
             if (protectedKeys().any { it.startsWith(file.prefix) }) return@run false
-            val content = update?.let { json.encodeToString(it) }
+            val content = update?.let { cacheJson.encodeToString(it) }
             synchronized(trackLock(file.prefix)) {
                 if (file.unchanged() && !Thread.currentThread().isInterrupted) {
                     if (content != null) {
-                        write(file.path, content)
+                        write(file.path, content, atomicOnly = true)
                     } else if (Files.deleteIfExists(file.path) && !file.temporary && file.path.parent != root) {
                         synchronized(memory) { memory.keys.removeIf { it.startsWith(file.prefix) } }
                     }
@@ -198,12 +223,6 @@ class FileLyricsCache(
             (value.document.format != LyricsFormat.TTML || value.document.rawTtml != null) &&
             !expired(value.savedAtEpochMs, successTtl)
 
-    private fun CachedLyrics.restorePlayback(): CachedLyrics {
-        val restored = document.removeLegacyLrcRedCredit()
-        if (restored === document && encoded != null && encoderVersion == SpwLyricsEncoder.VERSION) return this
-        return copy(document = restored, encoded = SpwLyricsEncoder.encode(restored), encoderVersion = SpwLyricsEncoder.VERSION)
-    }
-
     private fun expired(epochMs: Long, ttl: Duration): Boolean =
         Instant.ofEpochMilli(epochMs).plus(ttl).isBefore(clock.instant())
 
@@ -214,14 +233,15 @@ class FileLyricsCache(
         null
     }
 
-    private fun write(path: Path, content: String) {
+    private fun write(path: Path, content: String, atomicOnly: Boolean = false) {
         Files.createDirectories(path.parent)
         val temporary = Files.createTempFile(path.parent, path.fileName.toString(), ".tmp")
         try {
             Files.writeString(temporary, content, StandardCharsets.UTF_8)
             try {
                 Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: AtomicMoveNotSupportedException) {
+            } catch (failure: AtomicMoveNotSupportedException) {
+                if (atomicOnly) throw failure
                 Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
             }
         } finally {

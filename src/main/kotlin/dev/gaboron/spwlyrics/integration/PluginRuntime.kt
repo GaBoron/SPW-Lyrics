@@ -231,7 +231,6 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                     AmllProvider(
                         cacheDirectory.resolve("AMLL 索引"),
                         ProviderHttpClient(requestTimeout = Duration.ofSeconds(6)),
-                        legacyIndexPath = root.resolve("amll").resolve("amll-index.jsonl"),
                         indexHttp = ProviderHttpClient(connectTimeout = Duration.ofSeconds(5), requestTimeout = Duration.ofSeconds(30)),
                     )
                 },
@@ -490,6 +489,11 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         ).also {
             dev.gaboron.spwlyrics.localapi.LocalApiSettings.activeService = it
             it.startIfEnabled()
+        }
+        cacheWorker.execute {
+            if (!closed) runCatching {
+                cache.purgeObsolete()
+            }.onFailure { PluginLog.hostWarning("清理旧歌词缓存失败", it) }
         }
         scheduleCacheMaintenance(cache)
         maintenance.execute {
