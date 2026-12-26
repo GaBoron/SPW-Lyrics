@@ -8,7 +8,7 @@
   为 <a href="https://github.com/Moriafly/SPW">Salt Player for Windows（SPW）</a> 提供自动歌词获取、歌词编辑、逐字打轴与音乐库管理。
 </p>
 
-<p align="center"><a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3821567732"><img src="docs/badges/workshop.svg" alt="创意工坊"></a> <a href="https://github.com/GaBoron/SPW-Lyrics/releases/tag/v5.0.1"><img src="docs/badges/release.svg" alt="v5.0.1"></a> <a href="#版本与兼容性"><img src="docs/badges/spw-121.svg" alt="SPW 1.21.0 预览"></a> <img src="docs/badges/windows-linux.svg" alt="Windows / Linux"> <a href="docs/使用说明.md"><img src="docs/badges/guide.svg" alt="使用指南"></a> <a href="#歌词来源"><img src="docs/badges/sources.svg" alt="12 个词源"></a> <a href="examples/README.md"><img src="docs/badges/sample.svg" alt="API 示例"></a> <a href="https://github.com/GaBoron/SPW-Lyrics/issues"><img src="docs/badges/issues.svg" alt="问题反馈"></a> <a href="https://afdian.com/a/gaboron"><img src="docs/badges/sponsor.svg" alt="赞助支持"></a> <a href="LICENSE"><img src="docs/badges/mit.svg" alt="MIT"></a></p>
+<p align="center"><a href="https://steamcommunity.com/sharedfiles/filedetails/?id=3821567732"><img src="docs/badges/workshop.svg" alt="创意工坊"></a> <a href="https://github.com/GaBoron/SPW-Lyrics/releases/tag/v5.0.1"><img src="docs/badges/release.svg" alt="v5.0.1"></a> <a href="#版本与兼容性"><img src="docs/badges/spw-121.svg" alt="SPW 1.21.0"></a> <img src="docs/badges/windows-linux.svg" alt="Windows / Linux"> <a href="docs/使用说明.md"><img src="docs/badges/guide.svg" alt="使用指南"></a> <a href="#歌词来源"><img src="docs/badges/sources.svg" alt="12 个词源"></a> <a href="examples/README.md"><img src="docs/badges/sample.svg" alt="API 示例"></a> <a href="https://github.com/GaBoron/SPW-Lyrics/issues"><img src="docs/badges/issues.svg" alt="问题反馈"></a> <a href="https://afdian.com/a/gaboron"><img src="docs/badges/sponsor.svg" alt="赞助支持"></a> <a href="LICENSE"><img src="docs/badges/mit.svg" alt="MIT"></a></p>
 
 SPW Lyrics 是 Salt Player for Windows（SPW）的歌词管理插件。安装后正常播放就能自动匹配歌词，也可以手动挑选合适的版本、修正时间轴、编辑歌曲信息，或为整个音乐库补充歌词。
 
@@ -22,15 +22,7 @@ SPW Lyrics 是 Salt Player for Windows（SPW）的歌词管理插件。安装后
 
 ### 版本与兼容性
 
-Windows 与 Linux 共用插件包，按 SPW 版本选择插件：
-
-| SPW 版本 | 对应插件 |
-| --- | --- |
-| 1.21.0 / Workshop API dev25 | 当前源码（预览构建） |
-| 1.20.0 / Workshop API dev24 | [v5.0.1](https://github.com/GaBoron/SPW-Lyrics/releases/tag/v5.0.1) |
-| 1.19.x / Workshop API dev23 | [v3.5.0](https://github.com/GaBoron/SPW-Lyrics/releases/tag/v3.5.0) |
-
-本文介绍当前源码功能，已发布版本以对应的 [Release 说明](https://github.com/GaBoron/SPW-Lyrics/releases) 为准。
+Windows 与 Linux 共用插件包，适配 **SPW 1.21.0（Workshop API dev25）**。
 
 ## 歌词来源
 
