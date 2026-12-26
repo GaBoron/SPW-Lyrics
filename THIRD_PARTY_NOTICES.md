@@ -4,6 +4,8 @@ SPW Lyrics 自有内容采用 [MIT 许可证](LICENSE)。下列代码、依赖�
 
 ## 随包依赖
 
+[SPW Hook Helper](https://github.com/GaBoron/SPW-Hook-Helper) 用于适配 SPW 宿主内部接口，Copyright © 2026 GaBoron，采用 [GPL-3.0-only](https://github.com/GaBoron/SPW-Hook-Helper/blob/main/LICENSE)。插件内嵌该库，无需单独安装。完整许可与署名见包内 `classes/io/github/gaboron/spwhooks/` 下的 `LICENSE` 和 `NOTICE`。
+
 | 项目 | 版本 | 安装包 `lib/` 内的 JAR | 许可证 |
 | --- | --- | --- | --- |
 | [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization/tree/v1.9.0) | 1.9.0 | `kotlinx-serialization-core-jvm-1.9.0.jar`、`kotlinx-serialization-json-jvm-1.9.0.jar` | Apache-2.0 |
