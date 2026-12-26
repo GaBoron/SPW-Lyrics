@@ -4,7 +4,7 @@ import dev.gaboron.spwlyrics.domain.LyricLine
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsPart
 
-/** Keep parsed lyrics and the native TTML delivery in sync. */
+/** Keep parsed lyrics and the TTML exposed to other plugins in sync. */
 internal fun LyricsDocument.selectParts(parts: Set<LyricsPart>, romanizationFirst: Boolean = this.romanizationFirst): LyricsDocument {
     if (parts == LyricsPart.ALL) return if (romanizationFirst == this.romanizationFirst) this else copy(romanizationFirst = romanizationFirst)
     val selected = copy(lines = lines.selectParts(parts, romanizationFirst), rawTtml = null, romanizationFirst = romanizationFirst)

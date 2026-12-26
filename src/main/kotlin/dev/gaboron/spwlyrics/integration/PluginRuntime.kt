@@ -279,9 +279,8 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             SpwLyricsExtension.discovered
         }
         val output = LyricsOutputRouter(
-            receiver = JmxTtmlReceiver(external = externalPlayback),
+            sink = JmxLyricsOutput(external = externalPlayback),
             isCurrent = ::isCurrentPlaybackOutput,
-            refresh = { refreshBridge.reloadCurrentLyrics() },
         )
         coordinator = performance.measure(Operation.COORDINATOR) { LyricsLoadCoordinator(
             cache = cache,

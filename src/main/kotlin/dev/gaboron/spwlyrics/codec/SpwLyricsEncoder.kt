@@ -10,7 +10,7 @@ import java.util.Locale
 object SpwLyricsEncoder {
     const val VERSION = 12
 
-    /** SPW builds the Together snapshot from the parsed playback document, even when AMLL accepts TTML. */
+    /** SPW builds the Together snapshot from the parsed playback document, including songs with raw TTML. */
     internal fun playbackSpl(source: LyricsDocument, delayMs: Int, durationMs: Long?, encoded: String? = null): String {
         val text = if (delayMs == 0 && encoded != null) encoded else encode(source, delayMs)
         if (text.isBlank() || source.quality != LyricsQuality.PLAIN) return text

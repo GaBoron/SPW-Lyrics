@@ -1,6 +1,6 @@
 package dev.gaboron.spwlyrics.integration
 
-import dev.gaboron.spwlyrics.application.NativeTtmlReceiver
+import dev.gaboron.spwlyrics.application.LyricsOutputSink
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
@@ -12,12 +12,12 @@ import javax.management.MBeanServerNotification
 import javax.management.NotificationListener
 
 /** Protocol 1 uses JDK types only, across the two plugins' isolated PF4J class loaders. */
-internal class JmxTtmlReceiver(
+internal class JmxLyricsOutput(
     private val server: MBeanServer = ManagementFactory.getPlatformMBeanServer(),
     private val external: ExternalPlaybackClient = ExternalPlaybackClient(),
-) : NativeTtmlReceiver {
+) : LyricsOutputSink {
     private val footer = JmxLyricsFooter(server)
-    private data class ReceiverState(val external: String?, val footer: Boolean, val generation: Long)
+    private data class ConnectionState(val external: String?, val footer: Boolean, val generation: Long)
     private val generation = AtomicLong()
     private val listener = NotificationListener { notification, _ ->
         if (notification is MBeanServerNotification && notification.mBeanName == JmxLyricsFooter.NAME) {
@@ -26,40 +26,31 @@ internal class JmxTtmlReceiver(
     }
     private var listening = false
 
-    override fun state(): Any? {
+    override fun connectionState(query: TrackQuery): Any? {
         if (!listening) {
             server.addNotificationListener(MBeanServerDelegate.DELEGATE_NAME, listener, null, null)
             listening = true
         }
-        val playback = external.snapshot()?.identity
+        val playback = if (query.isExternalPlayback) external.snapshot()?.identity else null
         val hasFooter = footer.active()
-        return if (playback != null || hasFooter) ReceiverState(playback, hasFooter, generation.get()) else null
+        return if (playback != null || hasFooter) ConnectionState(playback, hasFooter, generation.get()) else null
     }
 
     override fun updateFooter(query: TrackQuery, document: LyricsDocument?) = footer.update(query, document)
 
-    // Consumers now read TTML and structured lyrics via CurrentLyricsBridge instead of TTML push.
-    override fun submit(query: TrackQuery, rawTtml: String, offsetMs: Long): Boolean = false
-
-    override fun select(query: TrackQuery, rawTtml: String?, offsetMs: Long): Boolean = false
-
-    override fun clear(query: TrackQuery) {
-        if (query.isExternalPlayback) {
-            matchingExternal(query)?.let(external::clear)
+    override fun updateExternal(query: TrackQuery, document: LyricsDocument?, offsetMs: Int) {
+        val track = matchingExternal(query) ?: return
+        if (document == null) {
+            external.clear(track)
+            return
         }
-    }
-
-    override fun selectDocument(query: TrackQuery, document: LyricsDocument?, offsetMs: Int): Boolean? {
-        if (!query.isExternalPlayback) return null
-        val track = matchingExternal(query) ?: return false
-        if (document == null) return external.clear(track)
         val empty = document.isInstrumental || document.lines.isEmpty()
         val spl = if (empty) "" else SpwLyricsEncoder.encode(document)
         val raw = document.rawTtml.takeUnless { empty }
         val sourceOffset = document.metadata[EXTERNAL_SOURCE_OFFSET]?.firstOrNull()?.toLongOrNull() ?: 0
         val offset = (offsetMs.toLong() + sourceOffset).coerceIn(-600_000, 600_000)
-        return external.submit(track, if (empty) "empty" else if (raw != null) "ttml" else "lrc",
-            raw ?: spl, spl, offset)
+        val format = if (empty) "empty" else if (raw != null) "ttml" else "lrc"
+        if (!external.submit(track, format, raw ?: spl, spl, offset)) external.clear(track)
     }
 
     private fun matchingExternal(query: TrackQuery): ExternalPlayback? = external.snapshot()?.takeIf {

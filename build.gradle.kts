@@ -155,7 +155,16 @@ apply(from = "gradle/lrcshare-access.gradle.kts")
 
 // Keep regression checks independent of a host process and a test framework.
 kotlin.sourceSets.named("test") { kotlin.setSrcDirs(listOf("test")) }
-dependencies { testImplementation(kotlin("stdlib")) }
+// Exercise the public playback helper without including it in the plugin.
+val testPlaybackApi = tasks.register<JavaCompile>("testPlaybackApi") {
+    source("api/ExternalPlayback.java")
+    classpath = files()
+    destinationDirectory.set(layout.buildDirectory.dir("classes/testPlaybackApi"))
+}
+dependencies {
+    testImplementation(kotlin("stdlib"))
+    testImplementation(files(testPlaybackApi))
+}
 configurations.testCompileOnly { extendsFrom(configurations.compileOnly.get()) }
 val regressionTest = tasks.register<JavaExec>("regressionTest") {
     group = "verification"

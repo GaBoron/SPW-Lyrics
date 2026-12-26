@@ -1,12 +1,12 @@
 package dev.gaboron.spwlyrics.regression
 
+import dev.gaboron.spw.api.ExternalPlayback
 import dev.gaboron.spwlyrics.application.AutomaticReplacementPolicy
 import dev.gaboron.spwlyrics.application.LyricsLoadCoordinator
 import dev.gaboron.spwlyrics.application.LyricsLoadPhase
 import dev.gaboron.spwlyrics.application.LyricsOutputRouter
 import dev.gaboron.spwlyrics.application.LyricsRefreshBridge
 import dev.gaboron.spwlyrics.application.LyricsResolver
-import dev.gaboron.spwlyrics.application.NativeTtmlReceiver
 import dev.gaboron.spwlyrics.application.ResolvedLyrics
 import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
 import dev.gaboron.spwlyrics.codec.TtmlCodec
@@ -25,6 +25,8 @@ import dev.gaboron.spwlyrics.domain.LyricsQuality
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.MatchEngine
 import dev.gaboron.spwlyrics.domain.TrackQuery
+import dev.gaboron.spwlyrics.integration.EXTERNAL_SOURCE_OFFSET
+import dev.gaboron.spwlyrics.integration.JmxLyricsOutput
 import dev.gaboron.spwlyrics.integration.manualui.CandidateColumn
 import dev.gaboron.spwlyrics.integration.manualui.CandidateSort
 import dev.gaboron.spwlyrics.provider.LyricsProvider
@@ -33,8 +35,12 @@ import dev.gaboron.spwlyrics.provider.ProviderHttp
 import dev.gaboron.spwlyrics.storage.CachedLyrics
 import dev.gaboron.spwlyrics.storage.LyricsCache
 import dev.gaboron.spwlyrics.storage.ManualOverride
+import dev.gaboron.spwlyrics.storage.LyricsDelaySettings
+import java.lang.management.ManagementFactory
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.management.ObjectName
+import javax.management.openmbean.CompositeData
 import kotlinx.serialization.json.Json
 
 internal object ManualLyricsChecks {
@@ -66,7 +72,9 @@ internal object ManualLyricsChecks {
         durationSortHandlesMissingValues()
         projectionPreservesTtml()
         playbackEncodesSeparateSecondaryLines()
-        togetherUsesPlaybackSplWithNativeTtml()
+        togetherUsesPlaybackSplForTtml()
+        localTtmlRefreshesOnlyOnChange()
+        externalPlaybackOutput()
         automaticContentChangesReuseFullCache()
         manualSelectionSurvivesRefetch()
         lrcRedAttributionStaysOutsideLyrics()
@@ -111,7 +119,7 @@ internal object ManualLyricsChecks {
         ))
     }
 
-    private fun togetherUsesPlaybackSplWithNativeTtml() {
+    private fun togetherUsesPlaybackSplForTtml() {
         val song = query.copy(trackId = "41")
         val document = LyricsDocument(source, LyricsFormat.TTML, listOf(
             LyricLine(1000, 3000, "一二", listOf(LyricWord(1000, 1400, "一"), LyricWord(2000, 3000, "二")),
@@ -119,20 +127,10 @@ internal object ManualLyricsChecks {
             LyricLine(4000, 5000, "结束"),
         ), rawTtml = "<tt/>", romanizationFirst = true)
         val worker = Executors.newSingleThreadScheduledExecutor()
-        var submitted: Pair<String, Long>? = null
-        val native = object : NativeTtmlReceiver {
-            override fun state() = this
-            override fun submit(query: TrackQuery, rawTtml: String, offsetMs: Long): Boolean {
-                submitted = rawTtml to offsetMs
-                return true
-            }
-            override fun clear(query: TrackQuery) {}
-        }
-        LyricsOutputRouter(native, isCurrent = { true }, refresh = {}, worker = worker).use { output ->
-            // An asynchronous result reaches the native renderer before SPW reloads its document.
+        LyricsOutputRouter(JmxLyricsOutput(), isCurrent = { true }, worker = worker).use { output ->
             output.offer(song, document, 250)
             worker.submit {}.get(5, TimeUnit.SECONDS)
-            check(submitted == ("<tt/>" to 250L))
+            check(output.currentSelection()?.document == document)
             val spl = output.render(song, document, 250)
             check(spl == """
                 [00:01.250]<00:01.250>一<00:01.650><00:02.250>二[00:03.250]
@@ -150,6 +148,75 @@ internal object ManualLyricsChecks {
             output.followHost(next)
             check(output.currentSelection()?.document == null)
             check(output.render(next, LyricsDocument(source, LyricsFormat.PLAIN, listOf(LyricLine(text = "纯音乐"))), 0) == "")
+        }
+    }
+
+    private fun localTtmlRefreshesOnlyOnChange() {
+        val worker = Executors.newSingleThreadScheduledExecutor()
+        val output = LyricsOutputRouter(JmxLyricsOutput(), isCurrent = { it == query }, worker = worker)
+        val delays = object : LyricsDelaySettings {
+            var value = 0
+            override fun get(query: TrackQuery) = value
+            override fun set(query: TrackQuery, delayMs: Int) {
+                value = delayMs
+            }
+        }
+        var reloads = 0
+        val bridge = object : LyricsRefreshBridge {
+            override fun reloadCurrentLyrics(): Boolean {
+                reloads++
+                return true
+            }
+        }
+        LyricsLoadCoordinator(MemoryCache(), LyricsResolver(emptyList()), bridge, delays = delays, output = output).use { coordinator ->
+            fun load() = coordinator.onLoad(query, LyricsLoadPhase.BEFORE_LOCAL, AutomaticReplacementPolicy.ALWAYS,
+                localTtml = { original })
+            val initial = checkNotNull(load())
+            check(load() == initial)
+            worker.submit {}.get(5, TimeUnit.SECONDS)
+            check(reloads == 0)
+            check(coordinator.setDelay(query, 250))
+            check(load() == SpwLyricsEncoder.encode(original, 250))
+            worker.submit {}.get(5, TimeUnit.SECONDS)
+            check(reloads == 1)
+            val selected = checkNotNull(coordinator.currentLyrics())
+            check(selected.delayMs == 250 && selected.document?.rawTtml == original.rawTtml)
+        }
+        check(worker.awaitTermination(5, TimeUnit.SECONDS))
+        check(output.currentSelection() == null)
+    }
+
+    private fun externalPlaybackOutput() {
+        ExternalPlayback("test-output").use { provider ->
+            val track = ExternalPlayback.Track("test:one", query.title, "Artist", "", "", 60_000)
+            provider.publish(track, true, false, 500, 80, 1.0)
+            val id = provider.identity()
+            val song = query.copy(playbackProvider = id.provider(), playbackUri = id.uri(),
+                playbackSessionId = id.sessionId(), playbackTrackRevision = id.trackRevision(), playbackObjectName = id.endpoint())
+            val worker = Executors.newSingleThreadScheduledExecutor()
+            fun lyrics() = ManagementFactory.getPlatformMBeanServer()
+                .getAttribute(ObjectName(id.endpoint()), "Lyrics") as CompositeData?
+            fun sync() = worker.submit {}.get(5, TimeUnit.SECONDS)
+            val document = original.copy(metadata = mapOf(EXTERNAL_SOURCE_OFFSET to listOf("100")))
+            LyricsOutputRouter(JmxLyricsOutput(), isCurrent = { provider.isCurrent(id) }, worker = worker).use { output ->
+                output.offer(song, document, 250)
+                sync()
+                val received = checkNotNull(lyrics())
+                check(received["format"] == "ttml" && received["content"] == original.rawTtml)
+                check(received["spl"] == SpwLyricsEncoder.encode(document) && received["offsetMs"] == 350L)
+                provider.publish(track, true, true, 500, 80, 1.0)
+                output.setDelay(song, -200)
+                sync()
+                check(lyrics()?.get("offsetMs") == -100L)
+                output.followHost(song)
+                sync()
+                check(lyrics() == null)
+                output.offer(song, document, 0)
+                sync()
+                check(lyrics() != null)
+            }
+            check(worker.awaitTermination(5, TimeUnit.SECONDS))
+            check(lyrics() == null)
         }
     }
 
