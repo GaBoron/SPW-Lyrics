@@ -5,8 +5,6 @@ import dev.gaboron.spwlyrics.domain.LyricWord
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsSource
-import dev.gaboron.spwlyrics.telemetry.Telemetry
-import dev.gaboron.spwlyrics.telemetry.TelemetryLyricFormat
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 import java.util.Base64
@@ -40,18 +38,6 @@ object KrcCodec : LyricCodec {
     }
 
     override fun parse(raw: String, source: LyricsSource): LyricsDocument {
-        val started = System.nanoTime()
-        return try {
-            parseInternal(raw, source).also {
-                Telemetry.parse(TelemetryLyricFormat.KRC, ok = true, elapsedMs = (System.nanoTime() - started) / 1_000_000L)
-            }
-        } catch (error: Throwable) {
-            Telemetry.parse(TelemetryLyricFormat.KRC, ok = false, elapsedMs = (System.nanoTime() - started) / 1_000_000L, error = error)
-            throw error
-        }
-    }
-
-    private fun parseInternal(raw: String, source: LyricsSource): LyricsDocument {
         val translations = parseLanguageTrack(raw, 1)
         val romanizations = parseLanguageTrack(raw, 0)
         val lines = raw.lineSequence().mapNotNull { input ->

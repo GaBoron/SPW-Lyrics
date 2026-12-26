@@ -198,16 +198,9 @@
       ]
     },
     {
-      "title": "隐私与支持",
+      "title": "支持",
       "config": "spw-lyrics.json",
       "preferences": [
-        {
-          "type": "button",
-          "title": "隐私条款与匿名遥测",
-          "summary": "查看完整隐私条款并管理可选匿名遥测开关（默认关闭）。",
-          "arrow_type": "none",
-          "on_click": "dev.gaboron.spwlyrics.integration.SpwLyricsActions.openPrivacy"
-        },
         {
           "type": "button",
           "title": "赞助支持（爱发电）",

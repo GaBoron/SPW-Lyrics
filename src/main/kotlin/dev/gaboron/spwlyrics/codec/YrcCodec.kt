@@ -5,26 +5,12 @@ import dev.gaboron.spwlyrics.domain.LyricWord
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsSource
-import dev.gaboron.spwlyrics.telemetry.Telemetry
-import dev.gaboron.spwlyrics.telemetry.TelemetryLyricFormat
 
 object YrcCodec : LyricCodec {
     private val linePattern = Regex("""^\[(\d+),(\d+)](.*)$""")
     private val wordPattern = Regex("""\((\d+),(\d+),\d+\)(.*?)(?=\(\d+,\d+,\d+\)|$)""")
 
     override fun parse(raw: String, source: LyricsSource): LyricsDocument {
-        val started = System.nanoTime()
-        return try {
-            parseInternal(raw, source).also {
-                Telemetry.parse(TelemetryLyricFormat.YRC, ok = true, elapsedMs = (System.nanoTime() - started) / 1_000_000L)
-            }
-        } catch (error: Throwable) {
-            Telemetry.parse(TelemetryLyricFormat.YRC, ok = false, elapsedMs = (System.nanoTime() - started) / 1_000_000L, error = error)
-            throw error
-        }
-    }
-
-    private fun parseInternal(raw: String, source: LyricsSource): LyricsDocument {
         val lines = mutableListOf<LyricLine>()
         val credits = mutableListOf<String>()
         raw.lineSequence().forEach { input ->

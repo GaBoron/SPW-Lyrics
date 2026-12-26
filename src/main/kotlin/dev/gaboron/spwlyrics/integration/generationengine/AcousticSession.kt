@@ -6,9 +6,6 @@ import ai.onnxruntime.OrtException
 import ai.onnxruntime.OrtHardwareDevice
 import ai.onnxruntime.OrtProvider
 import ai.onnxruntime.OrtSession
-import dev.gaboron.spwlyrics.telemetry.Telemetry
-import dev.gaboron.spwlyrics.telemetry.TelemetryAiBackend
-import dev.gaboron.spwlyrics.telemetry.TelemetryFallback
 import java.nio.FloatBuffer
 import java.nio.file.Path
 import kotlin.math.exp
@@ -18,9 +15,7 @@ import kotlin.math.ln
 internal class AcousticSession(private val path: Path, private val job: GenerationJob) : AutoCloseable {
     private val environment = OrtEnvironment.getEnvironment().apply { setTelemetry(false) }
     private var fallback = "未找到 DirectML 显卡"
-    private var fallbackCode: TelemetryFallback? = TelemetryFallback.no_dml_gpu
     private val devices = if (!job.preferGpu) {
-        fallbackCode = null
         emptyList()
     } else try {
         if (System.getProperty("os.name").startsWith("Windows") &&
@@ -28,14 +23,12 @@ internal class AcousticSession(private val path: Path, private val job: Generati
         ) {
             // A hot plugin update cannot unload a CPU-only runtime already bound by Windows.
             fallback = "ONNX ${environment.version} 未加载 DirectML，请完全退出并重启 SPW"
-            fallbackCode = TelemetryFallback.dml_unavailable
         }
         environment.epDevices.filter {
             it.epName == "DmlExecutionProvider" && it.device.type == OrtHardwareDevice.OrtHardwareDeviceType.GPU
         }.sortedBy { it.device.metadata["DxgiHighPerformanceIndex"]?.toIntOrNull() ?: Int.MAX_VALUE }
     } catch (error: OrtException) {
         fallback = "GPU 枚举失败 · ${error.code}"
-        fallbackCode = TelemetryFallback.gpu_enum_fail
         emptyList()
     }
     private var deviceIndex = 0
@@ -49,7 +42,6 @@ internal class AcousticSession(private val path: Path, private val job: Generati
             } catch (error: OrtException) {
                 if (provider == null) throw error
                 fallback = "GPU 初始化失败 · ${error.code}"
-                fallbackCode = TelemetryFallback.gpu_init_fail
                 deviceIndex++
             }
         }
@@ -89,14 +81,6 @@ internal class AcousticSession(private val path: Path, private val job: Generati
                 environment.createSession(demucsDirectMl(path, job), options)
             } else environment.createSession(path.toAbsolutePath().toString(), options)
             job.reportDevice(device)
-            if (gpu != null) {
-                job.noteBackend(TelemetryAiBackend.DML)
-                Telemetry.aiDevice(TelemetryAiBackend.DML, gpu.device.metadata["Description"] ?: gpu.device.vendor)
-            } else {
-                job.noteBackend(TelemetryAiBackend.CPU)
-                Telemetry.aiDevice(TelemetryAiBackend.CPU, null)
-                if (job.preferGpu) fallbackCode?.let(Telemetry::fallback)
-            }
             return Model(session, options)
         } catch (failure: Throwable) {
             options.close()
@@ -142,7 +126,6 @@ internal class AcousticSession(private val path: Path, private val job: Generati
                 job.checkActive()
                 if (provider == null) throw error
                 fallback = "GPU 推理失败 · ${error.code}"
-                fallbackCode = TelemetryFallback.gpu_infer_fail
                 deviceIndex++
                 val previous = model
                 model = openNext()

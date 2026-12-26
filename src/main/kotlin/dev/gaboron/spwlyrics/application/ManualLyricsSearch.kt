@@ -9,10 +9,7 @@ import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.provider.LyricsProvider
 import dev.gaboron.spwlyrics.provider.ProviderSearchFailure
-import dev.gaboron.spwlyrics.telemetry.SourceOutcome
-import dev.gaboron.spwlyrics.telemetry.Telemetry
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -47,16 +44,9 @@ internal class ManualLyricsSearch(
                             }
                         }
                     }
-                    val started = System.nanoTime()
                     runCatching { provider.searchManual(query, keywords, 8, report) }
-                        .onSuccess { list ->
-                            val elapsed = (System.nanoTime() - started) / 1_000_000L
-                            Telemetry.sourceCall(provider.source, if (list.isEmpty()) SourceOutcome.EMPTY else SourceOutcome.OK, elapsed)
-                        }
                         .getOrElse { error ->
-                            val elapsed = (System.nanoTime() - started) / 1_000_000L
                             if (error !is InterruptedException && !Thread.currentThread().isInterrupted) {
-                                Telemetry.sourceCall(provider.source, SourceOutcome.ERROR, elapsed, error)
                                 PluginLog.taskFailure("手动搜索异常 ${provider.source}", error)
                                 report(ProviderSearchFailure.status(provider.source, error))
                             }
@@ -71,7 +61,6 @@ internal class ManualLyricsSearch(
             if (index !in finished) synchronized(accepting[index]) {
                 accepting[index].set(false)
                 if (latest[index].get().phase !in setOf(ProviderSearchPhase.NOT_CONFIGURED, ProviderSearchPhase.FAILED, ProviderSearchPhase.TIMED_OUT)) {
-                    Telemetry.sourceCall(provider.source, SourceOutcome.ERROR, timeoutMillis, TimeoutException("manual search timeout"))
                     onStatus(ProviderSearchStatus(provider.source, ProviderSearchPhase.TIMED_OUT, "搜索期限内未完成，请稍后重试。"))
                 }
             }

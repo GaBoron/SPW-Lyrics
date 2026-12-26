@@ -2,7 +2,6 @@ package dev.gaboron.spwlyrics.codec
 
 import dev.gaboron.spwlyrics.domain.EditableLyrics
 import dev.gaboron.spwlyrics.domain.TimingTextFormat
-import dev.gaboron.spwlyrics.telemetry.Telemetry
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.util.Locale
@@ -53,7 +52,6 @@ internal object TimingTextFormatting {
                 if (nodes.map { it?.nodeValue } != before) changed++
             }
         }
-        if (changed > 0) Telemetry.textFormat()
         return TimingTextChange(if (changed == 0) base.raw else raw, "已调整 $changed 行歌词的文本格式。")
     }
 

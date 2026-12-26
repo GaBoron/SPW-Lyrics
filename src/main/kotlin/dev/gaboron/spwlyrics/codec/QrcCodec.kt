@@ -5,8 +5,6 @@ import dev.gaboron.spwlyrics.domain.LyricWord
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsSource
-import dev.gaboron.spwlyrics.telemetry.Telemetry
-import dev.gaboron.spwlyrics.telemetry.TelemetryLyricFormat
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 import java.util.HexFormat
@@ -29,30 +27,22 @@ object QrcCodec : LyricCodec {
     }
 
     override fun parse(raw: String, source: LyricsSource): LyricsDocument {
-        val started = System.nanoTime()
-        return try {
-            val content = extractLyricContent(raw)
-            val lines = content.lineSequence().mapNotNull { input ->
-                val line = linePattern.matchEntire(input.trim()) ?: return@mapNotNull null
-                val lineStart = line.groupValues[1].toLong()
-                val lineDuration = line.groupValues[2].toLong()
-                val words = wordPattern.findAll(line.groupValues[3]).map { match ->
-                    val start = match.groupValues[2].toLong()
-                    val duration = match.groupValues[3].toLong()
-                    LyricWord(start, start + duration, match.groupValues[1])
-                }.toList()
-                LyricLine(lineStart, lineStart + lineDuration, words.joinToString("") { it.text }, words)
+        val content = extractLyricContent(raw)
+        val lines = content.lineSequence().mapNotNull { input ->
+            val line = linePattern.matchEntire(input.trim()) ?: return@mapNotNull null
+            val lineStart = line.groupValues[1].toLong()
+            val lineDuration = line.groupValues[2].toLong()
+            val words = wordPattern.findAll(line.groupValues[3]).map { match ->
+                val start = match.groupValues[2].toLong()
+                val duration = match.groupValues[3].toLong()
+                LyricWord(start, start + duration, match.groupValues[1])
             }.toList()
-            val doc = if (lines.isNotEmpty()) {
-                LyricsDocument(source, LyricsFormat.QRC, lines)
-            } else {
-                LrcCodec.parse(content, source).copy(format = LyricsFormat.QRC)
-            }
-            Telemetry.parse(TelemetryLyricFormat.QRC, ok = true, elapsedMs = (System.nanoTime() - started) / 1_000_000L)
-            doc
-        } catch (error: Throwable) {
-            Telemetry.parse(TelemetryLyricFormat.QRC, ok = false, elapsedMs = (System.nanoTime() - started) / 1_000_000L, error = error)
-            throw error
+            LyricLine(lineStart, lineStart + lineDuration, words.joinToString("") { it.text }, words)
+        }.toList()
+        return if (lines.isNotEmpty()) {
+            LyricsDocument(source, LyricsFormat.QRC, lines)
+        } else {
+            LrcCodec.parse(content, source).copy(format = LyricsFormat.QRC)
         }
     }
 

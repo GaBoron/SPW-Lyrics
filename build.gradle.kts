@@ -121,7 +121,6 @@ configurations.runtimeClasspath {
 
 tasks.processResources {
     from("LICENSE", "THIRD_PARTY_NOTICES.md")
-    from("docs/privacy.md") { into("spwlyrics") }
     from("licenses") { into("licenses") }
     from("native/ffmpeg") {
         include("build.sh", "windows-zig.patch")

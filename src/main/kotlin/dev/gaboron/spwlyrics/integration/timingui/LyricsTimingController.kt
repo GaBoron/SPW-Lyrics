@@ -18,8 +18,6 @@ import dev.gaboron.spwlyrics.integration.metadataui.TimingDraft
 import dev.gaboron.spwlyrics.integration.JavaSoundCalibrationAudio
 import dev.gaboron.spwlyrics.storage.TimingCalibrationStore
 import dev.gaboron.spwlyrics.storage.MemoryTimingCalibrationStore
-import dev.gaboron.spwlyrics.telemetry.Telemetry
-import dev.gaboron.spwlyrics.telemetry.TelemetryFeature
 import kotlin.math.roundToLong
 import java.lang.reflect.InvocationTargetException
 import java.util.ArrayDeque
@@ -156,7 +154,6 @@ internal class LyricsTimingController(private val editor: MetadataEditorControll
     fun cancelPress(mark: TimingMark? = null) { if (mark == null) pressing.clear() else pressing.remove(mark) }
 
     private fun record(mark: TimingMark, sampledTime: Long, rate: Float) {
-        Telemetry.use(TelemetryFeature.TIMING_MANUAL)
         val time = (sampledTime - (calibration.saved?.delayMs ?: 0) * rate.toDouble()).roundToLong().coerceAtLeast(0)
         val beforeProgress = state.progress
         val change = LyricTiming.mark(state.lines, beforeProgress, mark, time, state.options, state.skipped,
