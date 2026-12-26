@@ -187,7 +187,7 @@ tasks.register<JavaExec>("localAlignment") {
     maxHeapSize = "4g"
 }
 
-val hookVersion = "1.21.0-dev25-r1"
+val hookVersion = "1.21.0-dev25-r2"
 val embeddedHooks = configurations.create("embeddedHooks") {
     isCanBeConsumed = false
     isTransitive = false
