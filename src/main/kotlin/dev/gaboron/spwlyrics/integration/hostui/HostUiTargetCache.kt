@@ -1,5 +1,9 @@
 package dev.gaboron.spwlyrics.integration.hostui
 
+import io.github.gaboron.spwhooks.navigation.HostUiDiscovery
+import io.github.gaboron.spwhooks.navigation.HostPlayerMenuDiscovery
+import io.github.gaboron.spwhooks.navigation.HostBytecodeIndex
+
 import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files

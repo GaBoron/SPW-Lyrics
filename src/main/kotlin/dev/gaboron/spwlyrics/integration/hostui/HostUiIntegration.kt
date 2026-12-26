@@ -1,6 +1,10 @@
 @file:OptIn(com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi::class)
 package dev.gaboron.spwlyrics.integration.hostui
 
+import io.github.gaboron.spwhooks.navigation.HostUiDiscovery
+import io.github.gaboron.spwhooks.navigation.HostPlayerMenuDiscovery
+import io.github.gaboron.spwhooks.navigation.HostBytecodeIndex
+
 import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import com.xuncorp.spw.workshop.api.PluginPermission
 import com.xuncorp.spw.workshop.api.PluginPermissionDeniedException

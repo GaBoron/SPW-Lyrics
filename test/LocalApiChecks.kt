@@ -11,7 +11,7 @@ import dev.gaboron.spwlyrics.integration.CurrentLyricsBridge
 import dev.gaboron.spwlyrics.integration.CurrentLyricsState
 import dev.gaboron.spwlyrics.integration.EXTERNAL_SOURCE_OFFSET
 import dev.gaboron.spwlyrics.integration.LocalApiAdapter
-import dev.gaboron.spwlyrics.integration.HostPlaybackClock
+import io.github.gaboron.spwhooks.lyrics.HostPlaybackClock
 import dev.gaboron.spwlyrics.localapi.LOCAL_API_DEFAULT_PORT
 import dev.gaboron.spwlyrics.localapi.LocalApiAuth
 import dev.gaboron.spwlyrics.localapi.LocalApiConfig

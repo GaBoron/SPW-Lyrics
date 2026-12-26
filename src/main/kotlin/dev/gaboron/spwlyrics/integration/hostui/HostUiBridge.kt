@@ -1,6 +1,10 @@
 @file:OptIn(androidx.compose.runtime.InternalComposeApi::class)
 package dev.gaboron.spwlyrics.integration.hostui
 
+import io.github.gaboron.spwhooks.Members
+import io.github.gaboron.spwhooks.navigation.HostUiDiscovery
+import io.github.gaboron.spwhooks.navigation.HostBytecodeIndex
+
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -15,7 +19,6 @@ import dev.gaboron.spwlyrics.integration.composeui.DesktopGlyph
 import dev.gaboron.spwlyrics.integration.composeui.DesktopIcon
 import dev.gaboron.spwlyrics.integration.workspace.LyricsWorkspace
 import dev.gaboron.spwlyrics.integration.workspace.LyricsToolPage
-import java.lang.invoke.MethodType
 import java.lang.reflect.Method
 
 /** Only this boundary translates discovered JVM members to host objects and Compose calls. */
@@ -35,18 +38,9 @@ internal class HostUiBridge(val targets: HostUiDiscovery.Targets, private val lo
         private set
     private var navigator: Any? = null
 
-    fun method(key: HostBytecodeIndex.Method): Method {
-        val signature = MethodType.fromMethodDescriptorString(key.descriptor(), loader)
-        return Class.forName(key.owner().replace('/', '.'), false, loader)
-            .getDeclaredMethod(key.name(), *signature.parameterArray()).also {
-                check(it.returnType == signature.returnType() && it.trySetAccessible()) { "宿主 UI 方法不可访问" }
-            }
-    }
+    fun method(key: HostBytecodeIndex.Method) = Members.method(loader, key.owner(), key.name(), key.descriptor())
 
-    private fun field(key: HostBytecodeIndex.Field) = Class.forName(key.owner().replace('/', '.'), false, loader)
-        .getDeclaredField(key.name()).also {
-            check(it.type.descriptorString() == key.descriptor() && it.trySetAccessible()) { "宿主 UI 状态不可访问或类型已改变" }
-        }
+    private fun field(key: HostBytecodeIndex.Field) = Members.field(loader, key.owner(), key.name(), key.descriptor())
 
     fun capture(composer: Composer) {
         for (field in locals) {

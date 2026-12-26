@@ -2,6 +2,9 @@
 
 package dev.gaboron.spwlyrics.integration.hostui
 
+import io.github.gaboron.spwhooks.Members
+import io.github.gaboron.spwhooks.navigation.HostPlayerMenuDiscovery
+
 import com.moriafly.salt.ui.popup.PopupMenuScope
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import com.xuncorp.spw.workshop.api.hook.MethodHook
@@ -22,10 +25,7 @@ internal class HostPlayerMenu(
         check(signature.parameterList().getOrNull(targets.scopeParameter()) == PopupMenuScope::class.java) {
             "播放器菜单未使用共享的 Salt UI 菜单类型"
         }
-        Class.forName(key.owner().replace('/', '.'), false, loader)
-            .getDeclaredMethod(key.name(), *signature.parameterArray()).also {
-                check(it.returnType == signature.returnType() && it.trySetAccessible()) { "播放器菜单构建器不可访问" }
-            }
+        Members.method(loader, key.owner(), key.name(), key.descriptor())
     }
     private var handle: AutoCloseable? = null
 

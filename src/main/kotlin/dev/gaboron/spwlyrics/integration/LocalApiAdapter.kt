@@ -1,5 +1,7 @@
 package dev.gaboron.spwlyrics.integration
 
+import io.github.gaboron.spwhooks.lyrics.HostPlaybackClock
+
 import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint
 import dev.gaboron.spwlyrics.localapi.LocalApiLyrics
 import dev.gaboron.spwlyrics.localapi.LocalApiPlaybackSample

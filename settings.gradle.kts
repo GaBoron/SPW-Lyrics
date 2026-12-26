@@ -34,3 +34,11 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "spw-lyrics"
+
+// A checkout during CI, a sibling build during development, or the published Maven artifact.
+val hooks = listOf(file(".spw-helper"), file("../SPW Hook Helper"))
+    .firstOrNull { it.resolve("settings.gradle.kts").isFile }
+if (hooks != null) includeBuild(hooks)
+else dependencyResolutionManagement.repositories.mavenLocal {
+    content { includeModule("io.github.gaboron", "spw-hook-helper") }
+}
