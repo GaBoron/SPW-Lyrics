@@ -40,10 +40,10 @@ internal class HostPlaybackClock {
         }
         check(serviceField.trySetAccessible())
         val service = checkNotNull(serviceField.get(null))
-        // Use the same position source as the host's lyrics clock (1.21+) or legacy lyrics emitter.
+        // Use the same position source as the host's lyrics clock.
         val position = service.javaClass.declaredMethods.single { method ->
             Modifier.isStatic(method.modifiers) &&
-                (method.name.startsWith("lyricsClock\$lambda\$") || method.name.startsWith("lyricsEmitter\$lambda\$")) &&
+                method.name.startsWith("lyricsClock\$lambda\$") &&
                 method.returnType == Long::class.javaPrimitiveType &&
                 method.parameterTypes.contentEquals(arrayOf(service.javaClass))
         }.also { check(it.trySetAccessible()) }

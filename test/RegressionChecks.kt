@@ -3,7 +3,6 @@ package dev.gaboron.spwlyrics.regression
 import dev.gaboron.spwlyrics.application.AutomaticReplacementPolicy
 import dev.gaboron.spwlyrics.application.BackgroundAttemptGate
 import dev.gaboron.spwlyrics.application.LyricsLoadPhase
-import dev.gaboron.spwlyrics.integration.preservePausedLyricsClock
 import dev.gaboron.spwlyrics.application.PreferredSourceMatchPolicy
 import dev.gaboron.spwlyrics.domain.MatchEngine
 import dev.gaboron.spwlyrics.domain.TrackQuery
@@ -25,7 +24,6 @@ object RegressionChecks {
         replacementPolicy()
         backgroundRetry()
         concurrentCallbacks()
-        reloadClock()
         ManualLyricsChecks.run()
         MusicBrainzChecks.run()
         SodaMusicChecks.run()
@@ -51,7 +49,7 @@ object RegressionChecks {
         JointAlignmentChecks.run()
         GenerationUncertaintyChecks.run()
         AlignmentMetricsChecks.run()
-        println("Replacement policy, background retry, lyric clock, manual selection, Soda Music, lyric credits, timing text, audio cancellation and batch metadata checks passed")
+        println("Replacement policy, background retry, manual selection, Soda Music, lyric credits, timing text, audio cancellation and batch metadata checks passed")
     }
 
     private fun externalRecording() {
@@ -122,25 +120,5 @@ object RegressionChecks {
         } finally {
             workers.shutdownNow()
         }
-    }
-
-    private fun reloadClock() {
-        fun clockActions(initiallyPlaying: Boolean, resumeDuringPause: Boolean = false): List<String> {
-            var playing = initiallyPlaying
-            return buildList {
-                preservePausedLyricsClock(
-                    isPlaying = { playing },
-                    pause = {
-                        add("pause")
-                        playing = resumeDuringPause
-                    },
-                    resume = { add("resume") },
-                )
-            }
-        }
-
-        check(clockActions(initiallyPlaying = true).isEmpty())
-        check(clockActions(initiallyPlaying = false) == listOf("pause"))
-        check(clockActions(initiallyPlaying = false, resumeDuringPause = true) == listOf("pause", "resume"))
     }
 }
