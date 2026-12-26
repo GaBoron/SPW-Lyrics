@@ -41,12 +41,13 @@ internal object LyricsCacheChecks {
         val root = Files.createTempDirectory("spw-cache-check")
         try {
             val music = Files.createDirectory(root.resolve("music"))
+            val cacheRoot = root.resolve("cache-main")
             val track = TrackQuery("Song", listOf("Singer"), "Album",
                 path = music.resolve("song.flac").toString(), trackId = "one")
-            val layout = ReadableCacheLayout(root)
+            val layout = ReadableCacheLayout(cacheRoot)
             layout.prepare()
             val file = layout.lyrics(track)
-            val cache = FileLyricsCache(root)
+            val cache = FileLyricsCache(cacheRoot)
             cache.putOverride(track, ManualOverride(local = true))
             cache.putLyrics(track, expired)
             val library = listOf(track)
@@ -55,7 +56,7 @@ internal object LyricsCacheChecks {
             check(stableLibrary(library, library))
             repeat(2) { cache.maintain(library, { error("library member") }, { emptySet() }) }
             check(Files.exists(file) && cache.getLyrics(track) == null)
-            val reopened = FileLyricsCache(root)
+            val reopened = FileLyricsCache(cacheRoot)
             fun scan(current: TrackQuery?, playing: Boolean = false, found: TrackQuery? = current) {
                 val tracks = listOfNotNull(current)
                 reopened.maintain(tracks, { origin ->
@@ -77,7 +78,7 @@ internal object LyricsCacheChecks {
             scan(null)
             check(Files.notExists(layout.lyrics(renamed)) && reopened.getLyrics(renamed) == null)
             check(reopened.getOverride(track)?.local == true)
-            temporaryAndConcurrent(root, track, layout)
+            temporaryAndConcurrent(cacheRoot, track, layout)
             val disk = root.resolve("cache")
             roundTrips(disk, track)
             upgradesAndCollisions(disk, track)
@@ -137,19 +138,26 @@ internal object LyricsCacheChecks {
         val obsolete = listOf(
             root.resolve("AMLL 索引/index.jsonl"),
             root.resolve("AMLL 索引/raw-lyrics-index.jsonl"),
+            root.resolve("AMLL 索引/extra.txt"),
             root.resolve("LunaBeat 索引/index.json"),
             root.resolve("LunaBeat 索引/revision.txt"),
             root.resolve("LrcShare 目录/catalog.json"),
+            root.resolve("index.jsonl"),
+            root.resolve("stray-dir/old.json"),
+            cache.indexDirectory("AMLL").resolve("index.jsonl"),
+            cache.indexDirectory("LegacyProvider").resolve("data.json"),
+            root.resolve("索引/stray.json"),
             root.parent.resolve("amll/amll-index.jsonl"),
             file.resolveSibling("外部歌词 [123456789abc].json"),
             file.resolveSibling("old - uri [0123456789ab].json"),
+            file.resolveSibling("nested/bad.json"),
         )
         val keep = listOf(
             cache.indexDirectory("AMLL").resolve("raw-lyrics-index.jsonl"),
             cache.indexDirectory("LunaBeat").resolve("index.json"),
+            cache.indexDirectory("LunaBeat").resolve("revision.txt"),
             cache.indexDirectory("LrcShare").resolve("catalog.json"),
             root.resolve("宿主Hook.properties"),
-            root.resolve("index.jsonl"),
             root.parent.resolve("歌词延迟/song.json"),
             root.parent.resolve("song.ttml"),
             root.parent.resolve("amll/other.jsonl"),
@@ -174,6 +182,9 @@ internal object LyricsCacheChecks {
         check(Files.notExists(root.resolve("AMLL 索引")))
         check(Files.notExists(root.resolve("LunaBeat 索引")))
         check(Files.notExists(root.resolve("LrcShare 目录")))
+        check(Files.notExists(root.resolve("stray-dir")))
+        check(Files.notExists(cache.indexDirectory("LegacyProvider")))
+        check(Files.notExists(file.resolveSibling("nested")))
         check(FileLyricsCache(root).getOverride(track)?.local == true)
 
         // Simulate another full identity occupying the same short name.
@@ -325,14 +336,15 @@ internal object LyricsCacheChecks {
         val recent = Files.createTempFile(old.parent, old.fileName.toString(), ".tmp")
         val stale = Files.createTempFile(old.parent, old.fileName.toString(), ".tmp")
         Files.setLastModifiedTime(stale, FileTime.from(Instant.now().minus(Duration.ofDays(2))))
-        val unrelated = Files.writeString(old.parent.resolve("notes.json"), "keep")
+        val nonConforming = Files.writeString(old.parent.resolve("notes.json"), "drop")
+        val externalTarget = Files.writeString(root.parent.resolve("outside-target.json"), "keep")
         val link = layout.lyrics(track.copy(title = "link"))
-        val linked = runCatching { Files.createSymbolicLink(link, unrelated) }.isSuccess
+        val linked = runCatching { Files.createSymbolicLink(link, externalTarget) }.isSuccess
         val flat = Files.writeString(root.resolve("lyrics-" + track.key + ".json"), "{}")
         cache.putLyrics(external, expired)
         cache.maintain(emptyList(), { true }, { emptySet() })
-        check(listOf(old, corrupted, stale, flat).all { Files.notExists(it) })
-        check(Files.exists(recent) && Files.readString(unrelated) == "keep")
+        check(listOf(old, corrupted, stale, flat, nonConforming).all { Files.notExists(it) })
+        check(Files.exists(recent) && Files.readString(externalTarget) == "keep")
         if (linked) check(Files.isSymbolicLink(link))
         cache.putLyrics(track, expired)
         cache.maintain(emptyList(), {

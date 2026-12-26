@@ -159,6 +159,7 @@ class FileLyricsCache(
         limitBytes: Long = 128L * 1024 * 1024,
     ) {
         overrideStore.importLegacy(library)
+        layout.cleanNonConforming(clock.instant())
         val keyed = library.map { it.key to it }
         libraryIds = keyed.associate { (key, query) -> key to query.trackId }
         sweep(keyed.toMap(), removed, protectedKeys, limitBytes)
@@ -166,7 +167,7 @@ class FileLyricsCache(
 
     internal fun purgeObsolete() {
         overrideStore.importLegacy()
-        layout.removeObsoleteIndexes()
+        layout.cleanNonConforming(clock.instant())
         sweep(null, { false }, { emptySet() }, 0)
     }
 

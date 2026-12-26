@@ -7,6 +7,9 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 internal class ReadableCacheLayout(private val root: Path) {
@@ -17,36 +20,95 @@ internal class ReadableCacheLayout(private val root: Path) {
 
     fun indexDirectory(name: String): Path = indexesDirectory.resolve(name)
 
-    fun removeObsoleteIndexes() {
-        fun removeFile(path: Path) {
-            if (path.parent.safeDirectory() && Files.isRegularFile(path, NOFOLLOW_LINKS)) {
-                Files.deleteIfExists(path)
+    /**
+     * Automatically removes cache files and directories that do not conform to the current layout,
+     * while preserving user data (`手动匹配.json` and any unresolved legacy `手动匹配/`),
+     * host hook cache (`宿主Hook.properties`), instructions, active temp files, and symlinks.
+     */
+    fun cleanNonConforming(now: Instant) {
+        val staleBefore = now.minus(TEMP_RETENTION)
+        if (root.safeDirectory()) {
+            Files.newDirectoryStream(root).use { entries ->
+                for (entry in entries) {
+                    val name = entry.fileName.toString()
+                    if (isAllowedRootEntry(entry, name, staleBefore)) continue
+                    deleteSafely(entry)
+                }
+            }
+            cleanIndexesDirectory(staleBefore)
+        }
+        if (root.fileName.toString() == "cache" && root.parent?.safeDirectory() == true) {
+            val legacyAmll = root.parent.resolve("amll/amll-index.jsonl")
+            if (legacyAmll.parent.safeDirectory() && Files.isRegularFile(legacyAmll, NOFOLLOW_LINKS)) {
+                Files.deleteIfExists(legacyAmll)
             }
         }
-        fun removeLegacyDirectory(directory: Path, filePattern: Regex) {
-            if (!directory.safeDirectory()) return
-            Files.newDirectoryStream(directory).use { entries ->
-                for (entry in entries) {
-                    if (Files.isRegularFile(entry, NOFOLLOW_LINKS) && filePattern.matches(entry.fileName.toString())) {
-                        Files.deleteIfExists(entry)
+    }
+
+    private fun isAllowedRootEntry(path: Path, name: String, staleBefore: Instant): Boolean {
+        val attrs = readAttributesOrNull(path) ?: return true
+        if (attrs.isSymbolicLink || attrs.isOther) return true
+        if (attrs.isDirectory) {
+            return name == "歌词" || name == "索引" || name == "手动匹配"
+        }
+        if (!attrs.isRegularFile) return true
+        if (name == "手动匹配.json" || name == "宿主Hook.properties" || name == "缓存说明.txt") return true
+        if (name.endsWith(".tmp") && !attrs.lastModifiedTime().toInstant().isBefore(staleBefore)) return true
+        return false
+    }
+
+    private fun cleanIndexesDirectory(staleBefore: Instant) {
+        if (!indexesDirectory.safeDirectory()) return
+        Files.newDirectoryStream(indexesDirectory).use { entries ->
+            for (entry in entries) {
+                val attrs = readAttributesOrNull(entry) ?: continue
+                if (attrs.isSymbolicLink || attrs.isOther) continue
+                val name = entry.fileName.toString()
+                val allowedFiles = ALLOWED_INDEX_FILES[name]
+                if (!attrs.isDirectory || allowedFiles == null) {
+                    deleteSafely(entry)
+                    continue
+                }
+                Files.newDirectoryStream(entry).use { children ->
+                    for (child in children) {
+                        val childAttrs = readAttributesOrNull(child) ?: continue
+                        if (childAttrs.isSymbolicLink || childAttrs.isOther) continue
+                        val childName = child.fileName.toString()
+                        val keep = childAttrs.isRegularFile && (
+                            childName in allowedFiles ||
+                                (childName.endsWith(".tmp") && !childAttrs.lastModifiedTime().toInstant().isBefore(staleBefore))
+                            )
+                        if (!keep) deleteSafely(child)
                     }
                 }
             }
-            try {
-                Files.newDirectoryStream(directory).use { entries ->
-                    if (!entries.iterator().hasNext()) Files.deleteIfExists(directory)
+        }
+    }
+
+    private fun readAttributesOrNull(path: Path): BasicFileAttributes? = try {
+        Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun deleteSafely(path: Path) {
+        val attrs = readAttributesOrNull(path) ?: return
+        if (attrs.isSymbolicLink || attrs.isOther) return
+        if (attrs.isRegularFile) {
+            runCatching { Files.deleteIfExists(path) }
+            return
+        }
+        if (attrs.isDirectory) {
+            runCatching {
+                Files.newDirectoryStream(path).use { children ->
+                    for (child in children) deleteSafely(child)
                 }
-            } catch (_: DirectoryNotEmptyException) {
-                // Keep directories containing unrelated user files.
             }
-        }
-        if (root.safeDirectory()) {
-            removeLegacyDirectory(root.resolve("AMLL 索引"), OBSOLETE_AMLL_FILES)
-            removeLegacyDirectory(root.resolve("LunaBeat 索引"), OBSOLETE_LUNABEAT_FILES)
-            removeLegacyDirectory(root.resolve("LrcShare 目录"), OBSOLETE_LRCSHARE_FILES)
-        }
-        if (root.fileName.toString() == "cache" && root.parent?.safeDirectory() == true) {
-            removeFile(root.parent.resolve("amll/amll-index.jsonl"))
+            try {
+                Files.deleteIfExists(path)
+            } catch (_: DirectoryNotEmptyException) {
+                // Leave directory if a skipped symlink remains inside.
+            }
         }
     }
 
@@ -172,8 +234,11 @@ internal class ReadableCacheLayout(private val root: Path) {
         val INVALID_FILE_NAME_CHARS = Regex("[<>:\"/\\\\|?*\\u0000-\\u001F]")
         const val MAX_READABLE_LENGTH = 120
         const val KEY_SUFFIX_LENGTH = 12
-        val OBSOLETE_AMLL_FILES = Regex("""(index\.jsonl|raw-lyrics-index\.jsonl|amll-index.*\.tmp)""")
-        val OBSOLETE_LUNABEAT_FILES = Regex("""(index\.json|revision\.txt|lunabeat-.*\.tmp)""")
-        val OBSOLETE_LRCSHARE_FILES = Regex("""(catalog\.json|catalog-.*\.tmp)""")
+        val TEMP_RETENTION: Duration = Duration.ofDays(1)
+        val ALLOWED_INDEX_FILES = mapOf(
+            "AMLL" to setOf("raw-lyrics-index.jsonl"),
+            "LunaBeat" to setOf("index.json", "revision.txt"),
+            "LrcShare" to setOf("catalog.json"),
+        )
     }
 }
