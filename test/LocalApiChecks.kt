@@ -66,6 +66,7 @@ object LocalApiChecks {
         subscribeTrackSwitchRaceChecks()
         lazyInitAndFaultIsolationChecks()
         tokenRotationRaceChecks()
+        sseQueueOverflowCloseChecks()
         httpAndSseIntegrationChecks()
         jmxCompatibilityChecks()
     }
@@ -518,6 +519,85 @@ object LocalApiChecks {
             }
         } finally {
             runCatching { dir.toFile().deleteRecursively() }
+        }
+    }
+
+    private fun sseQueueOverflowCloseChecks() {
+        val port = findFreePort()
+        val token = LocalApiSettingsStore.generateToken()
+        val oversizedTtml = "<tt>" + "a".repeat(SseBackpressureQueue.MAX_PENDING_BYTES.toInt() + 1024) + "</tt>"
+        val normalSource = LocalApiSourceSnapshot(
+            sessionId = "overflow-s1",
+            revision = 1L,
+            trackRevision = 1L,
+            trackKey = "k1",
+            active = true,
+            track = LocalApiTrack("Normal", "Artist", listOf("Artist"), "Album", 180_000L),
+            lyrics = LocalApiLyrics(true, "ready", false, "plugin", "AMLL", "AMLL", "ttml", "<tt/>", "", 0L, 0L, 0L),
+        )
+        val oversizedSource = normalSource.copy(
+            revision = 2L,
+            trackRevision = 2L,
+            trackKey = "k2",
+            track = LocalApiTrack("Oversized", "Artist", listOf("Artist"), "Album", 180_000L),
+            lyrics = normalSource.lyrics.copy(ttml = oversizedTtml),
+        )
+        val sourceRef = AtomicReference(normalSource)
+        val provider = object : LocalApiStateProvider {
+            override fun readSource(): LocalApiSourceSnapshot = sourceRef.get()
+            override fun readPlayback(source: LocalApiSourceSnapshot): LocalApiPlaybackSample =
+                LocalApiPlaybackSample("playing", true, 1_000L, 1.0, 180_000L, System.currentTimeMillis(), System.nanoTime())
+        }
+        val server = LocalApiServer(LocalApiConfig(port, token), provider)
+        check(server.start() is LocalApiStatus.Running)
+        try {
+            // Case 1: Established idle SSE client overflows the 4 MiB queue cap with no pending write callback.
+            val sseSocket = openSseSocket(port, token)
+            try {
+                sseSocket.soTimeout = 2_000
+                val reader = openSseBodyReader(sseSocket)
+                check(readSseBlock(reader).contains("retry: 3000"))
+                check(readSseBlock(reader).contains("event: snapshot"))
+
+                sourceRef.set(oversizedSource)
+                server.notifyStateChanged()
+
+                val terminated = try {
+                    reader.readLine() == null
+                } catch (_: SocketTimeoutException) {
+                    false
+                } catch (_: java.io.IOException) {
+                    true
+                }
+                check(terminated) { "Expected SSE connection to close immediately after 4 MiB queue overflow" }
+            } finally {
+                runCatching { sseSocket.close() }
+            }
+
+            // Case 2: Initial snapshot itself exceeds 4 MiB; connection must close immediately instead of hanging.
+            val initialOverflowSocket = openSseSocket(port, token)
+            try {
+                initialOverflowSocket.soTimeout = 2_000
+                val terminated = try {
+                    val reader = openSseBodyReader(initialOverflowSocket)
+                    while (reader.readLine() != null) {
+                        // Drain retry frame (if flushed) until EOF or transport abort.
+                    }
+                    true
+                } catch (_: SocketTimeoutException) {
+                    false
+                } catch (_: java.io.IOException) {
+                    true
+                } catch (_: IllegalStateException) {
+                    // Unexpected EOF while reading headers also proves the connection closed immediately.
+                    true
+                }
+                check(terminated) { "Expected SSE connection to close immediately when initial snapshot exceeds 4 MiB" }
+            } finally {
+                runCatching { initialOverflowSocket.close() }
+            }
+        } finally {
+            server.close()
         }
     }
 

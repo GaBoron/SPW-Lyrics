@@ -279,19 +279,27 @@ internal class LocalApiServer(
         private var closeReason: String? = null
 
         override fun enqueue(frame: SseFrame): Boolean {
+            var overflowCloseReason: String? = null
             val next: SseFrame? = synchronized(lock) {
                 if (closedClient) return false
                 if (!queue.offer(frame, writing)) {
                     closedClient = true
                     closeReason = "Slow SSE client"
                     queue.clear()
-                    return false
+                    overflowCloseReason = closeReason
+                    null
+                } else if (writing) {
+                    return true
+                } else {
+                    val first = queue.poll() ?: return true
+                    writing = true
+                    writeStartedAtNanos = System.nanoTime()
+                    first
                 }
-                if (writing) return true
-                val first = queue.poll() ?: return true
-                writing = true
-                writeStartedAtNanos = System.nanoTime()
-                first
+            }
+            if (overflowCloseReason != null) {
+                completeOnce(IOException(overflowCloseReason))
+                return false
             }
             if (next != null) writeFrame(next)
             return true
@@ -303,13 +311,15 @@ internal class LocalApiServer(
         }
 
         override fun close(reason: String) {
-            synchronized(lock) {
-                if (closedClient) return
-                closedClient = true
-                closeReason = reason
-                queue.clear()
+            val effectiveReason = synchronized(lock) {
+                if (!closedClient) {
+                    closedClient = true
+                    closeReason = reason
+                    queue.clear()
+                }
+                closeReason ?: reason
             }
-            completeOnce(IOException(reason))
+            completeOnce(IOException(effectiveReason))
         }
 
         fun failFromTransport(cause: Throwable) {
@@ -321,6 +331,7 @@ internal class LocalApiServer(
         }
 
         private fun writeFrame(frame: SseFrame) {
+            if (completed.get()) return
             if (!headersPrepared) {
                 headersPrepared = true
                 response.status = 200
@@ -328,7 +339,6 @@ internal class LocalApiServer(
                 response.headers.put(HttpHeader.CONNECTION, "keep-alive")
                 response.headers.put("X-Accel-Buffering", "no")
             }
-            if (completed.get()) return
             response.write(false, ByteBuffer.wrap(frame.bytes), object : Callback {
                 override fun succeeded() {
                     val next: SseFrame?
