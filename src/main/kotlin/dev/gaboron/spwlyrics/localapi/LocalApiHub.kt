@@ -135,8 +135,13 @@ internal class LocalApiHub(
             if (durationMs > 0L) value.coerceIn(0L, durationMs) else value.coerceAtLeast(0L)
     }
 
+    private class ClientEntry(val sink: SseClientSink) {
+        var initialized: Boolean = false
+        val deferredFrames = SseBackpressureQueue()
+    }
+
     private val lock = Any()
-    private val clients = LinkedHashSet<SseClientSink>()
+    private val clients = LinkedHashMap<SseClientSink, ClientEntry>()
     private var expectedTokenBytes: ByteArray = initialToken.toByteArray(StandardCharsets.UTF_8)
     private var tokenVersion: Long = initialTokenVersion
     private var playbackRevision = 0L
@@ -159,7 +164,7 @@ internal class LocalApiHub(
             if (version <= tokenVersion) return
             expectedTokenBytes = token.toByteArray(StandardCharsets.UTF_8)
             tokenVersion = version
-            if (disconnectExisting) clients.toList().also { clients.clear() } else emptyList()
+            if (disconnectExisting) clients.keys.toList().also { clients.clear() } else emptyList()
         }
         for (client in toDisconnect) client.close("Access token rotated")
     }
@@ -178,34 +183,61 @@ internal class LocalApiHub(
     /**
      * Atomically verifies the Bearer token and registers the SSE subscriber so a concurrent token
      * rotation can never disconnect existing clients before an old-token request registers.
+     *
+     * While the initial RETRY + SNAPSHOT frames are being enqueued outside [lock], concurrent
+     * [pollOnce] updates are buffered in [ClientEntry.deferredFrames] and flushed in order before
+     * the client joins live fanout, so a concurrent track switch can never be overwritten by an
+     * older initial snapshot.
      */
     fun subscribeAuthorized(authorizationHeaders: List<String>, sink: SseClientSink): SubscribeResult {
-        val initial = synchronized(lock) {
+        val initial: SseFrame
+        val entry: ClientEntry
+        synchronized(lock) {
             if (closed) return SubscribeResult.Closed
             if (!LocalApiAuth.matches(expectedTokenBytes, authorizationHeaders)) {
                 return SubscribeResult.Unauthorized
             }
             if (clients.size >= maxClients) return SubscribeResult.CapacityReached
             val wasEmpty = clients.isEmpty()
-            clients.add(sink)
             val source = stateProvider.readSource()
             val playback = stateProvider.readPlayback(source)
             val snapshot = buildSnapshot(source, playback, epochMs())
-            val frame = encodeSnapshotFrame(snapshot, playbackRevision)
+            initial = encodeSnapshotFrame(snapshot, playbackRevision)
+            entry = ClientEntry(sink)
+            clients[sink] = entry
             // Only initialize the global diff baseline for the first active subscriber;
             // advancing it while other subscribers exist would hide pending updates from them.
             if (wasEmpty || lastAnchor == null) {
                 lastAnchor = anchorOf(source, playback)
             }
-            frame
         }
-        val accepted = sink.enqueue(RETRY_FRAME) && sink.enqueue(initial)
-        if (!accepted) {
+        if (!sink.enqueue(RETRY_FRAME) || !sink.enqueue(initial)) {
             unsubscribe(sink)
             sink.close("Initial SSE enqueue failed")
             return SubscribeResult.Aborted
         }
-        return SubscribeResult.Subscribed
+        while (true) {
+            val pending = synchronized(lock) {
+                if (clients[sink] !== entry) return SubscribeResult.Aborted
+                if (entry.deferredFrames.isEmpty()) {
+                    entry.initialized = true
+                    return SubscribeResult.Subscribed
+                }
+                val batch = ArrayList<SseFrame>(entry.deferredFrames.size)
+                while (true) {
+                    val frame = entry.deferredFrames.poll() ?: break
+                    batch.add(frame)
+                }
+                batch
+            }
+            for (frame in pending) {
+                if (!sink.enqueue(frame)) {
+                    unsubscribe(sink)
+                    sink.close("Initial SSE enqueue failed")
+                    return SubscribeResult.Aborted
+                }
+            }
+        }
     }
 
     fun unsubscribe(sink: SseClientSink) {
@@ -217,17 +249,19 @@ internal class LocalApiHub(
     /** Evaluates current state and pushes only changed snapshots or lightweight playback deltas. */
     fun pollOnce() {
         val nowNanos = nanoTime()
-        val subscribers: List<SseClientSink>
         val framesToSend = ArrayList<SseFrame>(2)
         val staleClients = ArrayList<SseClientSink>()
+        val activeTargets = ArrayList<SseClientSink>()
+        val overflowed = ArrayList<SseClientSink>()
 
         synchronized(lock) {
             if (closed || clients.isEmpty()) return
-            subscribers = clients.toList()
-            for (client in subscribers) {
-                if (client.checkTimeout(nowNanos)) staleClients.add(client)
+            for (sink in clients.keys) {
+                if (sink.checkTimeout(nowNanos)) staleClients.add(sink)
             }
-            if (staleClients.isNotEmpty()) clients.removeAll(staleClients.toSet())
+            if (staleClients.isNotEmpty()) {
+                for (stale in staleClients) clients.remove(stale)
+            }
             if (clients.isEmpty()) return@synchronized
 
             val source = stateProvider.readSource()
@@ -273,34 +307,56 @@ internal class LocalApiHub(
             }
             if (framesToSend.isNotEmpty()) {
                 lastHeartbeatAtNanos = nowNanos
+                val iterator = clients.values.iterator()
+                while (iterator.hasNext()) {
+                    val entry = iterator.next()
+                    if (entry.initialized) {
+                        activeTargets.add(entry.sink)
+                    } else {
+                        var accepted = true
+                        for (frame in framesToSend) {
+                            if (!entry.deferredFrames.offer(frame, writing = true)) {
+                                accepted = false
+                                break
+                            }
+                        }
+                        if (!accepted) {
+                            overflowed.add(entry.sink)
+                            iterator.remove()
+                        }
+                    }
+                }
             }
         }
 
         for (stale in staleClients) {
             stale.close("SSE write timeout")
         }
-        if (framesToSend.isEmpty()) return
-        val activeTargets = synchronized(lock) { clients.toList() }
-        val overflowed = ArrayList<SseClientSink>()
-        for (client in activeTargets) {
-            var ok = true
-            for (frame in framesToSend) {
-                if (!client.enqueue(frame)) {
-                    ok = false
-                    break
+        val overflowedActive = ArrayList<SseClientSink>()
+        if (framesToSend.isNotEmpty() && activeTargets.isNotEmpty()) {
+            for (client in activeTargets) {
+                var ok = true
+                for (frame in framesToSend) {
+                    if (!client.enqueue(frame)) {
+                        ok = false
+                        break
+                    }
+                }
+                if (!ok) overflowedActive.add(client)
+            }
+            if (overflowedActive.isNotEmpty()) {
+                synchronized(lock) {
+                    for (client in overflowedActive) clients.remove(client)
                 }
             }
-            if (!ok) overflowed.add(client)
         }
-        if (overflowed.isNotEmpty()) {
-            synchronized(lock) { clients.removeAll(overflowed.toSet()) }
-            for (client in overflowed) client.close("Slow SSE client")
-        }
+        for (client in overflowed) client.close("Slow SSE client")
+        for (client in overflowedActive) client.close("Slow SSE client")
     }
 
     fun disconnectAll(reason: String) {
         val snapshot = synchronized(lock) {
-            clients.toList().also { clients.clear() }
+            clients.keys.toList().also { clients.clear() }
         }
         for (client in snapshot) client.close(reason)
     }
@@ -309,7 +365,7 @@ internal class LocalApiHub(
         val snapshot = synchronized(lock) {
             closed = true
             lastAnchor = null
-            clients.toList().also { clients.clear() }
+            clients.keys.toList().also { clients.clear() }
         }
         for (client in snapshot) client.close(reason)
     }

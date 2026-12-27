@@ -63,6 +63,7 @@ object LocalApiChecks {
         authChecks()
         backpressureQueueChecks()
         hubDiffChecks()
+        subscribeTrackSwitchRaceChecks()
         lazyInitAndFaultIsolationChecks()
         tokenRotationRaceChecks()
         httpAndSseIntegrationChecks()
@@ -269,6 +270,81 @@ object LocalApiChecks {
         hub.pollOnce()
         check(hub.clientCount() == 0)
         check(closedReason.get() == "SSE write timeout")
+    }
+
+    private fun subscribeTrackSwitchRaceChecks() {
+        val nowNanos = AtomicLong(1_000_000_000L)
+        val nowEpoch = AtomicLong(1_700_000_000_000L)
+        val sourceRef = AtomicReference(
+            LocalApiSourceSnapshot(
+                sessionId = "s1",
+                revision = 1L,
+                trackRevision = 1L,
+                trackKey = "k1",
+                active = true,
+                track = LocalApiTrack("Old Song", "Artist", listOf("Artist"), "Album", 200_000L),
+                lyrics = LocalApiLyrics(true, "ready", false, "plugin", "AMLL", "AMLL TTML DB", "ttml", "<tt/>", "[00:01.000]hi", 0L, 0L, 0L),
+            ),
+        )
+        val playbackRef = AtomicReference(
+            LocalApiPlaybackSample("playing", true, 10_000L, 1.0, 200_000L, nowEpoch.get(), nowNanos.get()),
+        )
+        val provider = object : LocalApiStateProvider {
+            override fun readSource(): LocalApiSourceSnapshot = sourceRef.get()
+            override fun readPlayback(source: LocalApiSourceSnapshot): LocalApiPlaybackSample = playbackRef.get()
+        }
+        val token = LocalApiSettingsStore.generateToken()
+        val auth = listOf("Bearer $token")
+        val hub = LocalApiHub(
+            stateProvider = provider,
+            initialToken = token,
+            initialTokenVersion = 1L,
+            nanoTime = { nowNanos.get() },
+            epochMs = { nowEpoch.get() },
+        )
+
+        // Simulate a track switch + pollOnce firing after subscribeAuthorized releases the hub lock
+        // and before it enqueues the initial snapshot. The newer snapshot must arrive after the
+        // initial snapshot rather than being overwritten by it.
+        val frames = CopyOnWriteArrayList<SseFrame>()
+        val triggered = AtomicBoolean(false)
+        val sink = object : SseClientSink {
+            override fun enqueue(frame: SseFrame): Boolean {
+                frames.add(frame)
+                if (frame.kind == SseFrameKind.RETRY && triggered.compareAndSet(false, true)) {
+                    sourceRef.set(
+                        sourceRef.get().copy(
+                            revision = 2L,
+                            trackRevision = 2L,
+                            trackKey = "k2",
+                            track = LocalApiTrack("New Song", "Artist", listOf("Artist"), "Album", 200_000L),
+                        ),
+                    )
+                    val poller = Thread { hub.pollOnce() }
+                    poller.start()
+                    poller.join(5_000L)
+                    check(!poller.isAlive) { "Concurrent pollOnce timed out during subscribeAuthorized" }
+                }
+                return true
+            }
+
+            override fun checkTimeout(nowNanos: Long): Boolean = false
+            override fun close(reason: String) {}
+        }
+
+        check(hub.subscribeAuthorized(auth, sink) == LocalApiHub.SubscribeResult.Subscribed)
+        check(frames.size == 3) { "Expected retry + old initial snapshot + new snapshot, got ${frames.size} frames" }
+        check(frames[0].kind == SseFrameKind.RETRY)
+        check(frames[1].kind == SseFrameKind.SNAPSHOT)
+        check(frames[2].kind == SseFrameKind.SNAPSHOT)
+        val firstSnap = LocalApiJson.decodeFromString<LocalApiSnapshot>(extractSseData(String(frames[1].bytes, StandardCharsets.UTF_8)))
+        val lastSnap = LocalApiJson.decodeFromString<LocalApiSnapshot>(extractSseData(String(frames[2].bytes, StandardCharsets.UTF_8)))
+        check(firstSnap.revision == 1L && firstSnap.identity.trackKey == "k1")
+        check(lastSnap.revision == 2L && lastSnap.identity.trackKey == "k2" && lastSnap.track?.title == "New Song")
+
+        // A follow-up pollOnce with no further state change emits nothing; the client is already on k2.
+        hub.pollOnce()
+        check(frames.size == 3)
     }
 
     private fun lazyInitAndFaultIsolationChecks() {
