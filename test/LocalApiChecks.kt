@@ -237,6 +237,38 @@ object LocalApiChecks {
         sourceRef.set(sourceRef.get().copy(revision = 2L, trackRevision = 2L, trackKey = "k2"))
         hub.pollOnce()
         check(frames.last().kind == SseFrameKind.SNAPSHOT)
+
+        // New subscriber connecting after a track switch and before pollOnce must not hide the update from existing clients.
+        sourceRef.set(sourceRef.get().copy(revision = 3L, trackRevision = 3L, trackKey = "k3"))
+        val framesB = CopyOnWriteArrayList<SseFrame>()
+        val sinkB = object : SseClientSink {
+            override fun enqueue(frame: SseFrame): Boolean { framesB.add(frame); return true }
+            override fun checkTimeout(nowNanos: Long): Boolean = false
+            override fun close(reason: String) {}
+        }
+        check(hub.subscribeAuthorized(auth, sinkB) == LocalApiHub.SubscribeResult.Subscribed)
+        val initialB = LocalApiJson.decodeFromString<LocalApiSnapshot>(extractSseData(String(framesB.last().bytes, StandardCharsets.UTF_8)))
+        check(initialB.revision == 3L && initialB.identity.trackKey == "k3")
+        val framesBeforePoll = frames.size
+        hub.pollOnce()
+        check(frames.size == framesBeforePoll + 1 && frames.last().kind == SseFrameKind.SNAPSHOT)
+        val switchedA = LocalApiJson.decodeFromString<LocalApiSnapshot>(extractSseData(String(frames.last().bytes, StandardCharsets.UTF_8)))
+        check(switchedA.revision == 3L && switchedA.identity.trackKey == "k3")
+
+        // When the last remaining slow client times out, pollOnce must both remove and actively close it.
+        hub.unsubscribe(sink)
+        hub.unsubscribe(sinkB)
+        val closedReason = AtomicReference<String?>(null)
+        val slowSink = object : SseClientSink {
+            override fun enqueue(frame: SseFrame): Boolean = true
+            override fun checkTimeout(nowNanos: Long): Boolean = true
+            override fun close(reason: String) { closedReason.set(reason) }
+        }
+        check(hub.subscribeAuthorized(auth, slowSink) == LocalApiHub.SubscribeResult.Subscribed)
+        check(hub.clientCount() == 1)
+        hub.pollOnce()
+        check(hub.clientCount() == 0)
+        check(closedReason.get() == "SSE write timeout")
     }
 
     private fun lazyInitAndFaultIsolationChecks() {

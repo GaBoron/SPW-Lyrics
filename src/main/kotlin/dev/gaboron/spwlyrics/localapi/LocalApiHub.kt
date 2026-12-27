@@ -186,16 +186,15 @@ internal class LocalApiHub(
                 return SubscribeResult.Unauthorized
             }
             if (clients.size >= maxClients) return SubscribeResult.CapacityReached
+            val wasEmpty = clients.isEmpty()
             clients.add(sink)
             val source = stateProvider.readSource()
             val playback = stateProvider.readPlayback(source)
             val snapshot = buildSnapshot(source, playback, epochMs())
             val frame = encodeSnapshotFrame(snapshot, playbackRevision)
-            // Keep anchor aligned with the latest observed state if this is the first subscriber.
-            if (lastAnchor == null ||
-                lastAnchor?.sessionId != source.sessionId ||
-                lastAnchor?.revision != source.revision
-            ) {
+            // Only initialize the global diff baseline for the first active subscriber;
+            // advancing it while other subscribers exist would hide pending updates from them.
+            if (wasEmpty || lastAnchor == null) {
                 lastAnchor = anchorOf(source, playback)
             }
             frame
@@ -229,7 +228,7 @@ internal class LocalApiHub(
                 if (client.checkTimeout(nowNanos)) staleClients.add(client)
             }
             if (staleClients.isNotEmpty()) clients.removeAll(staleClients.toSet())
-            if (clients.isEmpty()) return
+            if (clients.isEmpty()) return@synchronized
 
             val source = stateProvider.readSource()
             val playback = stateProvider.readPlayback(source)
