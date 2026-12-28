@@ -12,6 +12,8 @@
 
 SPW Lyrics 是 Salt Player for Windows（SPW）的歌词管理插件。安装后正常播放就能自动匹配歌词，也可以手动挑选合适的版本、修正时间轴、编辑歌曲信息，或为整个音乐库补充歌词。
 
+> 想在播放器之外整理音乐库？欢迎使用 **[Discarium](https://github.com/GaBoron/Discarium)**，独立的 Windows 音乐管理工具，支持音频标签编辑、在线歌词匹配、歌词格式转换与逐字打轴。 [下载安装](https://github.com/GaBoron/Discarium/releases/latest)
+
 ## 快速开始
 
 1. 在 [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3821567732) 获取插件，或从 [GitHub Releases](https://github.com/GaBoron/SPW-Lyrics/releases) 下载对应版本的 `.spmod`，在 SPW「设置 → 创意工坊」中导入并启用，无需解压或单独安装 JVM。
