@@ -69,3 +69,19 @@
   stroke-width: 1.8;
   stroke-linecap: round;
 }
+
+@media (min-width: 960px) {
+  .Layout .VPSidebar {
+    padding-bottom: 24px;
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+
+  .VPSidebar .VPSidebarItem.level-0 {
+    padding-bottom: 14px;
+  }
+
+  .Layout .VPSidebar:is(:hover, :focus-within) {
+    scrollbar-color: var(--vp-c-gray-1) transparent;
+  }
+}
