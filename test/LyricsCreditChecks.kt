@@ -58,7 +58,7 @@ internal object LyricsCreditChecks {
             worker.submit {}.get(5, TimeUnit.SECONDS)
             check(footer.fields == fields)
             server.unregisterMBean(JmxLyricsFooter.NAME)
-            val replacement = TestFooter()
+            val replacement = TestFooter(rejectOnce = true)
             server.registerMBean(StandardMBean(replacement, FooterContract::class.java), JmxLyricsFooter.NAME)
             check(replacement.submitted.await(5, TimeUnit.SECONDS))
             check(replacement.fields == fields)
@@ -75,7 +75,7 @@ internal object LyricsCreditChecks {
         fun clearFooter(id: String, trackId: String, path: String): Boolean
     }
 
-    private class TestFooter : FooterContract {
+    private class TestFooter(private var rejectOnce: Boolean = false) : FooterContract {
         val submitted = CountDownLatch(1)
         var fields = emptyList<Pair<String, String>>()
             private set
@@ -84,6 +84,10 @@ internal object LyricsCreditChecks {
         override fun submitFooter(id: String, name: String, trackId: String, path: String,
             keys: Array<String>, values: Array<String>): Boolean {
             if (id != "spw-lyrics" || name != "SPW Lyrics" || trackId != track.trackId || path != track.path) return false
+            if (rejectOnce) {
+                rejectOnce = false
+                return false
+            }
             fields = keys.zip(values)
             submitted.countDown()
             return true

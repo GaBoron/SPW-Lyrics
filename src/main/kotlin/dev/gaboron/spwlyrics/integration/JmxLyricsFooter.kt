@@ -9,24 +9,25 @@ import javax.management.ObjectName
 
 /** Sends the current SPW Lyrics contribution through AMLL's optional footer receiver. */
 internal class JmxLyricsFooter(private val server: MBeanServer) {
-    fun active(): Boolean = runCatching {
+    fun active(): Boolean =
         server.isRegistered(NAME) && server.getAttribute(NAME, "ProtocolVersion") == 1 &&
             server.getAttribute(NAME, "Active") == true
-    }.getOrDefault(false)
 
-    fun update(query: TrackQuery, document: LyricsDocument?) {
-        if (!active()) return
-        val fields = if (document == null || document.rawTtml != null || document.format == LyricsFormat.TTML) {
+    fun fields(document: LyricsDocument?): List<Pair<String, String>> =
+        if (document == null || document.rawTtml != null || document.format == LyricsFormat.TTML) {
             emptyList()
         } else boundedFields(document)
+
+    fun update(query: TrackQuery, fields: List<Pair<String, String>>): Boolean {
+        if (!active()) return false
         val identity: List<Any> = if (query.isExternalPlayback) {
             listOf(query.playbackObjectName, query.playbackProvider, query.playbackSessionId, query.playbackTrackRevision, query.playbackUri)
         } else {
-            if (query.trackId.isBlank() && query.path.isBlank()) return
+            if (query.trackId.isBlank() && query.path.isBlank()) return true
             listOf(query.trackId, query.path)
         }
         val suffix = if (query.isExternalPlayback) "ExternalFooter" else "Footer"
-        if (fields.isEmpty()) {
+        return if (fields.isEmpty()) {
             invoke("clear$suffix", listOf(PROVIDER_ID) + identity)
         } else {
             val keys = fields.map { it.first }.toTypedArray()
@@ -46,10 +47,10 @@ internal class JmxLyricsFooter(private val server: MBeanServer) {
         }
     }
 
-    private fun invoke(operation: String, arguments: List<Any>) {
+    private fun invoke(operation: String, arguments: List<Any>): Boolean {
         val signature = arguments.map { if (it is Long) "long" else it.javaClass.name }.toTypedArray()
         // AMLL may unload between the availability check and the call.
-        runCatching { server.invoke(NAME, operation, arguments.toTypedArray(), signature) }
+        return server.invoke(NAME, operation, arguments.toTypedArray(), signature) == true
     }
 
     companion object {

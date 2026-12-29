@@ -1,25 +1,31 @@
 package dev.gaboron.spwlyrics.integration
 
+import dev.gaboron.spwlyrics.domain.TrackQuery
 import java.lang.management.ManagementFactory
+import javax.management.MBeanServer
 import javax.management.ObjectName
 import javax.management.openmbean.CompositeData
 
 /** JDK-only process-local contract, shared by independently loaded playback plugins. */
-internal class ExternalPlaybackClient {
-    private val server = ManagementFactory.getPlatformMBeanServer()
+internal class ExternalPlaybackClient(
+    private val server: MBeanServer = ManagementFactory.getPlatformMBeanServer(),
+) {
 
-    fun snapshot(): ExternalPlayback? = runCatching {
-        server.queryNames(SOURCES, null).mapNotNull(::read)
-            .maxWithOrNull(compareBy<ExternalPlayback> { it.activatedAtNanos }.thenBy { it.sourceName.canonicalName })
-    }.getOrNull()
+    fun snapshot(): ExternalPlayback? = runCatching { snapshotForOutput(null) }.getOrNull()
 
-    private fun read(name: ObjectName): ExternalPlayback? = runCatching {
+    // A failed read of the selected publisher is not evidence that playback stopped.
+    fun snapshotForOutput(endpoint: String?): ExternalPlayback? =
+        server.queryNames(SOURCES, null).mapNotNull { name ->
+            if (name.canonicalName == endpoint) read(name) else runCatching { read(name) }.getOrNull()
+        }.maxWithOrNull(compareBy<ExternalPlayback> { it.activatedAtNanos }.thenBy { it.sourceName.canonicalName })
+
+    private fun read(name: ObjectName): ExternalPlayback? {
         if (server.getAttribute(name, "ProtocolVersion") != 1) return null
         val value = server.getAttribute(name, "Snapshot") as? CompositeData ?: return null
         if (value["active"] != true) return null
         val updated = value.number("updatedAtNanos")
         if (updated != 0L && System.nanoTime() - updated !in 0..15_000_000_000L) return null
-        ExternalPlayback(
+        return ExternalPlayback(
             sourceName = name, activatedAtNanos = value.number("activatedAtNanos"),
             recordingIds = recordingIds(if (value.containsKey("recordingIds")) value["recordingIds"] else null),
             provider = value.text("provider"), sessionId = value.text("sessionId"),
@@ -33,7 +39,7 @@ internal class ExternalPlaybackClient {
             playbackSpeed = (if (value.containsKey("playbackSpeed")) value["playbackSpeed"] as? Number else null)
                 ?.toDouble()?.takeIf { it.isFinite() && it in .1..8.0 } ?: 1.0,
         ).takeIf { it.provider.isNotBlank() && it.sessionId.isNotBlank() && it.uri.isNotBlank() }
-    }.getOrNull()
+    }
 
     fun sourceLyrics(track: ExternalPlayback): ExternalLyrics? = runCatching {
         val value = server.getAttribute(track.sourceName, "SourceLyrics") as? CompositeData ?: return null
@@ -49,11 +55,15 @@ internal class ExternalPlaybackClient {
             arrayOf("java.lang.String", "long", "java.lang.String", "java.lang.String", "java.lang.String", "java.lang.String", "long")) == true
     }.getOrDefault(false)
 
-    fun clear(track: ExternalPlayback): Boolean = runCatching {
-        if (snapshot()?.identity != track.identity) return false
-        server.invoke(track.sourceName, "clearLyrics", arrayOf<Any>(track.sessionId, track.trackRevision, track.uri),
+    // Another publisher may now own playback. Only clear the original endpoint and identity.
+    fun clear(query: TrackQuery): Boolean {
+        val name = ObjectName(query.playbackObjectName)
+        if (!SOURCES.apply(name) || !server.isRegistered(name)) return true
+        val track = read(name) ?: return true
+        if (!track.matches(query)) return true
+        return server.invoke(name, "clearLyrics", arrayOf<Any>(track.sessionId, track.trackRevision, track.uri),
             arrayOf("java.lang.String", "long", "java.lang.String")) == true
-    }.getOrDefault(false)
+    }
 
     private companion object {
         val SOURCES = ObjectName("dev.gaboron.spw:type=ExternalPlayback,version=1,*")
@@ -69,6 +79,10 @@ internal data class ExternalPlayback(
 ) {
     val identity: String get() = listOf(sourceName.canonicalName, provider, sessionId, trackRevision.toString(), uri)
         .joinToString("") { "${it.length}:$it" }
+
+    fun matches(query: TrackQuery): Boolean =
+        sessionId == query.playbackSessionId && trackRevision == query.playbackTrackRevision &&
+            uri == query.playbackUri && provider == query.playbackProvider && sourceName.canonicalName == query.playbackObjectName
 
     fun currentPosition(): Long {
         val elapsed = if (playing) ((System.nanoTime() - sampledAtNanos) / 1_000_000L).coerceAtLeast(0) else 0

@@ -8,12 +8,13 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
-/** Implementations are called exclusively on the output worker, never in a playback/UI callback. */
+/** Each destination has its own serial worker. Null connections are unavailable, exceptions are inconclusive. */
 interface LyricsOutputSink : AutoCloseable {
-    /** Changes when an output reconnects, even if the selection stays the same. */
-    fun connectionState(query: TrackQuery): Any?
-    fun updateExternal(query: TrackQuery, document: LyricsDocument?, offsetMs: Int)
-    fun updateFooter(query: TrackQuery, document: LyricsDocument?)
+    fun externalConnection(query: TrackQuery): Long?
+    fun footerConnection(query: TrackQuery): Long?
+    fun footerFields(document: LyricsDocument?): List<Pair<String, String>>
+    fun updateExternal(query: TrackQuery, document: LyricsDocument?, offsetMs: Int): Boolean
+    fun updateFooter(query: TrackQuery, fields: List<Pair<String, String>>): Boolean
 }
 
 data class LyricsOutputSelection(val query: TrackQuery, val document: LyricsDocument?, val delayMs: Int)
@@ -22,20 +23,25 @@ data class LyricsOutputSelection(val query: TrackQuery, val document: LyricsDocu
 class LyricsOutputRouter(
     private val sink: LyricsOutputSink,
     private val isCurrent: (TrackQuery) -> Boolean,
-    private val worker: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { task ->
-        Thread(task, "spw-lyrics-output").apply { isDaemon = true }
-    },
+    worker: ScheduledExecutorService? = null,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) : AutoCloseable {
     private val lock = Any()
     private var selection: LyricsOutputSelection? = null
-    private var revision = 0L
-    private var processedRevision = -1L
-    private var connectionState: Any? = null
     private var hostSpl: String? = null
     private var closed = false
+    private val externalWorker = worker ?: outputWorker("external")
+    private val footerWorker = worker ?: outputWorker("footer")
+    private val external = Destination(externalWorker, TrackQuery::isExternalPlayback, sink::externalConnection,
+        { selected -> selected.document?.let { it to selected.delayMs } },
+        { query, value -> sink.updateExternal(query, value?.first, value?.second ?: 0) })
+    private val footer = Destination(footerWorker, { true }, sink::footerConnection,
+        { selected -> sink.footerFields(selected.document).ifEmpty { null } },
+        { query, value -> sink.updateFooter(query, value.orEmpty()) })
 
     init {
-        worker.scheduleWithFixedDelay(::reconcileSafely, 500, 500, TimeUnit.MILLISECONDS)
+        external.start()
+        footer.start()
     }
 
     fun currentSelection(): LyricsOutputSelection? = synchronized(lock) {
@@ -43,15 +49,15 @@ class LyricsOutputRouter(
     }
 
     fun render(query: TrackQuery, document: LyricsDocument, delayMs: Int, encoded: String? = null): String? {
-        val expected = LyricsOutputSelection(query, document, delayMs)
-        synchronized(lock) {
+        val expected = synchronized(lock) {
             if (closed) return null
-            select(expected)
+            select(LyricsOutputSelection(query, document, delayMs))
             hostSpl?.let { return it }
+            selection
         }
         val result = SpwLyricsEncoder.playbackSpl(document, delayMs, query.durationMs, encoded)
         return synchronized(lock) {
-            if (closed || selection != expected) null
+            if (closed || selection !== expected) null
             else result.also { hostSpl = it }
         }
     }
@@ -77,85 +83,166 @@ class LyricsOutputRouter(
     private fun select(next: LyricsOutputSelection) {
         if (closed || selection == next) return
         selection = next
-        revision++
-        hostSpl = null
-        worker.execute(::reconcileSafely)
+        changed()
     }
 
     fun withdraw(query: TrackQuery) {
         synchronized(lock) {
-            if (closed) return
+            if (closed || !sameTrack(selection?.query ?: return, query)) return
             selection = null
-            hostSpl = null
-            revision++
-            worker.execute { clearOutputs(query) }
+            changed()
         }
     }
 
-    private fun reconcileSafely() {
-        runCatching { reconcile() }
+    private fun changed() {
+        hostSpl = null
+        external.request()
+        footer.request()
     }
 
-    private fun reconcile() {
-        val (selected, expectedRevision) = synchronized(lock) {
-            if (closed) return
-            (selection ?: return) to revision
+    private fun current(expected: LyricsOutputSelection): Boolean {
+        if (currentSelection() !== expected) return false
+        val playing = isCurrent(expected.query)
+        synchronized(lock) {
+            if (selection !== expected) return false
+            if (!playing) {
+                selection = null
+                changed()
+            }
+            return playing
         }
-        if (!current(selected.query)) {
-            clearOutputs(selected.query)
-            synchronized(lock) {
-                if (revision == expectedRevision) {
-                    selection = null
-                    hostSpl = null
-                    revision++
+    }
+
+    private inner class Destination<T : Any>(
+        private val executor: ScheduledExecutorService,
+        private val applies: (TrackQuery) -> Boolean,
+        private val connection: (TrackQuery) -> Long?,
+        private val payload: (LyricsOutputSelection) -> T?,
+        private val send: (TrackQuery, T?) -> Boolean,
+    ) {
+        private var queued = false
+        private var observed: LyricsOutputSelection? = null
+        private var value: T? = null
+        private var generation: Long? = null
+        private var delivery = Attempts()
+        // An exception can occur after a receiver has accepted a submission.
+        private var published: TrackQuery? = null
+        private val pendingClears = mutableMapOf<TrackQuery, Attempts>()
+
+        fun start() {
+            executor.scheduleWithFixedDelay(::poll, 500, 500, TimeUnit.MILLISECONDS)
+        }
+
+        fun request() {
+            if (queued) return
+            queued = true
+            executor.execute {
+                synchronized(lock) { queued = false }
+                poll()
+            }
+        }
+
+        private fun poll() {
+            // A probe exception must preserve both the selection and the retry budget.
+            runCatching {
+                val selected = synchronized(lock) { if (closed) return else selection }
+                val target = selected?.takeIf { applies(it.query) }
+                if (target != null && !current(target)) return
+                reconcile(target)
+            }
+        }
+
+        private fun reconcile(target: LyricsOutputSelection?) {
+            if (target !== observed) {
+                val next = target?.let(payload)
+                if (target == null || observed?.query?.let { sameTrack(it, target.query) } != true || next != value) {
+                    delivery = Attempts()
+                }
+                observed = target
+                value = next
+            }
+            published?.let { old ->
+                if (target == null || !sameTrack(old, target.query)) {
+                    pendingClears[old] = Attempts()
+                    published = null
                 }
             }
-            return
-        }
-        val state = runCatching { sink.connectionState(selected.query) }.getOrNull()
-        synchronized(lock) {
-            if (closed || revision != expectedRevision) return
-            if (processedRevision == expectedRevision && connectionState == state) return
-        }
-        if (selected.query.isExternalPlayback) {
-            runCatching { sink.updateExternal(selected.query, selected.document, selected.delayMs) }
-                .onFailure { PluginLog.taskFailure("同步播放来源歌词失败", it) }
-        }
-        if (current(selected.query) && synchronized(lock) { !closed && revision == expectedRevision }) {
-            runCatching { sink.updateFooter(selected.query, selected.document) }
-        }
-        val stillCurrent = current(selected.query)
-        synchronized(lock) {
-            if (!closed && revision == expectedRevision && stillCurrent) {
-                processedRevision = expectedRevision
-                connectionState = state
-                return
+            pendingClears.entries.removeIf { (old, attempts) ->
+                // A returning track supersedes any queued cleanup for that identity.
+                (target != null && sameTrack(old, target.query)) || attempts.trySend { send(old, null) }
+            }
+            if (target == null) return
+            val connected = connection(target.query)
+            if (connected != generation) {
+                generation = connected
+                delivery = Attempts()
+            }
+            if (connected == null || !delivery.ready() || !current(target)) return
+            delivery.trySend {
+                if (value != null) published = target.query
+                send(target.query, value).also { if (it && value == null) published = null }
             }
         }
-        // Serialized with subsequent updates so a stale result cannot clear a newer submission.
-        clearOutputs(selected.query)
+
+        fun finish() {
+            executor.execute {
+                published?.let { pendingClears.putIfAbsent(it, Attempts()) }
+                for (query in pendingClears.keys) {
+                    if (Thread.currentThread().isInterrupted) break
+                    if (!runCatching { send(query, null) }.getOrDefault(false)) {
+                        runCatching { send(query, null) }
+                    }
+                }
+            }
+        }
     }
 
-    private fun current(query: TrackQuery): Boolean = runCatching { isCurrent(query) }.getOrDefault(false)
+    private inner class Attempts {
+        private var failures = 0
+        private var retryAt = 0L
+        private var accepted = false
 
-    private fun clearOutputs(query: TrackQuery) {
-        if (query.isExternalPlayback) runCatching { sink.updateExternal(query, null, 0) }
-        runCatching { sink.updateFooter(query, null) }
+        fun ready() = !accepted && failures < 4 && (failures == 0 || nanoTime() - retryAt >= 0)
+
+        fun trySend(action: () -> Boolean): Boolean {
+            if (ready()) {
+                accepted = runCatching(action)
+                    .onFailure { PluginLog.taskFailure("同步歌词输出失败", it) }
+                    .getOrDefault(false)
+                if (!accepted) {
+                    retryAt = nanoTime() + TimeUnit.MILLISECONDS.toNanos(500L shl failures)
+                    failures++
+                }
+            }
+            return accepted || failures >= 4
+        }
     }
 
     override fun close() {
         synchronized(lock) {
             if (closed) return
             closed = true
-            val previous = selection
             selection = null
-            revision++
-            worker.execute {
-                previous?.let { clearOutputs(it.query) }
-                runCatching(sink::close)
-            }
-            worker.shutdown()
+            hostSpl = null
+            external.finish()
+            footer.finish()
         }
+        // Drain before a reloaded instance can submit for the same track.
+        val workers = setOf(externalWorker, footerWorker)
+        workers.forEach { it.shutdown() }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        try {
+            for (executor in workers) executor.awaitTermination(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            workers.filterNot { it.isTerminated }.forEach { it.shutdownNow() }
+            runCatching(sink::close)
+        }
+    }
+
+    private fun outputWorker(name: String) = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "spw-lyrics-$name").apply { isDaemon = true }
     }
 
     private fun sameTrack(left: TrackQuery, right: TrackQuery): Boolean =

@@ -453,12 +453,13 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         maintenance.scheduleWithFixedDelay({ if (!closed) logs.prune() }, 1, 1, java.util.concurrent.TimeUnit.HOURS)
         maintenance.scheduleWithFixedDelay({
             if (!closed) runCatching {
-                val next = externalPlayback.snapshot()
                 val previous = externalTrack
+                val next = externalPlayback.snapshotForOutput(previous?.sourceName?.canonicalName)
                 externalTrack = next
                 val selected = coordinator?.currentQuery()
                 val sourceRevision = next?.let(externalPlayback::sourceLyrics)?.revision ?: -1L
-                if (next != null && (next.identity != previous?.identity || selected?.playbackSessionId != next.sessionId ||
+                if (next != null && (next.identity != previous?.identity || output.currentSelection() == null ||
+                    selected?.playbackSessionId != next.sessionId ||
                     selected.playbackTrackRevision != next.trackRevision || selected.playbackUri != next.uri ||
                     next.title != previous.title || next.artist != previous.artist || next.album != previous.album ||
                     next.durationMs != previous.durationMs || next.recordingIds != previous.recordingIds ||
@@ -725,8 +726,8 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
     } == true
 
     private fun isCurrentPlaybackOutput(query: TrackQuery): Boolean {
-        val external = externalPlayback.snapshot()
-        if (query.isExternalPlayback) return external?.identity == externalTrackIdentity(query)
+        val external = externalPlayback.snapshotForOutput(query.playbackObjectName)
+        if (query.isExternalPlayback) return external?.matches(query) == true
         return external == null && WorkshopApi.playback.getCurrentMediaItem()?.let { item ->
             item.path == query.path && (query.trackId.isBlank() || item.id.isBlank() || query.trackId == item.id)
         } == true

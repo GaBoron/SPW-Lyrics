@@ -27,6 +27,7 @@ object RegressionChecks {
         MusicBrainzChecks.run()
         SodaMusicChecks.run()
         LyricsCreditChecks.run()
+        LyricsOutputChecks.run()
         LrcCodecChecks.run()
         LyricsDiffChecks.run()
         checkLyricsHighlighting()
