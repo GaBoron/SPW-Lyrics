@@ -72,7 +72,7 @@ internal data class LyricsCacheRecord(
             lyrics.ttml.takeIf { source.nativeTtml }, source.romanizationFirst,
         )
         // Playback has its own rules for simultaneous voices and untimed rows.
-        return CachedLyrics(document, SpwLyricsEncoder.encode(document), cachedAtMs,
+        return CachedLyrics(document, SpwLyricsEncoder.preencode(document), cachedAtMs,
             selectionKey = source.selectionKey, candidate = source.candidate, origin = origin)
     }
 

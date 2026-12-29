@@ -184,7 +184,7 @@ class LyricsResolver(
 
     fun toCache(resolved: ResolvedLyrics): CachedLyrics = CachedLyrics(
         document = resolved.document,
-        encoded = SpwLyricsEncoder.encode(resolved.document),
+        encoded = SpwLyricsEncoder.preencode(resolved.document),
         savedAtEpochMs = clock.millis(),
         selectionKey = resolved.selectionKey,
         candidate = resolved.candidate.copy(qualityHint = resolved.document.quality),

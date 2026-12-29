@@ -19,7 +19,7 @@ interface LyricsOutputSink : AutoCloseable {
 
 data class LyricsOutputSelection(val query: TrackQuery, val document: LyricsDocument?, val delayMs: Int)
 
-/** Shares one selection between host SPL, CurrentLyrics and optional plugin outputs. */
+/** Shares one selection between host playback, CurrentLyrics and optional plugin outputs. */
 class LyricsOutputRouter(
     private val sink: LyricsOutputSink,
     private val isCurrent: (TrackQuery) -> Boolean,
@@ -28,7 +28,7 @@ class LyricsOutputRouter(
 ) : AutoCloseable {
     private val lock = Any()
     private var selection: LyricsOutputSelection? = null
-    private var hostSpl: String? = null
+    private var hostText: String? = null
     private var closed = false
     private val externalWorker = worker ?: outputWorker("external")
     private val footerWorker = worker ?: outputWorker("footer")
@@ -52,13 +52,13 @@ class LyricsOutputRouter(
         val expected = synchronized(lock) {
             if (closed) return null
             select(LyricsOutputSelection(query, document, delayMs))
-            hostSpl?.let { return it }
+            hostText?.let { return it }
             selection
         }
-        val result = SpwLyricsEncoder.playbackSpl(document, delayMs, query.durationMs, encoded)
+        val result = SpwLyricsEncoder.playbackText(document, delayMs, query.durationMs, encoded)
         return synchronized(lock) {
             if (closed || selection !== expected) null
-            else result.also { hostSpl = it }
+            else result.also { hostText = it }
         }
     }
 
@@ -95,7 +95,7 @@ class LyricsOutputRouter(
     }
 
     private fun changed() {
-        hostSpl = null
+        hostText = null
         external.request()
         footer.request()
     }
@@ -223,7 +223,7 @@ class LyricsOutputRouter(
             if (closed) return
             closed = true
             selection = null
-            hostSpl = null
+            hostText = null
             external.finish()
             footer.finish()
         }

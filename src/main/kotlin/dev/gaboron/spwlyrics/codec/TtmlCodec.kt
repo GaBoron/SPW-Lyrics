@@ -155,7 +155,7 @@ class TtmlCodec : LyricCodec {
 
     private fun Element.role(): String = attribute("role").lowercase()
 
-    private fun parseTime(value: String): Long? {
+    internal fun parseTime(value: String): Long? {
         if (value.isBlank()) return null
         Regex("^(\\d+):(\\d{1,2}):(\\d{1,2})(?:[.,](\\d+))?$").matchEntire(value)?.let { match ->
             val fraction = match.groupValues[4].padEnd(3, '0').take(3).toLongOrNull() ?: 0L

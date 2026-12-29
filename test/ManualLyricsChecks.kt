@@ -74,7 +74,7 @@ internal object ManualLyricsChecks {
         durationSortHandlesMissingValues()
         projectionPreservesTtml()
         playbackEncodesSeparateSecondaryLines()
-        togetherUsesPlaybackSplForTtml()
+        nativeTtmlPlayback()
         localTtmlRefreshesOnlyOnChange()
         externalPlaybackOutput()
         automaticContentChangesReuseFullCache()
@@ -106,7 +106,7 @@ internal object ManualLyricsChecks {
         val row = LyricLine(text = "Original", translation = "Translation\n\nMore translation", romanization = "Romanized")
         val plain = LyricsDocument(source, LyricsFormat.PLAIN, listOf(row))
         check(SpwLyricsEncoder.encode(plain) == "Original\nTranslation\nMore translation\nRomanized")
-        check(SpwLyricsEncoder.playbackSpl(plain, 0, 120_500, SpwLyricsEncoder.encode(plain)).lines() == listOf(
+        check(SpwLyricsEncoder.playbackText(plain, 0, 120_500, SpwLyricsEncoder.encode(plain)).lines() == listOf(
             "[00:00.000]Original[02:00.500]",
             "[00:00.000]Translation",
             "[00:00.000]More translation",
@@ -122,31 +122,23 @@ internal object ManualLyricsChecks {
         ))
     }
 
-    private fun togetherUsesPlaybackSplForTtml() {
+    private fun nativeTtmlPlayback() {
         val song = query.copy(trackId = "41")
-        val document = LyricsDocument(source, LyricsFormat.TTML, listOf(
-            LyricLine(1000, 3000, "一二", listOf(LyricWord(1000, 1400, "一"), LyricWord(2000, 3000, "二")),
-                translation = "one two", romanization = "yi er"),
-            LyricLine(4000, 5000, "结束"),
-        ), rawTtml = "<tt/>", romanizationFirst = true)
         val worker = Executors.newSingleThreadScheduledExecutor()
         LyricsOutputRouter(JmxLyricsOutput(), isCurrent = { true }, worker = worker).use { output ->
-            output.offer(song, document, 250)
+            output.offer(song, original, 250)
             worker.submit {}.get(5, TimeUnit.SECONDS)
-            check(output.currentSelection()?.document == document)
-            val spl = output.render(song, document, 250)
-            check(spl == """
-                [00:01.250]<00:01.250>一<00:01.650><00:02.250>二[00:03.250]
-                [00:01.250]yi er
-                [00:01.250]one two
-                [00:04.250]结束[00:05.250]
-            """.trimIndent())
-            val selected = document.selectParts(originalAndRoman)
-            check(output.render(song, selected, 0) == """
-                [00:01.000]<00:01.000>一<00:01.400><00:02.000>二[00:03.000]
-                [00:01.000]yi er
-                [00:04.000]结束[00:05.000]
-            """.trimIndent())
+            check(output.currentSelection()?.document == original)
+            val shifted = checkNotNull(output.render(song, original, 250))
+            check("preserve" in shifted && "Linked translation" in shifted)
+            val first = codec.parse(shifted, source).lines.first()
+            check(first.startMs == 1250L && first.endMs == 3250L)
+            check(first.words.single() == LyricWord(1250, 2250, "Original"))
+            val earlier = checkNotNull(output.render(song, original, -1500))
+            check(codec.parse(earlier, source).lines.first().startMs == 0L)
+            check(output.render(song, original, 0, "stale SPL") == original.rawTtml)
+            val selected = original.selectParts(originalAndRoman)
+            check(output.render(song, selected, 0) == selected.rawTtml)
             val next = song.copy(trackId = "42", path = "/test/next.flac")
             output.followHost(next)
             check(output.currentSelection()?.document == null)
@@ -173,13 +165,14 @@ internal object ManualLyricsChecks {
         }
         LyricsLoadCoordinator(MemoryCache(), LyricsResolver(emptyList()), bridge, delays = delays, output = output).use { coordinator ->
             fun load() = coordinator.onLoad(query, LyricsLoadPhase.BEFORE_LOCAL, AutomaticReplacementPolicy.ALWAYS,
-                localTtml = { original })
+                localEmbedded = { original })
+            coordinator.savedLyrics(query)
             val initial = checkNotNull(load())
             check(load() == initial)
             worker.submit {}.get(5, TimeUnit.SECONDS)
             check(reloads == 0)
             check(coordinator.setDelay(query, 250))
-            check(load() == SpwLyricsEncoder.encode(original, 250))
+            check(codec.parse(checkNotNull(load()), source).lines.first().startMs == 1250L)
             worker.submit {}.get(5, TimeUnit.SECONDS)
             check(reloads == 1)
             val selected = checkNotNull(coordinator.currentLyrics())

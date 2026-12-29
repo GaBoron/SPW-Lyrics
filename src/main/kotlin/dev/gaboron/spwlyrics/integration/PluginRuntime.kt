@@ -255,7 +255,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         precache = LyricsPrecache(
             loadLibrary = libraryTracks::loadForPrecache,
             prepare = { query ->
-                coordinator?.precache(query, hasLocalLyrics = localTtmlLyrics.load(query.path) != null)
+                coordinator?.precache(query)
             },
             enabled = { settings?.automaticReplacementPolicy() == AutomaticReplacementPolicy.ALWAYS },
             performance = performance,
@@ -495,9 +495,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
     fun recoverCurrentLyrics() = startupRecovery?.start()
 
     fun beforeLoad(mediaItem: PlaybackExtensionPoint.MediaItem): String? = performance.measure(Operation.BEFORE_LOAD) {
-        load(mediaItem, LyricsLoadPhase.BEFORE_LOCAL) {
-            localTtmlLyrics.load(mediaItem.path)
-        }
+        load(mediaItem, LyricsLoadPhase.BEFORE_LOCAL)
     }
     fun afterLocalLyricsMissing(mediaItem: PlaybackExtensionPoint.MediaItem): String? = performance.measure(Operation.AFTER_MISSING) {
         load(mediaItem, LyricsLoadPhase.AFTER_LOCAL_MISSING)
@@ -669,7 +667,6 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
     private fun load(
         mediaItem: PlaybackExtensionPoint.MediaItem,
         phase: LyricsLoadPhase,
-        localTtml: (() -> LyricsDocument?)? = null,
     ): String? {
         if (closed) return null
         if (externalPlayback.snapshot() != null) return null
@@ -678,11 +675,13 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             query,
             phase,
             settings?.automaticReplacementPolicy() ?: AutomaticReplacementPolicy.ALWAYS,
-            localTtml,
-            { localTtmlLyrics.loadEmbedded(mediaItem.path) },
-            { extension -> localTtmlLyrics.loadSavedSidecar(mediaItem.path, extension) },
+            localEmbedded = { localTtmlLyrics.loadEmbedded(mediaItem.path) },
+            localSidecar = { extension -> localTtmlLyrics.loadSavedSidecar(mediaItem.path, extension) },
         )
-        if (phase == LyricsLoadPhase.BEFORE_LOCAL) startupRecovery?.beforeLoadCompleted(query)
+        if (phase == LyricsLoadPhase.BEFORE_LOCAL) {
+            if (result == null) localTtmlLyrics.observeOriginal(query.path)
+            startupRecovery?.beforeLoadCompleted(query)
+        }
         precache?.trackChanged(query)
         localApiService?.notifyStateChanged()
         return result
@@ -694,7 +693,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         val policy = settings?.automaticReplacementPolicy() ?: AutomaticReplacementPolicy.ALWAYS
         val original = originalExternalLyrics(track)
         coordinator?.onLoad(query, LyricsLoadPhase.BEFORE_LOCAL, policy,
-            localTtml = if (policy == AutomaticReplacementPolicy.ALWAYS) null else ({ original }),
+            externalOriginal = if (policy == AutomaticReplacementPolicy.ALWAYS) null else ({ original }),
             localEmbedded = { original })
         if (policy == AutomaticReplacementPolicy.WHEN_LOCAL_MISSING && original == null)
             coordinator?.onLoad(query, LyricsLoadPhase.AFTER_LOCAL_MISSING, policy)

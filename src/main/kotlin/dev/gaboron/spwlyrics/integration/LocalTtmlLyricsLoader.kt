@@ -26,7 +26,10 @@ internal class LocalTtmlLyricsLoader(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, Snapshot>?): Boolean = size > 64
     }
 
-    fun load(audioPath: String): LyricsDocument? = load(audioPath, embeddedOnly = false)
+    /** Observe a single local source for API readers. Only SPW decides playback order. */
+    fun observeOriginal(audioPath: String) {
+        load(audioPath, embeddedOnly = false)
+    }
 
     fun loadEmbedded(audioPath: String): LyricsDocument? = load(audioPath, embeddedOnly = true)
 
@@ -62,19 +65,20 @@ internal class LocalTtmlLyricsLoader(
         val stem = audio.fileName.toString().substringBeforeLast('.', audio.fileName.toString())
         val lrc = audio.resolveSibling("$stem.lrc")
         val ttml = audio.resolveSibling("$stem.ttml")
-        val stamps = listOf(audio, lrc, ttml).map(::stamp)
+        val spl = audio.resolveSibling("$stem.spl")
+        val files = if (embeddedOnly) emptyList() else listOf(lrc, ttml, spl)
+        val stamps = (listOf(audio) + files).map(::stamp)
         if (stamps.first() == null) {
             synchronized(snapshots) { snapshots.remove(key) }
             return null
         }
         synchronized(snapshots) { snapshots[key]?.takeIf { it.stamps == stamps }?.let { return it.document } }
+        val embedded = readEmbedded(audio)?.takeIf(String::isNotBlank)
+        val sidecars = files.filterIndexed { index, _ -> stamps[index + 1] != null }
         val raw = when {
-            embeddedOnly -> readEmbedded(audio)
-            stamps[1] != null -> readSidecar(lrc)
-            else -> {
-                val embedded = readEmbedded(audio)
-                embedded ?: readSidecar(ttml)
-            }
+            sidecars.isEmpty() -> embedded
+            embedded == null && sidecars.size == 1 -> readSidecar(sidecars.single())
+            else -> null
         }
         val document = if (embeddedOnly) MetadataLyricsImport.preview(raw.orEmpty())
             ?: LyricsDocument(LyricsSource.LOCAL, LyricsFormat.PLAIN, emptyList()) else raw?.let(conversion::parse)

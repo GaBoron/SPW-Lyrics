@@ -36,11 +36,15 @@ internal object GenerationPlaybackChecks {
             LyricsLoadCoordinator(reopened, LyricsResolver(emptyList()), refresh).use { coordinator ->
                 fun load() = coordinator.onLoad(
                     q, LyricsLoadPhase.BEFORE_LOCAL, policy,
-                    localTtml = { loader.load(q.path) },
                     localEmbedded = { error("A generated sidecar must not trigger an embedded lookup") },
                     localSidecar = { loader.loadSavedSidecar(q.path, it) },
                 )
-                check(load()?.contains("generated words") == true)
+                check(load() == Files.readString(ttml))
+                coordinator.restoredLocalLyrics(q)
+                check(load() == null)
+                loader.observeOriginal(q.path)
+                check(loader.original(q.path, false) == null)
+                coordinator.savedLyrics(q, "ttml")
                 Files.delete(ttml)
                 check(load() == null) // Let the host handle its original LRC after deletion.
                 coordinator.restoredLocalLyrics(q)

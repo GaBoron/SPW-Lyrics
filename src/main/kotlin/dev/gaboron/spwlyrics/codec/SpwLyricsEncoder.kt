@@ -10,8 +10,13 @@ import java.util.Locale
 object SpwLyricsEncoder {
     const val VERSION = 12
 
-    /** SPW builds the Together snapshot from the parsed playback document, including songs with raw TTML. */
-    internal fun playbackSpl(source: LyricsDocument, delayMs: Int, durationMs: Long?, encoded: String? = null): String {
+    /** Keep the native document intact. SPL is only needed for normalized rows without XML. */
+    internal fun preencode(source: LyricsDocument): String? =
+        if (source.rawTtml == null) encode(source) else null
+
+    internal fun playbackText(source: LyricsDocument, delayMs: Int, durationMs: Long?, encoded: String? = null): String {
+        if (source.isInstrumental || source.lines.isEmpty()) return ""
+        source.rawTtml?.let { return LyricsTimingOffset.playbackTtml(it, delayMs) }
         val text = if (delayMs == 0 && encoded != null) encoded else encode(source, delayMs)
         if (text.isBlank() || source.quality != LyricsQuality.PLAIN) return text
 

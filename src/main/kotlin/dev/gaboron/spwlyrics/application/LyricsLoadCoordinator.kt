@@ -93,7 +93,7 @@ class LyricsLoadCoordinator(
         query: TrackQuery,
         phase: LyricsLoadPhase,
         replacementPolicy: AutomaticReplacementPolicy,
-        localTtml: (() -> LyricsDocument?)? = null,
+        externalOriginal: (() -> LyricsDocument?)? = null,
         localEmbedded: (() -> LyricsDocument?)? = null,
         localSidecar: ((String) -> LyricsDocument?)? = null,
     ): String? {
@@ -116,7 +116,7 @@ class LyricsLoadCoordinator(
                 val local = when {
                     override?.embedded == true -> localEmbedded?.invoke()
                     override?.sidecarExtension != null -> localSidecar?.invoke(override.sidecarExtension)
-                    override?.candidate == null -> localTtml?.invoke()
+                    query.isExternalPlayback && override?.candidate == null -> externalOriginal?.invoke()
                     else -> null
                 }
                 localLyrics.set(local?.let { query.key to it })
@@ -128,7 +128,7 @@ class LyricsLoadCoordinator(
                     return@synchronized render(query, local)
                 }
             } else if (override?.candidate == null) {
-                // Reuse the local TTML document if SPW also invokes its after-missing hook.
+                // Reuse the explicitly selected document if SPW also invokes its after-missing hook.
                 localLyrics.get()?.takeIf { it.first == query.key }?.let { return@synchronized render(query, it.second) }
             }
             if (override?.local == true) return@synchronized followHost(query)
@@ -151,11 +151,10 @@ class LyricsLoadCoordinator(
     }
 
     /** Warms disk entries and shares an unfinished speculative search with later playback. */
-    fun precache(query: TrackQuery, hasLocalLyrics: Boolean = false): Future<*>? {
+    fun precache(query: TrackQuery): Future<*>? {
         if (closed) return null
         val override = cache.getSelection(query)
         if (override?.local == true) return null
-        if (override?.candidate == null && hasLocalLyrics) return null
         if (cache.getLyrics(query)?.let { usableCache(it, override?.candidate) } == true) return null
         return startLoad(query, override?.takeIf { it.candidate != null }, background = true)
     }
@@ -340,7 +339,7 @@ class LyricsLoadCoordinator(
     private fun preparePlaybackRendering(cached: CachedLyrics, content: LyricsPlaybackContent): PlaybackRendering {
         val selected = cached.document.selectParts(content.parts, content.romanizationFirst)
         val playback = if (selected === cached.document) cached
-            else cached.copy(document = selected, encoded = SpwLyricsEncoder.encode(selected))
+            else cached.copy(document = selected, encoded = SpwLyricsEncoder.preencode(selected))
         return PlaybackRendering(cached, content, playback)
     }
 
@@ -421,7 +420,7 @@ class LyricsLoadCoordinator(
         if (!isCurrent(query)) return null
         val delay = delays?.get(query) ?: 0
         if (output != null) return output.render(query, document, delay, encoded)
-        return SpwLyricsEncoder.playbackSpl(document, delay, query.durationMs, encoded)
+        return SpwLyricsEncoder.playbackText(document, delay, query.durationMs, encoded)
     }
 
     private fun offer(query: TrackQuery, document: LyricsDocument) {

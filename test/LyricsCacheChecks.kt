@@ -117,7 +117,7 @@ internal object LyricsCacheChecks {
         check(native.lines.size == 2 && native.lines.last().background && native.lines.last().startMs == null)
         val line = LyricsDocument(LyricsSource.NETEASE, LyricsFormat.LRC, listOf(LyricLine(125, null, "行")))
         for (doc in listOf(fresh.document, line, rich, native)) {
-            val value = fresh.copy(document = doc, encoded = SpwLyricsEncoder.encode(doc),
+            val value = fresh.copy(document = doc, encoded = SpwLyricsEncoder.preencode(doc),
                 candidate = candidate.copy(source = doc.source), selectionKey = "selected")
             cache.putLyrics(track, value)
             val text = Files.readString(path)
