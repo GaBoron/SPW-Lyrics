@@ -16,14 +16,22 @@ import dev.gaboron.spwlyrics.integration.confirmedAbsent
 import dev.gaboron.spwlyrics.integration.stableLibrary
 import dev.gaboron.spwlyrics.storage.CachedLyrics
 import dev.gaboron.spwlyrics.storage.FileLyricsCache
+import dev.gaboron.spwlyrics.storage.InspectedCacheFile
+import dev.gaboron.spwlyrics.storage.LyricsCacheMaintenance
+import dev.gaboron.spwlyrics.storage.LyricsCacheRecord
 import dev.gaboron.spwlyrics.storage.ManualOverride
 import dev.gaboron.spwlyrics.storage.ReadableCacheLayout
+import dev.gaboron.spwlyrics.storage.cacheJson
+import java.io.IOException
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -83,6 +91,7 @@ internal object LyricsCacheChecks {
             roundTrips(disk, track)
             upgradesAndCollisions(disk, track)
             manualOverrideStoreAndMigration(root.resolve("override-store"), track)
+            maintenanceErrorIsolationAndReuse(root.resolve("maintenance-isolation"), track)
         } finally {
             Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
         }
@@ -360,5 +369,116 @@ internal object LyricsCacheChecks {
         check(Files.exists(old) && Files.notExists(layout.lyrics(track)))
         cache.maintain(emptyList(), { true }, { emptySet() }, limitBytes = 0)
         check(Files.notExists(old))
+    }
+
+    private fun maintenanceErrorIsolationAndReuse(root: Path, baseTrack: TrackQuery) {
+        val cache = FileLyricsCache(root)
+        val layout = ReadableCacheLayout(root)
+        val lockedReadTrack = baseTrack.copy(title = "LockedRead", path = "C:/music/locked-read.flac", trackId = "lr")
+        val lockedDeleteTrack = baseTrack.copy(title = "LockedDelete", path = "C:/music/locked-delete.flac", trackId = "ld")
+        val removableTrack = baseTrack.copy(title = "Removable", path = "C:/music/removable.flac", trackId = "rm")
+        val syncedTrack = baseTrack.copy(title = "Synced", path = "C:/music/synced.flac", trackId = "sy")
+        val needsOriginTrack = baseTrack.copy(title = "NeedsOrigin", path = "C:/music/needs-origin.flac", trackId = "no")
+
+        cache.putLyrics(lockedReadTrack, expired)
+        cache.putLyrics(lockedDeleteTrack, expired)
+        cache.putLyrics(removableTrack, expired)
+        cache.putLyrics(syncedTrack, fresh)
+        cache.putLyrics(needsOriginTrack, fresh)
+
+        val lockedReadPath = layout.lyrics(lockedReadTrack)
+        val lockedDeletePath = layout.lyrics(lockedDeleteTrack)
+        val removablePath = layout.lyrics(removableTrack)
+        val syncedPath = layout.lyrics(syncedTrack)
+        val needsOriginPath = layout.lyrics(needsOriginTrack)
+
+        // 1. Single-file IO errors on read or delete must not stop maintenance of healthy files.
+        val inspected = ConcurrentHashMap<Path, InspectedCacheFile>()
+        val now = Instant.now()
+        LyricsCacheMaintenance(
+            root = root,
+            now = now,
+            ttl = Duration.ofDays(30),
+            limitBytes = 128L * 1024 * 1024,
+            removed = { true },
+            inspected = inspected,
+            readRecord = { path ->
+                if (path == lockedReadPath) throw AccessDeniedException(path.toString())
+                LyricsCacheRecord.read(path)
+            },
+        ).run(mapOf(syncedTrack.key to syncedTrack, needsOriginTrack.key to needsOriginTrack)) { file, update ->
+            if (file.path == lockedDeletePath) throw IOException("simulated lock")
+            if (update != null) {
+                val tmp = Files.createTempFile(file.path.parent, file.path.fileName.toString(), ".tmp")
+                Files.writeString(tmp, cacheJson.encodeToString(update))
+                Files.move(tmp, file.path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } else {
+                Files.deleteIfExists(file.path)
+            }
+            true
+        }
+        check(Files.exists(lockedReadPath))
+        check(Files.exists(lockedDeletePath))
+        check(Files.notExists(removablePath))
+        check(Files.exists(syncedPath))
+        check(Files.exists(needsOriginPath))
+
+        // 2. Startup purge followed by library sync must reuse validated metadata without re-reading unchanged JSON.
+        val reuseRoot = root.resolveSibling("maintenance-reuse")
+        val reuseCache = FileLyricsCache(reuseRoot)
+        val reuseLayout = ReadableCacheLayout(reuseRoot)
+        val trackA = baseTrack.copy(title = "TrackA", path = "C:/music/a.flac", trackId = "ta")
+        val trackB = baseTrack.copy(title = "TrackB", path = "C:/music/b.flac", trackId = "tb")
+        reuseCache.putLyrics(trackA, fresh)
+        reuseCache.putLyrics(trackB, fresh)
+        val pathA = reuseLayout.lyrics(trackA)
+        val pathB = reuseLayout.lyrics(trackB)
+
+        val reuseInspected = ConcurrentHashMap<Path, InspectedCacheFile>()
+        val readPaths = mutableListOf<Path>()
+        fun runSweep(members: Map<String, TrackQuery>?) {
+            LyricsCacheMaintenance(
+                root = reuseRoot,
+                now = now,
+                ttl = Duration.ofDays(30),
+                limitBytes = 128L * 1024 * 1024,
+                removed = { false },
+                inspected = reuseInspected,
+                readRecord = { path ->
+                    readPaths.add(path)
+                    LyricsCacheRecord.read(path)
+                },
+            ).run(members) { file, update ->
+                if (update != null) {
+                    val tmp = Files.createTempFile(file.path.parent, file.path.fileName.toString(), ".tmp")
+                    Files.writeString(tmp, cacheJson.encodeToString(update))
+                    Files.move(tmp, file.path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } else {
+                    Files.deleteIfExists(file.path)
+                }
+                true
+            }
+        }
+
+        // Startup purge reads both files once.
+        runSweep(null)
+        check(readPaths.size == 2)
+
+        // Library sync updates origin for both tracks (initially inLibrary=false), reading only to rewrite origin.
+        readPaths.clear()
+        val members = mapOf(trackA.key to trackA, trackB.key to trackB)
+        runSweep(members)
+        check(readPaths.size == 2)
+
+        // Subsequent library sync (or startup purge -> sync when origins already match) reads zero files.
+        readPaths.clear()
+        runSweep(members)
+        check(readPaths.isEmpty())
+
+        // Modifying a file externally invalidates its stamp so only that file is re-read and purged.
+        Files.writeString(pathA, "{corrupted")
+        runSweep(members)
+        check(readPaths == listOf(pathA))
+        check(Files.notExists(pathA) && Files.exists(pathB))
     }
 }

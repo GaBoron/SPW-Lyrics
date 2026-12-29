@@ -413,8 +413,12 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             } },
             match = { query, stillCurrent ->
                 if (!closed && stillCurrent()) {
-                    coordinator?.useAutomatic(query)
-                    localApiService?.notifyStateChanged()
+                    runCatching { coordinator?.useAutomatic(query) }
+                        .onSuccess { if (it == true) localApiService?.notifyStateChanged() }
+                        .onFailure {
+                            PluginLog.taskFailure("恢复自动匹配失败", it)
+                            toastWarning(it.message ?: "恢复自动匹配失败。")
+                        }
                 }
             },
         ).also { it.start() }

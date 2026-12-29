@@ -91,27 +91,66 @@ internal class ManualOverrideStore(
         null
     }
 
-    fun put(query: TrackQuery, override: ManualOverride) {
-        synchronized(lock) {
-            syncLocked()
-            val next = LinkedHashMap(records)
-            next[query.key] = ManualOverrideEntry(ManualOverrideEntry.TrackIdentity.from(query), override)
-            if (writeLocked(next)) {
-                removeMatchingLegacyLocked(query)
-            }
-        }
+    fun put(query: TrackQuery, override: ManualOverride): Boolean = synchronized(lock) {
+        syncLocked()
+        val next = LinkedHashMap(records)
+        next[query.key] = ManualOverrideEntry(ManualOverrideEntry.TrackIdentity.from(query), override)
+        if (!writeLocked(next)) return false
+        removeMatchingLegacyLocked(query)
+        true
     }
 
-    fun remove(query: TrackQuery) {
-        synchronized(lock) {
-            syncLocked()
-            if (records.containsKey(query.key)) {
-                val next = LinkedHashMap(records)
-                next.remove(query.key)
-                if (!writeLocked(next)) return
-            }
-            removeMatchingLegacyLocked(query)
+    fun remove(query: TrackQuery): Boolean = synchronized(lock) {
+        syncLocked()
+        if (corrupted) {
+            PluginLog.warning("手动匹配记录文件损坏，已跳过清除以保留原文件")
+            return false
         }
+        if (records.containsKey(query.key)) {
+            val next = LinkedHashMap(records)
+            next.remove(query.key)
+            if (!writeLocked(next)) return false
+        }
+        removeMatchingLegacyLocked(query)
+    }
+
+    fun putAndClearSaved(query: TrackQuery, override: ManualOverride, savedQuery: TrackQuery): Boolean = synchronized(lock) {
+        syncLocked()
+        val next = LinkedHashMap(records)
+        next[query.key] = ManualOverrideEntry(ManualOverrideEntry.TrackIdentity.from(query), override)
+        val clearSaved = savedQuery.key != query.key && hasSavedLyricsLockLocked(savedQuery)
+        if (clearSaved) {
+            next[savedQuery.key] = ManualOverrideEntry(
+                ManualOverrideEntry.TrackIdentity.from(savedQuery),
+                ManualOverride(local = false),
+            )
+        }
+        if (!writeLocked(next)) return false
+        removeMatchingLegacyLocked(query)
+        if (clearSaved) removeMatchingLegacyLocked(savedQuery)
+        true
+    }
+
+    fun removeAndClearSaved(query: TrackQuery, savedQuery: TrackQuery): Boolean = synchronized(lock) {
+        syncLocked()
+        if (corrupted) {
+            PluginLog.warning("手动匹配记录文件损坏，已跳过清除以保留原文件")
+            return false
+        }
+        val next = LinkedHashMap(records)
+        var changed = next.remove(query.key) != null
+        val clearSaved = savedQuery.key != query.key && hasSavedLyricsLockLocked(savedQuery)
+        if (clearSaved) {
+            next[savedQuery.key] = ManualOverrideEntry(
+                ManualOverrideEntry.TrackIdentity.from(savedQuery),
+                ManualOverride(local = false),
+            )
+            changed = true
+        }
+        if (changed && !writeLocked(next)) return false
+        val removed = removeMatchingLegacyLocked(query)
+        if (clearSaved) removeMatchingLegacyLocked(savedQuery)
+        removed
     }
 
     /**
@@ -201,14 +240,28 @@ internal class ManualOverrideStore(
         return parsed
     }
 
-    private fun removeMatchingLegacyLocked(query: TrackQuery) {
-        if (!legacyDirectory.safeDirectory()) return
+    private fun hasSavedLyricsLockLocked(savedQuery: TrackQuery): Boolean {
+        val current = records[savedQuery.key]?.override ?: readLegacyOverrideLocked(savedQuery)
+        return current?.let { it.embedded || it.sidecarExtension != null } == true
+    }
+
+    private fun readLegacyOverrideLocked(query: TrackQuery): ManualOverride? {
+        if (!legacyDirectory.safeDirectory()) return null
+        val legacyPath = layout.legacyOverridePaths(query).firstOrNull { Files.isRegularFile(it, NOFOLLOW_LINKS) }
+            ?: return null
+        return readLegacyOverride(legacyPath)
+    }
+
+    private fun removeMatchingLegacyLocked(query: TrackQuery): Boolean {
+        if (!legacyDirectory.safeDirectory()) return true
+        var allRemoved = true
         for (path in layout.legacyOverridePaths(query)) {
             if (Files.isRegularFile(path, NOFOLLOW_LINKS)) {
-                runCatching { Files.deleteIfExists(path) }
+                if (runCatching { Files.deleteIfExists(path) }.isFailure) allRemoved = false
             }
         }
         tryRemoveEmptyLegacyDirectory()
+        return allRemoved
     }
 
     private fun collectKnownIdentities(knownTracks: Collection<TrackQuery>): Map<String, List<KnownIdentity>> {
@@ -255,82 +308,86 @@ internal class ManualOverrideStore(
 
         val lyricsDirectory = layout.lyricsDirectory
         if (lyricsDirectory.safeDirectory()) {
-            Files.newDirectoryStream(lyricsDirectory).use { entries ->
-                for (path in entries) {
-                    val match = lyricsName.matchEntire(path.fileName.toString()) ?: continue
-                    if (match.groups["temp"] != null) continue
-                    val record = runCatching { LyricsCacheRecord.read(path) }.getOrNull() ?: continue
-                    val origin = record.origin
-                    if (origin != null) {
-                        val query = TrackQuery(
-                            title = record.track.title,
-                            artists = record.track.artists,
-                            album = record.track.album,
-                            path = origin.path,
-                        )
-                        register(
-                            KnownIdentity(
-                                key = record.track.key,
-                                track = ManualOverrideEntry.TrackIdentity(
-                                    title = record.track.title,
-                                    artists = record.track.artists,
-                                    album = record.track.album,
-                                    path = origin.path,
-                                ),
-                                expectedFileNames = setOf(
-                                    layout.legacyLocalOverrideName(record.track.title, record.track.artists, record.track.key),
-                                ),
-                                isExternal = false,
-                            ),
-                        )
-                        if (origin.path.isNotBlank()) {
-                            val saved = TrackQuery("", emptyList(), "", path = origin.path)
+            runCatching {
+                Files.newDirectoryStream(lyricsDirectory).use { entries ->
+                    for (path in entries) {
+                        val match = lyricsName.matchEntire(path.fileName.toString()) ?: continue
+                        if (match.groups["temp"] != null) continue
+                        val record = runCatching { LyricsCacheRecord.read(path) }.getOrNull() ?: continue
+                        val origin = record.origin
+                        if (origin != null) {
+                            val query = TrackQuery(
+                                title = record.track.title,
+                                artists = record.track.artists,
+                                album = record.track.album,
+                                path = origin.path,
+                            )
                             register(
                                 KnownIdentity(
-                                    key = saved.key,
-                                    track = ManualOverrideEntry.TrackIdentity.from(saved),
-                                    expectedFileNames = layout.legacyOverrideNames(saved),
+                                    key = record.track.key,
+                                    track = ManualOverrideEntry.TrackIdentity(
+                                        title = record.track.title,
+                                        artists = record.track.artists,
+                                        album = record.track.album,
+                                        path = origin.path,
+                                    ),
+                                    expectedFileNames = setOf(
+                                        layout.legacyLocalOverrideName(record.track.title, record.track.artists, record.track.key),
+                                    ),
                                     isExternal = false,
                                 ),
                             )
-                        }
-                        if (query.key != record.track.key) {
+                            if (origin.path.isNotBlank()) {
+                                val saved = TrackQuery("", emptyList(), "", path = origin.path)
+                                register(
+                                    KnownIdentity(
+                                        key = saved.key,
+                                        track = ManualOverrideEntry.TrackIdentity.from(saved),
+                                        expectedFileNames = layout.legacyOverrideNames(saved),
+                                        isExternal = false,
+                                    ),
+                                )
+                            }
+                            if (query.key != record.track.key) {
+                                register(
+                                    KnownIdentity(
+                                        key = query.key,
+                                        track = ManualOverrideEntry.TrackIdentity.from(query),
+                                        expectedFileNames = layout.legacyOverrideNames(query),
+                                        isExternal = false,
+                                    ),
+                                )
+                            }
+                        } else {
                             register(
                                 KnownIdentity(
-                                    key = query.key,
-                                    track = ManualOverrideEntry.TrackIdentity.from(query),
-                                    expectedFileNames = layout.legacyOverrideNames(query),
-                                    isExternal = false,
+                                    key = record.track.key,
+                                    track = ManualOverrideEntry.TrackIdentity(
+                                        title = record.track.title,
+                                        artists = record.track.artists,
+                                        album = record.track.album,
+                                    ),
+                                    expectedFileNames = emptySet(),
+                                    isExternal = true,
                                 ),
                             )
                         }
-                    } else {
-                        register(
-                            KnownIdentity(
-                                key = record.track.key,
-                                track = ManualOverrideEntry.TrackIdentity(
-                                    title = record.track.title,
-                                    artists = record.track.artists,
-                                    album = record.track.album,
-                                ),
-                                expectedFileNames = emptySet(),
-                                isExternal = true,
-                            ),
-                        )
                     }
                 }
-            }
+            }.onFailure { PluginLog.taskFailure("扫描歌词缓存以迁移旧手动匹配失败", it) }
         }
 
         return byKey.values.groupBy { it.key.take(LEGACY_KEY_PREFIX_LENGTH) }
     }
 
     private fun listLegacyRegularFiles(): List<Path> = buildList {
-        Files.newDirectoryStream(legacyDirectory).use { entries ->
-            for (path in entries) {
-                if (Files.isRegularFile(path, NOFOLLOW_LINKS)) add(path)
+        runCatching {
+            Files.newDirectoryStream(legacyDirectory).use { entries ->
+                for (path in entries) {
+                    if (Files.isRegularFile(path, NOFOLLOW_LINKS)) add(path)
+                }
             }
-        }
+        }.onFailure { PluginLog.taskFailure("读取旧手动匹配目录失败", it) }
     }
 
     private fun readLegacyOverride(path: Path): ManualOverride? = runCatching {
@@ -371,6 +428,7 @@ internal class ManualOverrideStore(
         }.getOrNull()
         if (attrs == null || !attrs.isRegularFile || attrs.isOther) {
             corrupted = true
+            lastStamp = null
             loaded = true
             return
         }

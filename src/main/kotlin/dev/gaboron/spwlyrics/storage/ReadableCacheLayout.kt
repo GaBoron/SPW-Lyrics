@@ -1,6 +1,8 @@
 package dev.gaboron.spwlyrics.storage
 
+import dev.gaboron.spwlyrics.diagnostics.PluginLog
 import dev.gaboron.spwlyrics.domain.TrackQuery
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
@@ -28,19 +30,22 @@ internal class ReadableCacheLayout(private val root: Path) {
     fun cleanNonConforming(now: Instant) {
         val staleBefore = now.minus(TEMP_RETENTION)
         if (root.safeDirectory()) {
-            Files.newDirectoryStream(root).use { entries ->
-                for (entry in entries) {
-                    val name = entry.fileName.toString()
-                    if (isAllowedRootEntry(entry, name, staleBefore)) continue
-                    deleteSafely(entry)
+            runCatching {
+                Files.newDirectoryStream(root).use { entries ->
+                    for (entry in entries) {
+                        val name = entry.fileName.toString()
+                        if (isAllowedRootEntry(entry, name, staleBefore)) continue
+                        deleteSafely(entry)
+                    }
                 }
-            }
+            }.onFailure { PluginLog.taskFailure("扫描缓存根目录失败", it) }
             cleanIndexesDirectory(staleBefore)
         }
         if (root.fileName.toString() == "cache" && root.parent?.safeDirectory() == true) {
             val legacyAmll = root.parent.resolve("amll/amll-index.jsonl")
             if (legacyAmll.parent.safeDirectory() && Files.isRegularFile(legacyAmll, NOFOLLOW_LINKS)) {
-                Files.deleteIfExists(legacyAmll)
+                runCatching { Files.deleteIfExists(legacyAmll) }
+                    .onFailure { PluginLog.taskFailure("清理旧 AMLL 索引失败", it) }
             }
         }
     }
@@ -59,30 +64,34 @@ internal class ReadableCacheLayout(private val root: Path) {
 
     private fun cleanIndexesDirectory(staleBefore: Instant) {
         if (!indexesDirectory.safeDirectory()) return
-        Files.newDirectoryStream(indexesDirectory).use { entries ->
-            for (entry in entries) {
-                val attrs = readAttributesOrNull(entry) ?: continue
-                if (attrs.isSymbolicLink || attrs.isOther) continue
-                val name = entry.fileName.toString()
-                val allowedFiles = ALLOWED_INDEX_FILES[name]
-                if (!attrs.isDirectory || allowedFiles == null) {
-                    deleteSafely(entry)
-                    continue
-                }
-                Files.newDirectoryStream(entry).use { children ->
-                    for (child in children) {
-                        val childAttrs = readAttributesOrNull(child) ?: continue
-                        if (childAttrs.isSymbolicLink || childAttrs.isOther) continue
-                        val childName = child.fileName.toString()
-                        val keep = childAttrs.isRegularFile && (
-                            childName in allowedFiles ||
-                                (childName.endsWith(".tmp") && !childAttrs.lastModifiedTime().toInstant().isBefore(staleBefore))
-                            )
-                        if (!keep) deleteSafely(child)
+        runCatching {
+            Files.newDirectoryStream(indexesDirectory).use { entries ->
+                for (entry in entries) {
+                    val attrs = readAttributesOrNull(entry) ?: continue
+                    if (attrs.isSymbolicLink || attrs.isOther) continue
+                    val name = entry.fileName.toString()
+                    val allowedFiles = ALLOWED_INDEX_FILES[name]
+                    if (!attrs.isDirectory || allowedFiles == null) {
+                        deleteSafely(entry)
+                        continue
                     }
+                    runCatching {
+                        Files.newDirectoryStream(entry).use { children ->
+                            for (child in children) {
+                                val childAttrs = readAttributesOrNull(child) ?: continue
+                                if (childAttrs.isSymbolicLink || childAttrs.isOther) continue
+                                val childName = child.fileName.toString()
+                                val keep = childAttrs.isRegularFile && (
+                                    childName in allowedFiles ||
+                                        (childName.endsWith(".tmp") && !childAttrs.lastModifiedTime().toInstant().isBefore(staleBefore))
+                                    )
+                                if (!keep) deleteSafely(child)
+                            }
+                        }
+                    }.onFailure { PluginLog.taskFailure("跳过无法访问的索引缓存目录：$name", it) }
                 }
             }
-        }
+        }.onFailure { PluginLog.taskFailure("扫描索引缓存目录失败", it) }
     }
 
     private fun readAttributesOrNull(path: Path): BasicFileAttributes? = try {
@@ -96,6 +105,7 @@ internal class ReadableCacheLayout(private val root: Path) {
         if (attrs.isSymbolicLink || attrs.isOther) return
         if (attrs.isRegularFile) {
             runCatching { Files.deleteIfExists(path) }
+                .onFailure { PluginLog.taskFailure("跳过无法删除的缓存文件：${path.fileName}", it) }
             return
         }
         if (attrs.isDirectory) {
@@ -103,11 +113,13 @@ internal class ReadableCacheLayout(private val root: Path) {
                 Files.newDirectoryStream(path).use { children ->
                     for (child in children) deleteSafely(child)
                 }
-            }
+            }.onFailure { PluginLog.taskFailure("跳过无法访问的缓存目录：${path.fileName}", it) }
             try {
                 Files.deleteIfExists(path)
             } catch (_: DirectoryNotEmptyException) {
-                // Leave directory if a skipped symlink remains inside.
+                // Leave directory if a skipped symlink or locked file remains inside.
+            } catch (failure: IOException) {
+                PluginLog.taskFailure("跳过无法删除的缓存目录：${path.fileName}", failure)
             }
         }
     }

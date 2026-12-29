@@ -188,11 +188,20 @@ class LyricsLoadCoordinator(
         val rendering = preparePlaybackRendering(cached, content)
         synchronized(selectionLock) {
             if (closed || !isCurrent(query) || selectionRevision != expectedRevision) return false
+            check(
+                cache.applyManualOverride(
+                    query,
+                    ManualOverride(
+                        local = false,
+                        source = candidate.source,
+                        candidate = candidate,
+                        parts = content.parts,
+                        romanizationFirst = content.romanizationFirst,
+                    ),
+                ),
+            ) { MANUAL_OVERRIDE_SAVE_FAILURE }
             tasks.cancel(query.key)
             tasks.cancel(upgradeKey(query))
-            cache.putOverride(query, ManualOverride(local = false, source = candidate.source, candidate = candidate,
-                parts = content.parts, romanizationFirst = content.romanizationFirst))
-            cache.clearSavedLyrics(query)
             cache.putLyrics(query, cached)
             PluginLog.info("已应用手动选择 ${candidate.source} ${cached.document.quality}")
             playbackRendering = rendering
@@ -207,12 +216,11 @@ class LyricsLoadCoordinator(
         if (!isCurrent(query)) return false
         synchronized(selectionLock) {
             if (!isCurrent(query)) return false
+            check(cache.applyManualOverride(query, ManualOverride(local = true))) { MANUAL_OVERRIDE_SAVE_FAILURE }
             selectionRevision++
             tasks.cancel(query.key)
             tasks.cancel(upgradeKey(query))
-            cache.putOverride(query, ManualOverride(local = true))
             PluginLog.info("切回本地歌词")
-            cache.clearSavedLyrics(query)
             notifiedFailures.remove(query.key)
             output?.followHost(query)
             refreshOrNotify(query)
@@ -224,13 +232,12 @@ class LyricsLoadCoordinator(
         if (!isCurrent(query)) return false
         synchronized(selectionLock) {
             if (!isCurrent(query)) return false
+            check(cache.clearManualOverride(query)) { MANUAL_OVERRIDE_SAVE_FAILURE }
             selectionRevision++
             tasks.cancel(query.key)
             tasks.cancel(upgradeKey(query))
             qualityUpgradeAttempts.clear(query.key)
-            cache.removeOverride(query)
             PluginLog.info("恢复自动匹配")
-            cache.clearSavedLyrics(query)
             cache.removeLyrics(query)
             output?.withdraw(query)
             notifiedFailures.remove(query.key)
@@ -255,11 +262,14 @@ class LyricsLoadCoordinator(
 
     fun restoredLocalLyrics(query: TrackQuery) = updateSavedLyrics(query) { cache.clearSavedLyrics(query) }
 
-    private fun updateSavedLyrics(query: TrackQuery, select: () -> Unit) {
+    private fun updateSavedLyrics(query: TrackQuery, select: () -> Boolean) {
         synchronized(selectionLock) {
             if (closed) return
             // A path-only record survives a later library rescan that changes title/artist tags.
-            select()
+            if (!select()) {
+                PluginLog.warning("保存本地歌词锁定状态失败")
+                notify(MANUAL_OVERRIDE_SAVE_FAILURE)
+            }
             tasks.cancel(query.key)
             tasks.cancel(upgradeKey(query))
             current.get()?.takeIf { it.path == query.path }?.let { active ->
@@ -438,5 +448,6 @@ class LyricsLoadCoordinator(
     private companion object {
         const val INITIAL_RESOLUTION_SECONDS = 10L
         const val QUALITY_UPGRADE_RETRY_SECONDS = 60L
+        const val MANUAL_OVERRIDE_SAVE_FAILURE = "无法保存手动匹配记录，请检查缓存目录中的“手动匹配.json”是否损坏、写入权限或剩余磁盘空间。"
     }
 }

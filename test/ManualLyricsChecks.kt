@@ -33,10 +33,12 @@ import dev.gaboron.spwlyrics.provider.LyricsProvider
 import dev.gaboron.spwlyrics.provider.LrcRedClient
 import dev.gaboron.spwlyrics.provider.ProviderHttp
 import dev.gaboron.spwlyrics.storage.CachedLyrics
+import dev.gaboron.spwlyrics.storage.FileLyricsCache
 import dev.gaboron.spwlyrics.storage.LyricsCache
 import dev.gaboron.spwlyrics.storage.ManualOverride
 import dev.gaboron.spwlyrics.storage.LyricsDelaySettings
 import java.lang.management.ManagementFactory
+import java.nio.file.Files
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.management.ObjectName
@@ -77,6 +79,7 @@ internal object ManualLyricsChecks {
         externalPlaybackOutput()
         automaticContentChangesReuseFullCache()
         manualSelectionSurvivesRefetch()
+        manualOverridePersistenceFailureAbortsApply()
         lrcRedAttributionStaysOutsideLyrics()
         ManualPlaybackChecks.run()
     }
@@ -336,6 +339,45 @@ internal object ManualLyricsChecks {
         }
     }
 
+    private fun manualOverridePersistenceFailureAbortsApply() {
+        val root = Files.createTempDirectory("spw-override-failure-check")
+        try {
+            val storeFile = root.resolve("手动匹配.json")
+            Files.writeString(storeFile, "{corrupted")
+            val cache = FileLyricsCache(root)
+            val provider = object : LyricsProvider {
+                override val source = ManualLyricsChecks.source
+                override fun search(query: TrackQuery, keywords: String, limit: Int) = listOf(candidate)
+                override fun fetch(candidate: LyricsCandidate) = original
+            }
+            var reloads = 0
+            val countingRefresh = object : LyricsRefreshBridge {
+                override fun reloadCurrentLyrics(): Boolean {
+                    reloads++
+                    return true
+                }
+            }
+            LyricsLoadCoordinator(cache, LyricsResolver(listOf(provider)), countingRefresh).use { coordinator ->
+                coordinator.onLoad(query, LyricsLoadPhase.BEFORE_LOCAL, AutomaticReplacementPolicy.MANUAL_ONLY)
+                check(runCatching { coordinator.applyManual(query, candidate, LyricsPlaybackContent()) }.isFailure)
+                check(runCatching { coordinator.useLocal(query) }.isFailure)
+                check(runCatching { coordinator.useAutomatic(query) }.isFailure)
+                check(reloads == 0)
+                check(cache.getLyrics(query) == null)
+                check(Files.readString(storeFile) == "{corrupted")
+
+                // After the corrupted store is removed, manual operations succeed again.
+                Files.deleteIfExists(storeFile)
+                check(coordinator.applyManual(query, candidate, LyricsPlaybackContent()))
+                check(reloads == 1)
+                check(cache.getOverride(query)?.candidate == candidate)
+                check(cache.getLyrics(query)?.document == original)
+            }
+        } finally {
+            Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+    }
+
     private class MemoryCache : LyricsCache {
         private var lyrics: CachedLyrics? = null
         private val overrides = mutableMapOf<String, ManualOverride>()
@@ -344,7 +386,7 @@ internal object ManualLyricsChecks {
         override fun putLyrics(query: TrackQuery, lyrics: CachedLyrics) { this.lyrics = lyrics }
         override fun removeLyrics(query: TrackQuery) { lyrics = null }
         override fun getOverride(query: TrackQuery) = overrides[query.key]
-        override fun putOverride(query: TrackQuery, override: ManualOverride) { overrides[query.key] = override }
-        override fun removeOverride(query: TrackQuery) { overrides.remove(query.key) }
+        override fun putOverride(query: TrackQuery, override: ManualOverride): Boolean { overrides[query.key] = override; return true }
+        override fun removeOverride(query: TrackQuery): Boolean { overrides.remove(query.key); return true }
     }
 }

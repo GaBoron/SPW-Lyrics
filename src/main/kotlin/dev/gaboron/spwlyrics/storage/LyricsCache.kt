@@ -18,6 +18,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.LinkedHashMap
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.Serializable
 
 data class CachedLyrics(
@@ -56,23 +57,31 @@ interface LyricsCache {
     fun putLyrics(query: TrackQuery, lyrics: CachedLyrics)
     fun removeLyrics(query: TrackQuery)
     fun getOverride(query: TrackQuery): ManualOverride?
-    fun putOverride(query: TrackQuery, override: ManualOverride)
-    fun removeOverride(query: TrackQuery)
+    fun putOverride(query: TrackQuery, override: ManualOverride): Boolean
+    fun removeOverride(query: TrackQuery): Boolean
+
+    fun applyManualOverride(query: TrackQuery, override: ManualOverride): Boolean =
+        putOverride(query, override) && clearSavedLyrics(query)
+
+    fun clearManualOverride(query: TrackQuery): Boolean =
+        removeOverride(query) && clearSavedLyrics(query)
 
     fun getSelection(query: TrackQuery): ManualOverride? =
         getOverride(savedLyricsQuery(query))?.takeIf { it.local && (it.embedded || it.sidecarExtension != null) } ?: getOverride(query)
 
-    fun selectSavedLyrics(query: TrackQuery) = putOverride(savedLyricsQuery(query), ManualOverride(local = true, embedded = true))
+    fun selectSavedLyrics(query: TrackQuery): Boolean =
+        putOverride(savedLyricsQuery(query), ManualOverride(local = true, embedded = true))
 
-    fun selectSavedSidecar(query: TrackQuery, extension: String) {
+    fun selectSavedSidecar(query: TrackQuery, extension: String): Boolean {
         require(extension in setOf("ttml", "spl", "lrc"))
-        putOverride(savedLyricsQuery(query), ManualOverride(local = true, sidecarExtension = extension))
+        return putOverride(savedLyricsQuery(query), ManualOverride(local = true, sidecarExtension = extension))
     }
 
-    fun clearSavedLyrics(query: TrackQuery) {
+    fun clearSavedLyrics(query: TrackQuery): Boolean {
         val saved = savedLyricsQuery(query)
-        if (getOverride(saved)?.let { it.embedded || it.sidecarExtension != null } == true)
+        return if (getOverride(saved)?.let { it.embedded || it.sidecarExtension != null } == true)
             putOverride(saved, ManualOverride(local = false))
+        else true
     }
 }
 
@@ -90,6 +99,7 @@ class FileLyricsCache(
     private val memory = object : LinkedHashMap<String, CachedLyrics>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedLyrics>?): Boolean = size > 64
     }
+    private val inspected = ConcurrentHashMap<Path, InspectedCacheFile>()
     @Volatile private var libraryIds = emptyMap<String, String>()
     private companion object {
         val trackLocks = Array(32) { Any() }
@@ -131,6 +141,7 @@ class FileLyricsCache(
             }
             val path = layout.locate(query, writing = true).first
             write(path, cacheJson.encodeToString(record), atomicOnly = true)
+            inspected.remove(path)
             synchronized(memory) { memory[key] = lyrics }
         }
     }
@@ -140,15 +151,24 @@ class FileLyricsCache(
         synchronized(trackLock(key)) {
             synchronized(memory) { memory.remove(key) }
             val (path, record) = layout.locate(query)
-            if (record != null) Files.deleteIfExists(path)
+            if (record != null) {
+                Files.deleteIfExists(path)
+                inspected.remove(path)
+            }
         }
     }
 
     override fun getOverride(query: TrackQuery): ManualOverride? = overrideStore.get(query)
 
-    override fun putOverride(query: TrackQuery, override: ManualOverride) = overrideStore.put(query, override)
+    override fun putOverride(query: TrackQuery, override: ManualOverride): Boolean = overrideStore.put(query, override)
 
-    override fun removeOverride(query: TrackQuery) = overrideStore.remove(query)
+    override fun removeOverride(query: TrackQuery): Boolean = overrideStore.remove(query)
+
+    override fun applyManualOverride(query: TrackQuery, override: ManualOverride): Boolean =
+        overrideStore.putAndClearSaved(query, override, savedLyricsQuery(query))
+
+    override fun clearManualOverride(query: TrackQuery): Boolean =
+        overrideStore.removeAndClearSaved(query, savedLyricsQuery(query))
 
     private fun trackLock(key: String): Any = trackLocks[(key.take(LYRICS_PREFIX).hashCode() and Int.MAX_VALUE) % trackLocks.size]
 
@@ -177,7 +197,7 @@ class FileLyricsCache(
         protectedKeys: () -> Set<String>,
         limitBytes: Long,
     ) {
-        LyricsCacheMaintenance(root, clock.instant(), successTtl, limitBytes, removed).run(members) { file, update ->
+        LyricsCacheMaintenance(root, clock.instant(), successTtl, limitBytes, removed, inspected).run(members) { file, update ->
             if (protectedKeys().any { it.startsWith(file.prefix) }) return@run false
             val content = update?.let { cacheJson.encodeToString(it) }
             synchronized(trackLock(file.prefix)) {
