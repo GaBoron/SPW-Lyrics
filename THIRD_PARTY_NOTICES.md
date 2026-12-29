@@ -62,7 +62,7 @@ Jaudiotagger 以未经修改的独立 JAR 发行。可获取 [v3.0.1 源码和�
 | [LrcShare](https://api.lrcshare.com/docs/) | 歌词目录、搜索和下载。 |
 | [MusicBrainz](https://musicbrainz.org/doc/MusicBrainz_Database/License) 与 [Cover Art Archive](https://musicbrainz.org/doc/Cover_Art_Archive) | 曲目元数据及关联封面。 |
 
-来源使用方式和选择顺序见[使用说明](https://github.com/GaBoron/SPW-Lyrics/blob/main/docs/使用说明.md#自动加载)。
+来源使用方式和选择顺序见[使用说明](https://gaboron.github.io/SPW-Lyrics/settings.html#自动加载)。
 
 ## 自动打轴
 

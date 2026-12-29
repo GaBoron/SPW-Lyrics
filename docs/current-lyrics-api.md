@@ -1,7 +1,5 @@
 # 当前歌词与快捷操作 API
 
-[最小接入](#最小接入) · [快照与来源](#快照与来源) · [协议参考](#jmx-v1-契约) · [快捷操作](#快捷操作)
-
 面向需要读取当前歌词或打开歌词搜索的 SPW 插件。接口使用同 JVM 的 JMX 和 JDK 类型，不依赖 SPW Lyrics 的内部类或共享插件类加载器。音源插件发布播放状态请使用[外部播放 API](external-playback-api.md)。
 
 独立运行的桌面应用请用[本地歌词 API](local-lyrics-api.md)。这里的读取和搜索操作必须在 SPW 所在的 Java 进程里执行。
@@ -12,7 +10,7 @@
 
 ### 第一步 · 把读取工具放进插件项目
 
-将 [CurrentLyrics.java](../api/CurrentLyrics.java) 复制到调用插件的 `src/main/java/dev/gaboron/spw/api/`，需要 JDK 17。保留版权声明，并随插件附带本仓库的 [MIT 许可证](../LICENSE)。完整可编译示例见 [CurrentLyricsExample.java](../examples/current-lyrics-api/CurrentLyricsExample.java)。
+将 [CurrentLyrics.java](https://github.com/GaBoron/SPW-Lyrics/blob/main/api/CurrentLyrics.java) 复制到调用插件的 `src/main/java/dev/gaboron/spw/api/`，需要 JDK 17。保留版权声明，并随插件附带本仓库的 [MIT 许可证](./license.md)。完整可编译示例见 [CurrentLyricsExample.java](https://github.com/GaBoron/SPW-Lyrics/blob/main/examples/current-lyrics-api/CurrentLyricsExample.java)。
 
 如果项目主要用 Kotlin，也可以把 Java 文件放进同一模块的 Java 源码目录。保留文件里的 `package dev.gaboron.spw.api;`。编译器找不到 `CurrentLyrics` 时，先确认复制的是源码文件，并且当前模块会编译该目录。
 
@@ -46,7 +44,7 @@ class LyricsReader {
 | `ready` 且 `updating=true` | 保留可用正文，等版本变化再更新 |
 | 会话、曲目和快照版本都没变 | 可以跳过重复解析 |
 
-在[完整示例](../examples/current-lyrics-api/CurrentLyricsExample.java)中，先看 `poll()` 如何比较版本，再看 `clearLyrics()` 如何清空当前结果。
+在[完整示例](https://github.com/GaBoron/SPW-Lyrics/blob/main/examples/current-lyrics-api/CurrentLyricsExample.java)中，先看 `poll()` 如何比较版本，再看 `clearLyrics()` 如何清空当前结果。
 
 - `available()` 在 `empty` 时也可能为真。判断能否显示歌词时要检查 `status`。
 - 想分开显示原文、翻译和音译时，读取 `snapshot.lyrics().lines()` 中的 `text`、`translation`、`romanization`，不用根据行序猜测。

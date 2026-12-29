@@ -1,7 +1,5 @@
 # 外部播放 API
 
-[最小接入](#最小接入) · [接入控制](#接入控制) · [来源歌词](#来源歌词与匹配结果) · [协议参考](#jmx-v1-契约)
-
 面向开发 SPW 音源与播放器插件的作者。此接口把歌曲身份、播放进度和歌词交给 SPW Lyrics、AMLL into SPW、Dynamic Lyrics Island，支持网络音乐、电台及自定义播放器。
 
 只需读取 SPW Lyrics 当前选中的歌词或调用搜索／重新匹配时，使用[当前歌词 API](current-lyrics-api.md)。
@@ -14,7 +12,7 @@
 
 ## 最小接入
 
-将 [ExternalPlayback.java](../api/ExternalPlayback.java) 复制到音源插件的 `src/main/java/dev/gaboron/spw/api/`。该文件仅依赖 JDK 17，保留版权声明并随插件附带本仓库的 [MIT 许可证](../LICENSE)。完整可编译示例（含 `Controls`、`Extras`、异步 `publishLyrics`、心跳与交还）见 [ExternalPlaybackExample.java](../examples/external-playback-api/ExternalPlaybackExample.java)。
+将 [ExternalPlayback.java](https://github.com/GaBoron/SPW-Lyrics/blob/main/api/ExternalPlayback.java) 复制到音源插件的 `src/main/java/dev/gaboron/spw/api/`。该文件仅依赖 JDK 17，保留版权声明并随插件附带本仓库的 [MIT 许可证](./license.md)。完整可编译示例（含 `Controls`、`Extras`、异步 `publishLyrics`、心跳与交还）见 [ExternalPlaybackExample.java](https://github.com/GaBoron/SPW-Lyrics/blob/main/examples/external-playback-api/ExternalPlaybackExample.java)。
 
 ### 第一步 · 注册自己的音源
 
@@ -121,7 +119,7 @@ helper 每次注册生成新的会话 ID。URI 变化和 `active` 切换会递�
 
 ## 接入控制
 
-控制是可选能力。未提供回调或不支持的动作返回 `false`。`Controls` 在来源锁内执行，应立即完成校验或投递到已有命令队列。异步后端在实际执行前再次检查 `isCurrent(expected)`，避免排队期间切歌或交接后执行旧命令；完整实现见 [ExternalPlaybackExample.java](../examples/external-playback-api/ExternalPlaybackExample.java)。返回 `true` 表示接受请求，最终播放状态由后续 `publish` 确认。
+控制是可选能力。未提供回调或不支持的动作返回 `false`。`Controls` 在来源锁内执行，应立即完成校验或投递到已有命令队列。异步后端在实际执行前再次检查 `isCurrent(expected)`，避免排队期间切歌或交接后执行旧命令；完整实现见 [ExternalPlaybackExample.java](https://github.com/GaBoron/SPW-Lyrics/blob/main/examples/external-playback-api/ExternalPlaybackExample.java)。返回 `true` 表示接受请求，最终播放状态由后续 `publish` 确认。
 
 | 动作 | `value` |
 | --- | --- |

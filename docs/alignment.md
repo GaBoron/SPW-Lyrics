@@ -6,19 +6,19 @@
 
 ## 1. 确定哪些行可以改
 
-[GenerationInput](../src/main/kotlin/dev/gaboron/spwlyrics/integration/generationengine/GenerationInput.kt) 按声部分组，识别已有逐字时间、部分标注和不能改写的区间。署名、背景人声及已有逐字时间的行保持原样。同一声部的候选不能越过受保护的时间，不同声部允许重叠。原始标注本身冲突或超出音频范围时，插件报告错误，保留原数据。
+[GenerationInput](https://github.com/GaBoron/SPW-Lyrics/blob/main/src/main/kotlin/dev/gaboron/spwlyrics/integration/generationengine/GenerationInput.kt) 按声部分组，识别已有逐字时间、部分标注和不能改写的区间。署名、背景人声及已有逐字时间的行保持原样。同一声部的候选不能越过受保护的时间，不同声部允许重叠。原始标注本身冲突或超出音频范围时，插件报告错误，保留原数据。
 
 ## 2. 把歌声和歌词放到同一条时间轴上
 
 - **选择音频。** 开启分离时，HTDemucs 每次处理 7.8 秒立体声，同时接收波形与复数频谱。插件取人声轨，将逆变换后的频域结果与时域结果相加，混合为单声道。相邻片段重叠 1 秒，按互补权重交叉淡化。关闭分离时直接使用原曲的单声道音频。后续所有分析只使用选中的一路。
 - **保留采样位置。** HubertFA 使用 44.1 kHz 波形，441 个采样点对应 10 ms。邻近行可以共享一个 12 秒的推理窗口，较长的行会按需延长。每行只取完整落在其搜索范围内的帧。信号分析使用同一路音频的 16 kHz 副本，按原曲毫秒位置查询。
-- **读取两种证据。** [HubertSession](../src/main/kotlin/dev/gaboron/spwlyrics/integration/generationengine/HubertSession.kt) 对每帧的音素分数做对数归一化。对换音分数做 sigmoid 变换，再合并当前帧和前一帧的响应，最大取 1。较强响应提高换音得分，降低继续保持同一音素的得分。它不能单独决定字界。
+- **读取两种证据。** [HubertSession](https://github.com/GaBoron/SPW-Lyrics/blob/main/src/main/kotlin/dev/gaboron/spwlyrics/integration/generationengine/HubertSession.kt) 对每帧的音素分数做对数归一化。对换音分数做 sigmoid 变换，再合并当前帧和前一帧的响应，最大取 1。较强响应提高换音得分，降低继续保持同一音素的得分。它不能单独决定字界。
 
 ## 3. 同时搜索读音和时长
 
-[发音图](../src/main/kotlin/dev/gaboron/spwlyrics/application/generation/HubertAlignment.kt) 把每个显示单元映射成一个或多个音素序列。比如“银行”和“旅行”中的“行”会结合上下文调整读音代价，实际歌声仍能改变选择。标点和空白保留在显示文本中，不额外占用音素。中文、日语和英语使用模型词典。韩语先处理连音等音变，再用已有音素近似，准确性需要额外校对。英文词典缺词时，还会尝试缩写、口语词尾和由两个已知词组成的复合词。仍无法确定读音时，按原文分词估算时间。
+[发音图](https://github.com/GaBoron/SPW-Lyrics/blob/main/src/main/kotlin/dev/gaboron/spwlyrics/application/generation/HubertAlignment.kt) 把每个显示单元映射成一个或多个音素序列。比如“银行”和“旅行”中的“行”会结合上下文调整读音代价，实际歌声仍能改变选择。标点和空白保留在显示文本中，不额外占用音素。中文、日语和英语使用模型词典。韩语先处理连音等音变，再用已有音素近似，准确性需要额外校对。英文词典缺词时，还会尝试缩写、口语词尾和由两个已知词组成的复合词。仍无法确定读音时，按原文分词估算时间。
 
-[时长解码器](../src/main/kotlin/dev/gaboron/spwlyrics/application/generation/DurationDecoder.kt) 逐帧比较几种路径。
+[时长解码器](https://github.com/GaBoron/SPW-Lyrics/blob/main/src/main/kotlin/dev/gaboron/spwlyrics/application/generation/DurationDecoder.kt) 逐帧比较几种路径。
 
 | 路径 | 主要证据 |
 | --- | --- |
@@ -34,11 +34,11 @@
 1. 先从能量包络估计整体偏移，再用可靠候选拟合局部时间漂移。异常锚点的影响受到限制。
 2. 沿同声部候选路径前后计算相对权重，比较边界分布、路径分差、不同窗口与读音的一致性。这里的可靠性用于排序和分配计算预算，不能解读成正确率。
 3. 从可靠区域估计当前歌曲的速度和停顿。重复歌词还会比较音频特征，用受限动态时间规整（DTW）估计两个乐句之间的对应关系。相似段落和节拍只提供弱提示，副歌可以有不同的拖音和停顿。
-4. [全曲路径求解器](../src/main/kotlin/dev/gaboron/spwlyrics/application/generation/GenerationPath.kt) 分声部比较候选收益与相邻行衔接代价。声学求解阶段暂时跳过不可信的行，避免它们影响邻句。此阶段通过加权保序投影调整整句位置，可靠候选移动得更少。每句可移动范围最多为 40 ms，且不超过句长的四分之一。句内相对时长保持不变。
+4. [全曲路径求解器](https://github.com/GaBoron/SPW-Lyrics/blob/main/src/main/kotlin/dev/gaboron/spwlyrics/application/generation/GenerationPath.kt) 分声部比较候选收益与相邻行衔接代价。声学求解阶段暂时跳过不可信的行，避免它们影响邻句。此阶段通过加权保序投影调整整句位置，可靠候选移动得更少。每句可移动范围最多为 40 ms，且不超过句长的四分之一。句内相对时长保持不变。
 
 ## 5. 只重查有疑问的行
 
-[联合求解流程](../src/main/kotlin/dev/gaboron/spwlyrics/application/generation/JointAlignment.kt) 优先复查没有候选、与邻句冲突、边界分散或偏移明显的行。先复用缓存改变起点、时间范围与速度先验，改善不足才扩大窗口。原候选仍参与最终比较。
+[联合求解流程](https://github.com/GaBoron/SPW-Lyrics/blob/main/src/main/kotlin/dev/gaboron/spwlyrics/application/generation/JointAlignment.kt) 优先复查没有候选、与邻句冲突、边界分散或偏移明显的行。先复用缓存改变起点、时间范围与速度先验，改善不足才扩大窗口。原候选仍参与最终比较。
 
 | 预算 | 当前上限 |
 | --- | --- |
@@ -50,7 +50,7 @@
 
 ## 怎样补齐缺少声学匹配的行
 
-[逐行补齐](../src/main/kotlin/dev/gaboron/spwlyrics/application/generation/CompleteAlignment.kt) 在全曲校准和重试结束后执行。估算结果不参与前面的偏移、速度和置信度计算。
+[逐行补齐](https://github.com/GaBoron/SPW-Lyrics/blob/main/src/main/kotlin/dev/gaboron/spwlyrics/application/generation/CompleteAlignment.kt) 在全曲校准和重试结束后执行。估算结果不参与前面的偏移、速度和置信度计算。
 
 1. 用校准后的行时间确定目标区间，优先复用与它相交、符合声部边界的完整候选。
 2. 没有合适候选时，按读音或原文分词，依据发音长度分配时长。保留标点和空格。再在预期分界附近寻找起音、收音和频谱变化，最多调整 160 ms。
@@ -60,6 +60,6 @@
 
 ## 6. 写回前再次校验
 
-[草稿生成](../src/main/kotlin/dev/gaboron/spwlyrics/application/LyricsGeneration.kt) 核对行数、原文、声部和已有逐字时间。原文件是 TTML 时，在原 XML 上更新目标行，保留翻译、音译和扩展结构。若附属歌词的时间绑定发生冲突，恢复相关段落的原始起点，必要时将词时间缩放到段落内，再校验翻译归属和逐字时间。
+[草稿生成](https://github.com/GaBoron/SPW-Lyrics/blob/main/src/main/kotlin/dev/gaboron/spwlyrics/application/LyricsGeneration.kt) 核对行数、原文、声部和已有逐字时间。原文件是 TTML 时，在原 XML 上更新目标行，保留翻译、音译和扩展结构。若附属歌词的时间绑定发生冲突，恢复相关段落的原始起点，必要时将词时间缩放到段落内，再校验翻译归属和逐字时间。
 
-试听时建议优先检查连续短音、重复副歌、长音末尾和换气后的第一个字。如果整段都偏移，先核对音源版本和原始行时间。如果只有个别字不准，在打轴页手动调整后再写入。操作步骤见[使用说明](使用说明.md#自动打轴)。
+试听时建议优先检查连续短音、重复副歌、长音末尾和换气后的第一个字。如果整段都偏移，先核对音源版本和原始行时间。如果只有个别字不准，在打轴页手动调整后再写入。操作步骤见[使用说明](auto.md)。

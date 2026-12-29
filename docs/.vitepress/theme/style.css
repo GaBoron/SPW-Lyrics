@@ -1,0 +1,21 @@
+:root {
+  --vp-font-family-base: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --vp-c-brand-1: #305bb1;
+  --vp-c-brand-2: #315fac;
+  --vp-c-brand-3: #365fae;
+}
+.dark {
+  --vp-c-brand-1: #a9fae9;
+  --vp-c-brand-2: #94c7ff;
+}
+.vp-doc p, .vp-doc li { line-height: 1.95; }
+.vp-doc h2 { scroll-margin-top: 16px; }
+.VPHero .image-container:has(.demo) {
+  width: 100%;
+  display: flex;
+  height: auto;
+  transform: none;
+}
+@media (max-width: 959px) {
+  .VPHero .container:has(.demo) .image { order: 3; margin: 32px 0 0; }
+}

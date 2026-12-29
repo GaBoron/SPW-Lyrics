@@ -1,7 +1,5 @@
 # 本地歌词 API (Local Lyrics API v1)
 
-[快速上手](#快速上手) · [字段说明](#字段说明) · [时间同步](#客户端时间同步) · [错误码](#错误码)
-
 面向独立桌面歌词软件、动态壁纸等**跨进程**客户端的只读 HTTP/SSE 接口，无需引入专有 SDK 或依赖 SPW 插件类加载器。
 
 同 JVM 内的 SPW 插件请继续使用 [当前歌词 API（JMX）](current-lyrics-api.md)；外部音源插件发布播放状态请使用 [外部播放 API（JMX）](external-playback-api.md)。本接口开关**不影响**现有 JMX 协议。
@@ -81,7 +79,7 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
 
 ## 最小接入示例
 
-完整的零依赖客户端与 `curl` 快速验证见 [examples/README.md](../examples/README.md) 及 [examples/local-lyrics-api/client.py](../examples/local-lyrics-api/client.py)。
+完整的零依赖客户端与 `curl` 快速验证见 [运行示例](./examples.md) 及 [examples/local-lyrics-api/client.py](https://github.com/GaBoron/SPW-Lyrics/blob/main/examples/local-lyrics-api/client.py)。
 
 > [!NOTE]
 > 原生 `EventSource` 无法自定义 `Authorization` 请求头，请使用支持请求头的 HTTP 流客户端。
