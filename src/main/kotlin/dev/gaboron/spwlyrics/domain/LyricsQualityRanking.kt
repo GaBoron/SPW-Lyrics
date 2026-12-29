@@ -70,9 +70,9 @@ object LyricsQualityRanking {
     private const val MIN_COMPLETE_SPAN_RATIO = 0.30
     private const val HEALTHY_SPAN_RATIO = 0.55
     private const val MAX_HEALTHY_ANOMALY_RATE = 0.10
-    private const val MATCH_SCORE_TIE_EPSILON = 0.01
+    private const val WORD_BOUNDARY_TOLERANCE_MS = 500L
 
-    private val RUBY_ROLE_REGEX = Regex("""(?i)(?:^|[\s:])role\s*=\s*["']x-rt(?:-(?:before|after))?["']""")
+    private val RUBY_ROLE_REGEX = Regex("""(?i)(?:^|[\s:])role\s*=\s*["']x-rt(?:-(?:before|after))?["'][^>]*>\s*[^\s<]""")
 
     /**
      * Dispatch order for progressive search under limited concurrency.
@@ -101,7 +101,7 @@ object LyricsQualityRanking {
     fun profile(document: LyricsDocument, trackDurationMs: Long? = null): LyricsQualityProfile {
         val primary = document.lines.filter { !it.background && !it.sourceCredit && it.text.isNotBlank() }
         val hasRealLyrics = primary.isNotEmpty() && !document.isInstrumental
-        val quality = document.quality
+        val parsedQuality = document.quality
         val lineCount = primary.size
         val charCount = primary.sumOf { line -> line.text.count { !it.isWhitespace() } }
         val timedPrimary = primary.filter { it.startMs != null }
@@ -143,7 +143,7 @@ object LyricsQualityRanking {
                 } else if (start != null && end < start) {
                     anomalyCount++
                     hasSevereAnomaly = true
-                } else if (start != null && end >= start) {
+                } else if (start != null && end > start) {
                     validEndLines++
                 }
                 if (validDuration != null && end > validDuration + DURATION_OVERRUN_TOLERANCE_MS) {
@@ -156,7 +156,11 @@ object LyricsQualityRanking {
                 val negativeWord = line.words.any { it.startMs < 0L || it.endMs < 0L }
                 val overrunWord = validDuration != null &&
                     line.words.any { it.endMs > validDuration + DURATION_OVERRUN_TOLERANCE_MS }
-                if (!wordsValid || negativeWord || overrunWord) {
+                val outsideLine = line.words.any {
+                    (start != null && it.startMs < start - WORD_BOUNDARY_TOLERANCE_MS) ||
+                        (end != null && it.endMs > end + WORD_BOUNDARY_TOLERANCE_MS)
+                }
+                if (!wordsValid || negativeWord || overrunWord || outsideLine) {
                     anomalyCount++
                     if (negativeWord || overrunWord) hasSevereAnomaly = true
                 }
@@ -164,19 +168,25 @@ object LyricsQualityRanking {
                     totalWords++
                     if (word.endMs > word.startMs) positiveDurationWords++
                 }
-                if (wordsValid && !negativeWord && !overrunWord && coversLineText(line)) {
+                if (start != null && wordsValid && !negativeWord && !overrunWord && !outsideLine &&
+                    coversLineText(line)
+                ) {
                     validKaraokeLines++
                 }
             }
         }
 
-        val degenerateKaraoke = quality == LyricsQuality.KARAOKE_SYNCED &&
+        val degenerateKaraoke = parsedQuality == LyricsQuality.KARAOKE_SYNCED &&
             totalWords >= 4 && positiveDurationWords * 2 < totalWords
         if (degenerateKaraoke) {
             anomalyCount++
             hasSevereAnomaly = true
         }
 
+        // A single span wrapping an entire sentence supplies only line-level timing.
+        val quality = if (parsedQuality == LyricsQuality.KARAOKE_SYNCED &&
+            validKaraokeLines * 5 < lineCount * 4
+        ) LyricsQuality.LINE_SYNCED else parsedQuality
         val timingCoverage = when {
             lineCount == 0 || quality == LyricsQuality.PLAIN -> 0.0
             quality == LyricsQuality.KARAOKE_SYNCED -> validKaraokeLines.toDouble() / lineCount
@@ -197,7 +207,9 @@ object LyricsQualityRanking {
         }
 
         val anomalyRate = if (lineCount == 0) 0.0 else anomalyCount.toDouble() / lineCount
-        val timelineHealthy = !hasSevereAnomaly && anomalyRate <= MAX_HEALTHY_ANOMALY_RATE
+        val collapsed = timedPrimary.size >= 4 && timedPrimary.distinctBy { it.startMs }.size == 1
+        val timelineHealthy = !hasSevereAnomaly && !collapsed && anomalyRate <= MAX_HEALTHY_ANOMALY_RATE &&
+            (quality == LyricsQuality.PLAIN || validLineTimedLines * 5 >= lineCount * 4)
         val bodyComplete = if (validDuration != null && validDuration >= MIN_COMPLETE_DURATION_MS) {
             lineCount >= MIN_COMPLETE_LINES && charCount >= MIN_COMPLETE_CHARS &&
                 (spanRatio == null || spanRatio >= MIN_COMPLETE_SPAN_RATIO)
@@ -206,17 +218,23 @@ object LyricsQualityRanking {
         }
         val spanHealthy = spanRatio == null || spanRatio >= HEALTHY_SPAN_RATIO
 
-        val hasBackgroundVocals = document.lines.any { it.background && !it.sourceCredit && it.text.isNotBlank() }
-        val hasDuet = primary.mapNotNull { it.agent?.trim()?.takeIf(String::isNotEmpty) }.distinct().size >= 2
-        val hasRuby = document.rawTtml?.let(RUBY_ROLE_REGEX::containsMatchIn) == true
-        val structuralRichness =
-            (if (hasBackgroundVocals) 1 else 0) +
-                (if (hasDuet) 1 else 0) +
-                (if (hasRuby) 1 else 0)
+        // Ignore isolated markup on long documents and empty or copied secondary rows.
+        val voiceThreshold = maxOf(1, (lineCount + 9) / 10)
+        val hasBackgroundVocals = document.lines.count {
+            it.background && !it.sourceCredit && it.text.isNotBlank() && it.startMs != null
+        } >= voiceThreshold
+        val hasDuet = primary.mapNotNull { it.agent?.trim()?.takeIf(String::isNotEmpty) }
+            .groupingBy { it }.eachCount().values.count { it >= voiceThreshold } >= 2
+        val hasRuby = (document.rawTtml?.let { RUBY_ROLE_REGEX.findAll(it).take(voiceThreshold).count() } ?: 0) >= voiceThreshold
+        val structuralRichness = listOf(hasBackgroundVocals, hasDuet, hasRuby).count { it }
 
-        val secondaryThreshold = if (lineCount == 0) 1 else minOf(lineCount, maxOf(1, (lineCount + 3) / 4))
-        val translationCount = primary.count { !it.translation.isNullOrBlank() }
-        val romanizationCount = primary.count { !it.romanization.isNullOrBlank() }
+        val secondaryThreshold = maxOf(1, (lineCount + 1) / 2)
+        fun meaningful(row: String?, original: String) =
+            row != null && row.any(Char::isLetterOrDigit) && !row.trim().equals(original.trim(), true)
+        val translationCount = primary.count { meaningful(it.translation, it.text) }
+        val romanizationCount = primary.count {
+            meaningful(it.romanization, it.text) && !it.romanization?.trim().equals(it.translation?.trim(), true)
+        }
         val hasTranslation = translationCount >= secondaryThreshold
         val hasRomanization = romanizationCount >= secondaryThreshold
         val secondaryRichness = (if (hasTranslation) 1 else 0) + (if (hasRomanization) 1 else 0)
@@ -267,32 +285,34 @@ object LyricsQualityRanking {
         // Gate out severely broken timelines and clearly truncated bodies before comparing granularity.
         compareValues(right.timelineHealthy, left.timelineHealthy).takeIf { it != 0 }?.let { return it }
         compareValues(right.bodyComplete, left.bodyComplete).takeIf { it != 0 }?.let { return it }
+        compareValues(right.spanHealthy, left.spanHealthy).takeIf { it != 0 }?.let { return it }
+        compareValues(left.anomalyBucket, right.anomalyBucket).takeIf { it != 0 }?.let { return it }
         compareValues(right.quality.rank, left.quality.rank).takeIf { it != 0 }?.let { return it }
         compareValues(right.timingCoverageBucket, left.timingCoverageBucket).takeIf { it != 0 }?.let { return it }
         compareValues(right.endTimingCoverageBucket, left.endTimingCoverageBucket).takeIf { it != 0 }?.let { return it }
-        compareValues(left.anomalyBucket, right.anomalyBucket).takeIf { it != 0 }?.let { return it }
-        compareValues(right.spanHealthy, left.spanHealthy).takeIf { it != 0 }?.let { return it }
-        compareValues(right.structuralRichness, left.structuralRichness).takeIf { it != 0 }?.let { return it }
+        compareValues(right.hasTranslation, left.hasTranslation).takeIf { it != 0 }?.let { return it }
         compareValues(right.secondaryRichness, left.secondaryRichness).takeIf { it != 0 }?.let { return it }
-        return compareValues(right.secondaryCoverageBucket, left.secondaryCoverageBucket)
+        compareValues(right.secondaryCoverageBucket, left.secondaryCoverageBucket).takeIf { it != 0 }?.let { return it }
+        return compareValues(right.structuralRichness, left.structuralRichness)
     }
 
     /** Returns negative if [left] ranks ahead of [right]. */
     fun compare(left: RankedLyric, right: RankedLyric): Int {
         compareQuality(left.profile, right.profile).takeIf { it != 0 }?.let { return it }
         compareValues(right.sameRecording, left.sameRecording).takeIf { it != 0 }?.let { return it }
-        val scoreDiff = right.matchScore - left.matchScore
-        if (kotlin.math.abs(scoreDiff) >= MATCH_SCORE_TIE_EPSILON) {
-            return if (scoreDiff > 0) 1 else -1
-        }
+        // Bucket near-exact metadata together so reissue details do not override source preference.
+        compareValues(right.matchScore.coerceAtMost(0.95), left.matchScore.coerceAtMost(0.95))
+            .takeIf { it != 0 }?.let { return it }
         return compareValues(left.source.priority, right.source.priority)
     }
 
     private fun coversLineText(line: LyricLine): Boolean {
-        val lineChars = line.text.count { !it.isWhitespace() }
-        if (lineChars == 0) return true
-        val wordChars = line.words.sumOf { word -> word.text.count { !it.isWhitespace() } }
-        return wordChars * 10 >= lineChars * 8
+        val text = line.text.filter(Char::isLetterOrDigit)
+        val words = line.words.filter { it.endMs > it.startMs && it.text.any(Char::isLetterOrDigit) }
+        if (text.isEmpty() || words.isEmpty()) return false
+        if (text.length > 1 && words.first().startMs == words.last().startMs) return false
+        val sung = words.joinToString("") { it.text }.filter(Char::isLetterOrDigit)
+        return sung.length * 10 >= text.length * 8 && text.contains(sung, ignoreCase = true)
     }
 
     private fun scriptNeeds(lines: List<LyricLine>): Pair<Boolean, Boolean> {

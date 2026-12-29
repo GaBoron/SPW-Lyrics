@@ -46,78 +46,65 @@ internal class ProviderTaskPool(
         return completed.sortedBy(IndexedValue<T>::index)
     }
 
-    /**
-     * Publishes usable results progressively while dispatching queued tasks only after [stopWhen]
-     * decides more work is still needed, so a worker thread can never start a low-priority task
-     * before the caller processes an early-stop result.
-     */
-    fun <T> collectProgressively(
-        tasks: List<() -> T?>,
+    /** Interim values and completion share a queue, so only the caller invokes playback callbacks. */
+    fun <T : Any> collectProgressively(
+        tasks: List<((T) -> Unit) -> Unit>,
         snapshotDeadlineNanos: Long,
-        completionDeadlineNanos: Long = Long.MAX_VALUE,
-        snapshotWhen: (completed: List<IndexedValue<T>>, pendingIndices: Set<Int>) -> Boolean = { _, _ -> false },
-        stopWhen: (completed: List<IndexedValue<T>>, pendingIndices: Set<Int>) -> Boolean = { _, _ -> false },
-        onProgress: (completed: List<IndexedValue<T>>, pendingIndices: Set<Int>) -> Unit = { _, _ -> },
+        completionDeadlineNanos: Long,
+        stopWhen: (completed: List<IndexedValue<T>>, pendingIndices: Set<Int>) -> Boolean,
+        onProgress: (completed: List<IndexedValue<T>>, pendingIndices: Set<Int>) -> Unit,
         onSnapshot: (List<IndexedValue<T>>) -> Unit,
     ): List<IndexedValue<T>> {
-        if (tasks.isEmpty()) {
-            onSnapshot(emptyList())
-            return emptyList()
-        }
-        val completion = LinkedBlockingQueue<FutureTask<TaskOutcome<T>>>()
-        val futures = mutableListOf<FutureTask<TaskOutcome<T>>>()
+        val events = LinkedBlockingQueue<TaskOutcome<T>>()
+        val futures = mutableListOf<FutureTask<Unit>>()
         val completed = mutableListOf<IndexedValue<T>>()
         val pending = tasks.indices.toMutableSet()
-        var nextToSubmit = 0
-        var snapshotPublished = false
-
-        fun fillSlots() {
-            val active = futures.count { !it.isDone }
-            val available = (parallelism - active).coerceAtLeast(0)
-            repeat(available) {
-                if (nextToSubmit >= tasks.size) return
-                val index = nextToSubmit++
-                futures += submitOne(index, tasks[index], completion)
-            }
-        }
-
+        var next = 0
+        var active = 0
+        var firstSnapshot = false
         try {
-            fillSlots()
             while (pending.isNotEmpty()) {
-                val remaining = remainingNanos(snapshotDeadlineNanos)
-                if (remaining <= 0L) break
-                val future = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: break
-                val outcome = future.get()
-                pending -= outcome.index
-                outcome.value?.let { completed += IndexedValue(outcome.index, it) }
-                onProgress(completed.sortedBy(IndexedValue<T>::index), pending.toSet())
-                if (outcome.value != null && snapshotWhen(completed, pending)) {
-                    onSnapshot(completed.sortedBy(IndexedValue<T>::index))
-                    snapshotPublished = true
+                while (active < parallelism && next < tasks.size) {
+                    val index = next++
+                    val task = FutureTask({
+                        try {
+                            tasks[index] { value -> events.add(TaskOutcome(index, value)) }
+                        } finally {
+                            events.add(TaskOutcome(index, null))
+                        }
+                    }, Unit)
+                    futures += task
+                    executor.execute(task)
+                    active++
                 }
-                if (stopWhen(completed, pending)) break
-                fillSlots()
-            }
-            if (!snapshotPublished) onSnapshot(completed.sortedBy(IndexedValue<T>::index))
-            while (pending.isNotEmpty() && !stopWhen(completed, pending)) {
-                fillSlots()
-                val remaining = remainingNanos(completionDeadlineNanos)
-                if (remaining <= 0L) break
-                val future = if (completionDeadlineNanos == Long.MAX_VALUE) {
-                    completion.take()
+                val deadline = if (firstSnapshot) completionDeadlineNanos
+                    else minOf(snapshotDeadlineNanos, completionDeadlineNanos)
+                val event = events.poll(remainingNanos(deadline).coerceAtLeast(0L), TimeUnit.NANOSECONDS)
+                if (event == null) {
+                    if (firstSnapshot || remainingNanos(completionDeadlineNanos) <= 0) break
+                    firstSnapshot = true
+                    onSnapshot(emptyList())
+                    continue
+                }
+                if (event.value == null) {
+                    pending -= event.index
+                    active--
                 } else {
-                    completion.poll(remaining, TimeUnit.NANOSECONDS) ?: break
+                    completed += IndexedValue(event.index, event.value)
+                    firstSnapshot = true
+                    onSnapshot(completed.toList())
                 }
-                val outcome = future.get()
-                pending -= outcome.index
-                outcome.value?.let { completed += IndexedValue(outcome.index, it) }
-                onProgress(completed.sortedBy(IndexedValue<T>::index), pending.toSet())
-                if (outcome.value != null) onSnapshot(completed.sortedBy(IndexedValue<T>::index))
+                onProgress(completed.toList(), pending.toSet())
+                // A provider with further alternatives must finish before it can trigger early stop.
+                if (event.value == null && stopWhen(completed, pending)) break
             }
         } finally {
-            futures.filterNot { it.isDone }.forEach { it.cancel(true) }
+            futures.filterNot { it.isDone }.forEach {
+                it.cancel(true)
+                executor.remove(it)
+            }
         }
-        return completed.sortedBy(IndexedValue<T>::index)
+        return completed.sortedBy { it.index }
     }
 
     override fun close() {

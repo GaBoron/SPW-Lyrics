@@ -10,51 +10,51 @@ import dev.gaboron.spwlyrics.domain.TrackQuery
 internal class AmllSearchIndex(records: List<AmllRecord>) {
     val isEmpty: Boolean get() = entries.isEmpty()
     private val entries = records.map { record ->
-        Entry(record, record.titles.map(::searchText),
-            (record.titles + record.artists + record.albums).flatMap {
-                val text = searchText(it)
-                listOf(text, text.replace(" ", ""))
-            }.distinct())
+        Entry(
+            record,
+            record.titles.flatMap(TextNormalizer::titleForms).toSet(),
+            record.artists.map(TextNormalizer::compact).toSet(),
+            (record.titles + record.artists + record.albums).map { searchText(it).replace(" ", "") },
+        )
     }
 
     fun search(query: TrackQuery, keywords: String, limit: Int, manual: Boolean): List<LyricsCandidate> {
         if (limit <= 0) return emptyList()
-        if (!manual) {
-            val exact = entries.filter { entry ->
-                query.externalIds.any { (platform, id) ->
-                    id.isNotBlank() && entry.record.ids.entries.any { (key, values) ->
-                        key.equals(platform, ignoreCase = true) && id in values
-                    }
-                }
-            }
-            if (exact.isNotEmpty()) return exact.distinctBy { it.record.identity }.take(limit)
-                .map { it.record.candidate(query.title, query.album, query.externalIds) }
-        }
         val text = searchText(keywords)
         val compact = text.replace(" ", "")
         val tokens = text.split(' ').filter(String::isNotBlank).distinct()
-        if (tokens.isEmpty()) return emptyList()
-        return entries.asSequence()
-            .filter { entry -> tokens.all { token -> entry.fields.any { token in it } } }
-            .sortedWith(
-                compareByDescending<Entry> { entry ->
-                    when {
-                        entry.titles.any { it.replace(" ", "") == compact } -> 3
-                        entry.titles.any { text in it || compact in it.replace(" ", "") } -> 2
-                        else -> 1
-                    }
-                }.thenByDescending { entry ->
-                    (entry.record.titles.maxOfOrNull { TextNormalizer.similarity(query.title, it) } ?: 0.0) * 0.7 +
-                        TextNormalizer.similarity(query.artists.joinToString(" "), entry.record.artists.joinToString(" ")) * 0.3
-                },
-            )
-            .distinctBy { it.record.identity }
+        if (manual && tokens.isEmpty()) return emptyList()
+        val titles = if (manual) setOf(compact) else TextNormalizer.titleForms(query.title)
+        val artists = query.artists.ifEmpty { query.albumArtists }.map(TextNormalizer::compact).filter(String::isNotEmpty)
+        val ids = if (manual) emptyMap() else query.externalIds.filterValues(String::isNotBlank)
+        val lookup = ids.mapKeys { canonicalPlatform(it.key) }
+        // Score once per row. Expensive fuzzy comparisons only run on the shortlist.
+        return entries.asSequence().mapNotNull { entry ->
+            val idMatch = lookup.isNotEmpty() && entry.record.ids.any { (platform, values) ->
+                lookup[canonicalPlatform(platform)]?.let { it in values } == true
+            }
+            val exact = titles.any { it in entry.titles }
+            val partial = titles.any { title -> entry.titles.any { title in it } }
+            val hits = tokens.count { token -> entry.fields.any { token in it } }
+            val credit = !manual && artists.any { it in entry.artists }
+            if (!idMatch && !exact && !partial && !credit && hits == 0) return@mapNotNull null
+            val score = (if (idMatch) 100 else 0) +
+                (if (exact) 40 else if (partial) 18 else 0) +
+                (if (credit) 25 else 0) + 15 * hits / tokens.size.coerceAtLeast(1)
+            entry.record to score
+        }.sortedByDescending { it.second }
+            .distinctBy { it.first.identity }
             .take(limit)
-            .map { it.record.candidate(if (manual) keywords else query.title, query.album) }
+            .map { (record, _) -> record.candidate(if (manual) keywords else query.title, query.album, ids) }
             .toList()
     }
 
-    private data class Entry(val record: AmllRecord, val titles: List<String>, val fields: List<String>)
+    private data class Entry(
+        val record: AmllRecord,
+        val titles: Set<String>,
+        val artists: Set<String>,
+        val fields: List<String>,
+    )
 
     private companion object {
         val BRACKETS = Regex("[\\[\\]【】()（）]")
@@ -77,14 +77,21 @@ internal data class AmllRecord(
     fun candidate(titleQuery: String, albumQuery: String, requestedIds: Map<String, String> = emptyMap()) = LyricsCandidate(
         source = LyricsSource.AMLL,
         remoteId = id,
-        title = titles.maxByOrNull { TextNormalizer.similarity(titleQuery, it) }.orEmpty(),
+        title = titles.maxByOrNull { TextNormalizer.titleSimilarity(titleQuery, it) }.orEmpty(),
         artists = artists,
         album = albums.maxByOrNull { TextNormalizer.similarity(albumQuery, it) }.orEmpty(),
         qualityHint = LyricsQuality.KARAOKE_SYNCED,
-        externalIds = ids.mapValues { (platform, values) ->
-            requestedIds.entries.firstOrNull { it.key.equals(platform, true) && it.value in values }?.value
-                ?: values.firstOrNull().orEmpty()
+        externalIds = ids.entries.associate { (platform, values) ->
+            val requested = requestedIds.entries.firstOrNull { canonicalPlatform(it.key) == canonicalPlatform(platform) && it.value in values }
+            (requested?.key ?: platform) to (requested?.value ?: values.firstOrNull().orEmpty())
         },
+        metadata = mapOf("titleAliases" to titles),
         context = mapOf("url" to lyricUrl),
     )
+}
+
+private fun canonicalPlatform(key: String) = when (val normalized = key.lowercase()) {
+    "neteaseid", "neteasemusicid" -> "ncmmusicid"
+    "ammusicid" -> "applemusicid"
+    else -> normalized
 }

@@ -27,6 +27,11 @@ interface LyricsProvider {
     fun metadata(candidate: LyricsCandidate): LyricsCandidate = candidate
 }
 
+/** Local indexes can yield a cached shortlist and then a refreshed one for the same search. */
+internal interface IndexedLyricsProvider : LyricsProvider {
+    fun automaticBatches(query: TrackQuery, deadlineNanos: Long, onlyUnchecked: Boolean): Sequence<List<LyricsCandidate>>
+}
+
 class LocalLyricsProvider : LyricsProvider {
     override val source: LyricsSource = LyricsSource.LOCAL
     override fun search(query: TrackQuery, keywords: String, limit: Int): List<LyricsCandidate> = emptyList()

@@ -17,6 +17,7 @@ import dev.gaboron.spwlyrics.domain.LyricsQualityRanking
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.MatchEngine
 import dev.gaboron.spwlyrics.domain.RankedLyric
+import dev.gaboron.spwlyrics.domain.RecordingConfidence
 import dev.gaboron.spwlyrics.domain.TextNormalizer
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.integration.PluginSettings
@@ -107,6 +108,17 @@ internal object LyricsRankingChecks {
             durationMs = 180_000L,
         )
         check(MatchEngine.decide(borderlineQuery, listOf(borderlineAmll)).winner == null)
+
+        check(MatchEngine.score(query, base.copy(title = "Moon")).confidence == RecordingConfidence.POSSIBLE)
+        check(MatchEngine.score(query, base.copy(artists = listOf("Bob"))).confidence == RecordingConfidence.CONFLICT)
+        val reissue = base.copy(remoteId = "new", album = "Singles", durationMs = null)
+        val releases = MatchEngine.decide(query, listOf(base, reissue))
+        check(!releases.ambiguous && MatchEngine.alternatives(releases).size == 2)
+        check(!accepts(reissue.copy(title = "Nightfall (混音版)")))
+        check(!accepts(reissue.copy(album = "Live in Tokyo")))
+        check(!accepts(reissue.copy(title = "Nightfall (Cover)")))
+        check(!MatchEngine.score(query.copy(title = "Nightfall (A Remix)"),
+            reissue.copy(title = "Nightfall (B Remix)")).passesAutomaticGate)
 
         // Rejected same-recording candidates (version or duration conflict) must never block valid ones.
         val badSameRecordingLive = localizedIsrc.copy(remoteId = "bad-live", title = "Nightfall (Live)")
@@ -327,6 +339,19 @@ internal object LyricsRankingChecks {
         )
         check(!LyricsQualityRanking.profile(strayTranslation, duration).hasTranslation)
 
+        val copied = healthy.copy(lines = healthy.lines.map { it.copy(translation = it.text) })
+        check(!rank(copied).profile.hasTranslation)
+        val sparse = richStruct.copy(lines = richStruct.lines.mapIndexed { i, line ->
+            if (i < 4) line.copy(startMs = null, endMs = null, words = emptyList()) else line
+        })
+        check(LyricsQualityRanking.compare(rank(lineDoc(LyricsSource.QQ)), rank(sparse)) < 0)
+        val wrapped = healthy.copy(lines = healthy.lines.map {
+            it.copy(words = listOf(LyricWord(it.startMs!!, it.endMs!!, it.text)))
+        })
+        check(rank(wrapped).profile.quality == LyricsQuality.LINE_SYNCED)
+        check(LyricsQualityRanking.compare(rank(withSecondary), rank(richStruct)) < 0)
+        check(!LyricsSelectionPolicy.canReplace(rank(healthy).profile, rank(healthy.copy(source = LyricsSource.AMLL)).profile))
+
         // Equal quality breaks ties by exact recording ID, then match score, then internal source priority.
         val qqExact = rank(karaokeDoc(LyricsSource.QQ), matchScore = 0.88, sameRecording = true)
         val amllMeta = rank(karaokeDoc(LyricsSource.AMLL), matchScore = 0.99, sameRecording = false)
@@ -449,6 +474,32 @@ internal object LyricsRankingChecks {
             check(LyricsSource.LRCSHARE !in launched) { "Slow queued LRCSHARE should be cancelled before launch: $launched" }
             check(LyricsSource.APPLE !in launched) { "Slow queued APPLE should be cancelled before launch: $launched" }
             check(LyricsSource.SODA !in launched) { "Slow queued SODA should be cancelled before launch: $launched" }
+        }
+
+        // The first usable body must arrive before this same provider finishes its second fetch.
+        val firstShown = CountDownLatch(1)
+        val fetched = CopyOnWriteArrayList<String>()
+        val multi = object : LyricsProvider {
+            override val source = LyricsSource.AMLL
+            override fun search(query: TrackQuery, keywords: String, limit: Int) =
+                listOf("1", "2", "3", "4", "5").map { id ->
+                    LyricsCandidate(source, id, query.title, query.artists, "Release $id",
+                        externalIds = if (id == "1") query.externalIds else emptyMap())
+                }
+            override fun fetch(candidate: LyricsCandidate): LyricsDocument? {
+                fetched += candidate.remoteId
+                if (candidate.remoteId == "1") return completeChineseKaraoke.copy(
+                    lines = completeChineseKaraoke.lines.map { it.copy(words = emptyList()) })
+                check(firstShown.await(3, TimeUnit.SECONDS))
+                return if (candidate.remoteId == "2") null else completeChineseKaraoke
+            }
+        }
+        LyricsResolver(listOf(multi)).use { resolver ->
+            val result = resolver.resolveAutomaticProgressively(query, Long.MAX_VALUE) {
+                if (it.candidate.remoteId == "1") firstShown.countDown()
+            }
+            check(result?.candidate?.remoteId == "3")
+            check(fetched == listOf("1", "2", "3"))
         }
 
         // Japanese lyrics missing translation & romanization must NOT trigger early stop.

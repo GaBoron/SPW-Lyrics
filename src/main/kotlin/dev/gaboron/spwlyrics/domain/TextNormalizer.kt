@@ -6,7 +6,7 @@ import kotlin.math.max
 
 object TextNormalizer {
     private val versionRegex = Regex(
-        """(?i)(?:\bofficial\s*(?:video|audio|mv)\b|\blyrics?\s*video\b|\blive\b|现场版?|\bremix\b|\bremaster(?:ed)?\b|\bacoustic\b|\borganic\s*version\b|\bcover\b|\binstrumental\b|\binst\.?(?=\s|$|[\])）】])|\boff\s*vocal\b|\bkaraoke\b|纯?伴奏|和声伴奏|纯音乐|无人声|消音|翻唱|完整版|\bradio\s*edit\b|\bsped\s*up\b|\bslowed\b|\bdemo\b|\btv\s*(?:size|ver\.?)\b|\ba\s*cappella\b|\bacapella\b|清唱|\bunplugged\b|钢琴版|交响版|\bdj版?|\bpiano\s*ver(?:sion)?\b|\borchestral\b|加速版|慢放|变速|升调|降调|\breprise\b)""",
+        """(?i)(?:\bofficial\s*(?:video|audio|mv)\b|\blyrics?\s*video\b|\blive\b|现场版?|\bremix\b|混音版?|リミックス|ライブ版?|演唱会版?|現場版?|\bremaster(?:ed)?\b|\bacoustic\b|\borganic\s*version\b|\bcover\b|\binstrumental\b|\binst\.?(?=\s|$|[\])）】])|\boff\s*vocal\b|\bkaraoke\b|纯?伴奏|和声伴奏|纯音乐|无人声|消音|翻唱|完整版|\bradio\s*edit\b|\bsped\s*up\b|\bslowed\b|\bdemo\b|\btv\s*(?:size|ver\.?)\b|\ba\s*cappella\b|\bacapella\b|清唱|\bunplugged\b|钢琴版|交响版|\bdj版?|\bpiano\s*ver(?:sion)?\b|\borchestral\b|加速版|慢放|变速|升调|降调|\breprise\b)""",
     )
     private val bracketRegex = Regex("""[\[【(（].*?[\]】)）]""")
     private val punctuationRegex = Regex("""[^\p{L}\p{N}]+""")
@@ -28,13 +28,14 @@ object TextNormalizer {
         .replace(Regex("\\s+"), " ")
 
     fun versionTokens(value: String): Set<String> = versionRegex.findAll(
-        Normalizer.normalize(value, Normalizer.Form.NFKC).lowercase(),
+        ZhConverterUtil.toSimple(Normalizer.normalize(value, Normalizer.Form.NFKC)).lowercase(),
     ).map { canonicalVersionToken(it.value) }.toSet()
 
     private fun canonicalVersionToken(raw: String): String {
         val token = raw.replace(Regex("\\s+"), " ").trim().trimEnd('.')
         return when (token) {
-            "live", "现场", "现场版" -> "live"
+            "live", "现场", "现场版", "ライブ", "ライブ版", "演唱会", "演唱会版" -> "live"
+            "混音", "混音版", "リミックス" -> "remix"
             "cover", "翻唱" -> "cover"
             "instrumental", "inst", "off vocal", "karaoke", "伴奏", "纯伴奏", "和声伴奏", "纯音乐", "无人声", "消音" -> "instrumental"
             "remaster", "remastered" -> "remaster"
@@ -47,6 +48,43 @@ object TextNormalizer {
             "slowed", "慢放" -> "slowed"
             else -> token
         }
+    }
+
+    fun differentScripts(left: String, right: String): Boolean {
+        fun scripts(text: String) = text.filter(Char::isLetter).map { Character.UnicodeScript.of(it.code) }.toSet()
+        val a = scripts(left)
+        val b = scripts(right)
+        return a.isNotEmpty() && b.isNotEmpty() && a.none { it in b }
+    }
+
+    // Only use a parenthetical translation as a title when it changes script.
+    fun titleForms(value: String): Set<String> = buildSet {
+        val base = compact(value)
+        if (base.isNotEmpty()) add(base)
+        for (part in bracketRegex.findAll(value)) {
+            val label = part.value.drop(1).dropLast(1)
+            val alias = compact(label)
+            if (alias.length >= 2 && versionTokens(label).isEmpty() &&
+                differentScripts(alias, base) &&
+                !label.startsWith("feat", true) && !label.startsWith("ft.", true)
+            ) add(alias)
+        }
+    }
+
+    fun titleSimilarity(left: String, right: String): Double {
+        val forms = titleForms(left)
+        if (titleForms(right).any { it in forms }) return 1.0
+        if (compact(left).isEmpty() || compact(right).isEmpty()) return 0.0
+        return similarity(left, right)
+    }
+
+    fun differentVersionDetails(left: String, right: String): Boolean {
+        fun details(title: String) = bracketRegex.findAll(title).mapNotNull { match ->
+            val text = match.value.drop(1).dropLast(1)
+            if (versionTokens(text).none { it in setOf("remix", "live", "cover") }) null
+            else compact(removeVersionNoise(text)).takeIf(String::isNotBlank)
+        }.toSet()
+        return details(left) != details(right)
     }
 
     fun splitArtists(value: String): List<String> = value.split(artistSplitRegex)

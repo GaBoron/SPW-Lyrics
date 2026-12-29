@@ -2,6 +2,8 @@ package dev.gaboron.spwlyrics.domain
 
 import kotlin.math.abs
 
+enum class RecordingConfidence { RELIABLE, POSSIBLE, CONFLICT }
+
 data class CandidateScore(
     val candidate: LyricsCandidate,
     val score: Double,
@@ -16,14 +18,20 @@ data class CandidateScore(
     val isrcConflict: Boolean = false,
     val platformIdMatch: Boolean = false,
     val platformIdConflict: Boolean = false,
+    val localizedTitle: Boolean = false,
 ) {
-    val passesAutomaticGate: Boolean
+    val passesAutomaticGate: Boolean get() = confidence == RecordingConfidence.RELIABLE
+
+    val confidence: RecordingConfidence
         get() {
-            if (versionConflict || isrcConflict || platformIdConflict) return false
-            if (durationScore != null && durationScore < MatchEngine.MIN_DURATION) return false
-            // Localized artist credits can differ even when the recording ID or ISRC matches exactly.
-            if (sameRecording && titleScore >= MatchEngine.STRONG_TITLE) return true
-            if (artistConflict) return false
+            if (versionConflict || isrcConflict || platformIdConflict ||
+                (durationScore != null && durationScore < MatchEngine.MIN_DURATION)
+            ) return RecordingConfidence.CONFLICT
+            if (sameRecording && titleScore >= MatchEngine.STRONG_TITLE) return RecordingConfidence.RELIABLE
+            if (artistConflict) return RecordingConfidence.CONFLICT
+            if (sameRecording && artistScore != null && artistScore >= MatchEngine.STRONG_ARTIST &&
+                (isrcMatch || (localizedTitle && artistScore == 1.0))
+            ) return RecordingConfidence.RELIABLE
             val titleAndArtist = titleScore >= MatchEngine.MIN_TITLE &&
                 artistScore != null && artistScore >= MatchEngine.MIN_ARTIST &&
                 score >= MatchEngine.MIN_TOTAL
@@ -34,7 +42,8 @@ data class CandidateScore(
                 artistScore != null && artistScore >= MatchEngine.STRONG_ARTIST &&
                 albumScore != null && albumScore >= MatchEngine.STRONG_ALBUM &&
                 score >= MatchEngine.MIN_TOTAL
-            return titleAndArtist || titleAndAlbum || corroboratedFields
+            return if (titleAndArtist || titleAndAlbum || corroboratedFields) RecordingConfidence.RELIABLE
+            else RecordingConfidence.POSSIBLE
         }
 }
 
@@ -60,7 +69,7 @@ object MatchEngine {
     private val ISRC_REGEX = Regex("^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$")
 
     fun score(query: TrackQuery, candidate: LyricsCandidate): CandidateScore {
-        val title = TextNormalizer.similarity(query.title, candidate.title)
+        val title = TextNormalizer.titleSimilarity(query.title, candidate.title)
         val artist = artistSimilarity(query, candidate)
         val album = if (query.album.isBlank() || candidate.album.isBlank()) {
             null
@@ -72,19 +81,25 @@ object MatchEngine {
         val components = buildList {
             add(title to 0.55)
             artist?.let { add(it to 0.30) }
-            album?.let { add(it to 0.10) }
+            // A reissue can have an entirely different album name.
+            album?.takeUnless { title == 1.0 && artist != null && artist >= STRONG_ARTIST }
+                ?.let { add(it to 0.10) }
             duration?.let { add(it to 0.20) }
         }
         val totalWeight = components.sumOf { it.second }
         val raw = components.sumOf { (value, weight) -> value * weight } / totalWeight
 
         val localVersions = TextNormalizer.versionTokens(query.title) + TextNormalizer.versionTokens(query.album)
-        val remoteVersions = TextNormalizer.versionTokens(candidate.title) + TextNormalizer.versionTokens(candidate.album)
-        val conflict = localVersions != remoteVersions && (localVersions.isNotEmpty() || remoteVersions.isNotEmpty())
+        val remoteVersions = TextNormalizer.versionTokens(candidate.title) +
+            TextNormalizer.versionTokens(candidate.album) +
+            candidate.metadata["titleAliases"].orEmpty().flatMap(TextNormalizer::versionTokens)
+        val conflict = localVersions != remoteVersions ||
+            TextNormalizer.differentVersionDetails(query.title, candidate.title)
 
-        val artistConflict = query.artists.size >= 2 && candidate.artists.size >= 2 && query.artists.any { local ->
-            candidate.artists.none { remote -> TextNormalizer.similarity(local, remote) >= MIN_ARTIST }
-        }
+        val artistConflict = artist != null && (artist < MIN_ARTIST ||
+            (query.artists.size >= 2 && candidate.artists.size >= 2 && query.artists.any { local ->
+                candidate.artists.none { remote -> TextNormalizer.similarity(local, remote) >= MIN_ARTIST }
+            }))
 
         val localIsrc = normalizeIsrc(query.externalIds)
         val remoteIsrc = normalizeIsrc(candidate.externalIds)
@@ -110,6 +125,7 @@ object MatchEngine {
             isrcConflict = isrcConflict,
             platformIdMatch = platformIdMatch,
             platformIdConflict = platformIdConflict,
+            localizedTitle = sameRecording && TextNormalizer.differentScripts(query.title, candidate.title),
         )
     }
 
@@ -117,14 +133,14 @@ object MatchEngine {
         query: TrackQuery,
         candidates: List<LyricsCandidate>,
     ): MatchDecision {
-        if (query.title.isBlank() || (query.artists.isEmpty() && query.album.isBlank())) {
+        if (query.title.isBlank() || (query.artists.isEmpty() && query.album.isBlank() && query.externalIds.isEmpty())) {
             return MatchDecision(null, emptyList(), false)
         }
         val (eligibleRaw, rejectedRaw) = candidates.map { score(query, it) }.partition(CandidateScore::passesAutomaticGate)
         val eligible = eligibleRaw.sortedWith(CANDIDATE_COMPARATOR)
         val ranked = eligible + rejectedRaw.sortedWith(CANDIDATE_COMPARATOR)
         val best = eligible.firstOrNull() ?: return MatchDecision(null, ranked, false)
-        val second = eligible.drop(1).firstOrNull { !sameMetadata(best.candidate, it.candidate) }
+        val second = eligible.drop(1).firstOrNull { !compatible(best, it) }
         val ambiguous = second != null && !best.sameRecording && best.score - second.score < MIN_GAP
         return MatchDecision(if (ambiguous) null else best, ranked, ambiguous)
     }
@@ -171,10 +187,13 @@ object MatchEngine {
     }
 
     private fun artistSimilarity(query: TrackQuery, candidate: LyricsCandidate): Double? {
-        val localArtists = (query.artists + query.albumArtists)
+        val localArtists = query.artists.ifEmpty { query.albumArtists }
             .distinctBy(TextNormalizer::compact)
         if (localArtists.isEmpty() || candidate.artists.isEmpty()) return null
 
+        if (localArtists.all { local -> candidate.artists.any { TextNormalizer.compact(it) == TextNormalizer.compact(local) } }) {
+            return 1.0
+        }
         val localCoverage = localArtists.map { local ->
             candidate.artists.maxOf { remote -> TextNormalizer.similarity(local, remote) }
         }.average()
@@ -189,13 +208,29 @@ object MatchEngine {
         return maxOf(strongestPair * 0.85, balancedCoverage).coerceIn(0.0, 1.0)
     }
 
-    private fun sameMetadata(left: LyricsCandidate, right: LyricsCandidate): Boolean {
-        val sameTitleAndArtists = TextNormalizer.compact(left.title) == TextNormalizer.compact(right.title) &&
-            left.artists.map(TextNormalizer::compact).toSet() == right.artists.map(TextNormalizer::compact).toSet()
-        val sameAlbum = TextNormalizer.compact(left.album) == TextNormalizer.compact(right.album)
-        val sameDuration = left.durationMs != null && right.durationMs != null &&
-            abs(left.durationMs - right.durationMs) <= SAME_RECORDING_DURATION_TOLERANCE_MS
-        return sameTitleAndArtists && (sameAlbum || sameDuration)
+    /** Only inspect alternatives supported by the same recording evidence as the winner. */
+    fun alternatives(decision: MatchDecision): List<CandidateScore> {
+        val best = decision.winner ?: return emptyList()
+        return decision.ranked.filter { it.passesAutomaticGate && (it == best || compatible(best, it)) }
+    }
+
+    private fun compatible(left: CandidateScore, right: CandidateScore): Boolean {
+        val a = left.candidate
+        val b = right.candidate
+        val isrc = normalizeIsrc(a.externalIds)
+        val other = normalizeIsrc(b.externalIds)
+        if (isrc != null && other != null && isrc != other) return false
+        if (a.durationMs != null && b.durationMs != null &&
+            abs(a.durationMs - b.durationMs) > SAME_RECORDING_DURATION_TOLERANCE_MS
+        ) return false
+        if (left.sameRecording && right.sameRecording) return true
+        if (left.titleScore == 1.0 && right.titleScore == 1.0 && left.artistScore == 1.0 && right.artistScore == 1.0) {
+            return true
+        }
+        val exactCredits = a.artists.isNotEmpty() &&
+            a.artists.map(TextNormalizer::compact).toSet() == b.artists.map(TextNormalizer::compact).toSet()
+        return TextNormalizer.titleSimilarity(a.title, b.title) == 1.0 &&
+            (exactCredits || (a.artists == b.artists && a.album == b.album))
     }
 
     private fun durationSimilarity(local: Long?, remote: Long?): Double? {

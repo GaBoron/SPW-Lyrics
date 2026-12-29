@@ -17,6 +17,7 @@ object RegressionChecks {
         PluginLogChecks.run()
         LocalApiChecks.run()
         externalRecording()
+        AmllCompetitionChecks.run()
         LyricsRankingChecks.run()
         ExtendedProvidersChecks.run()
         replacementPolicy()

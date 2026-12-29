@@ -15,9 +15,31 @@ class AmllProvider(
     private val http: ProviderHttp,
     private val clock: Clock = Clock.systemUTC(),
     indexHttp: ProviderHttp = http,
-) : LyricsProvider, AutoCloseable {
+) : IndexedLyricsProvider, AutoCloseable {
     override val source: LyricsSource = LyricsSource.AMLL
     private val index = AmllIndexStore(cacheDirectory, indexHttp, clock)
+
+    // The shared index request can take 30 seconds. Leave room for fetching the new shortlist.
+    override val automaticSearchBudgetMillis: Long get() = 45_000
+    // Keep checks local to an index generation without retaining superseded full indexes.
+    private val checked = java.util.WeakHashMap<AmllSearchIndex, LinkedHashSet<TrackQuery>>()
+
+    override fun automaticBatches(
+        query: TrackQuery,
+        deadlineNanos: Long,
+        onlyUnchecked: Boolean,
+    ): Sequence<List<LyricsCandidate>> = sequence {
+        val key = query.copy(playbackTrackRevision = 0, playbackSessionId = "")
+        for (snapshot in index.automaticSnapshots(deadlineNanos)) {
+            if (onlyUnchecked && synchronized(checked) { checked[snapshot]?.contains(key) == true }) continue
+            yield(snapshot.search(query, query.searchQueries().firstOrNull().orEmpty(), 20, manual = false))
+            synchronized(checked) {
+                val tracks = checked.getOrPut(snapshot) { linkedSetOf() }
+                tracks.add(key)
+                if (tracks.size > 512) tracks.remove(tracks.first())
+            }
+        }
+    }
 
     override fun search(query: TrackQuery, keywords: String, limit: Int): List<LyricsCandidate> =
         index.search(query, keywords, limit)

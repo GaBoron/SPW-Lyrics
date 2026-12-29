@@ -138,7 +138,7 @@ class LyricsLoadCoordinator(
                 PluginLog.detail { "命中缓存 ${cached.document.source} ${cached.document.quality}" }
                 notifiedFailures.remove(query.key)
                 if (override?.candidate == null && !tasks.contains(query.key)) {
-                    startQualityUpgradeIfNeeded(query, resolvedFromCache(query, cached))
+                    startQualityUpgradeIfNeeded(query, cached)
                 }
                 val playback = playbackLyrics(cached, override?.takeIf { it.candidate != null }?.content ?: defaultContentMode().content)
                 return@synchronized render(query, playback.document, playback.encoded)
@@ -296,10 +296,10 @@ class LyricsLoadCoordinator(
                     if (!isActive()) return@start
                     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(INITIAL_RESOLUTION_SECONDS)
                     val final = resolver.resolveAutomaticProgressively(prepared, deadline, background) { interim ->
-                        applyAutomaticResult(query, interim, isActive)
+                        applyAutomaticResult(query, prepared.durationMs, interim, isActive)
                     }
                     if (isActive()) {
-                        if (final != null) applyAutomaticResult(query, final, isActive)
+                        if (final != null) applyAutomaticResult(query, prepared.durationMs, final, isActive)
                         else recordAutomaticFailure(query)
                     }
                 } else {
@@ -348,14 +348,19 @@ class LyricsLoadCoordinator(
         (playbackRendering?.takeIf { it.original === cached && it.content == content }
             ?: preparePlaybackRendering(cached, content).also { playbackRendering = it }).playback
 
-    private fun applyAutomaticResult(query: TrackQuery, result: ResolvedLyrics, isActive: () -> Boolean) = synchronized(selectionLock) {
+    private fun applyAutomaticResult(
+        query: TrackQuery,
+        durationMs: Long?,
+        result: ResolvedLyrics,
+        isActive: () -> Boolean,
+    ) = synchronized(selectionLock) {
         if (closed || !isActive()) return@synchronized
         if (query.isExternalPlayback && !isCurrent(query)) return@synchronized
         if (automaticWasSuperseded(query)) return@synchronized
         if (result.selectionKey != resolver.selectionKey()) return@synchronized
         val cached = cache.getLyrics(query)?.takeIf { it.selectionKey == result.selectionKey }
-        if (cached != null && !resolver.canReplace(query, resolvedFromCache(query, cached), result)) return@synchronized
         if (cached?.document == result.document) return@synchronized
+        if (cached != null && !resolver.canReplace(cached.document, result.document, durationMs)) return@synchronized
         val resolved = resolver.toCache(result)
         cache.putLyrics(query, resolved)
         PluginLog.detail { "自动写入缓存 ${result.document.source} ${result.document.quality}" }
@@ -366,36 +371,23 @@ class LyricsLoadCoordinator(
         }
     }
 
-    private fun startQualityUpgradeIfNeeded(query: TrackQuery, resolved: ResolvedLyrics) {
-        if (!resolver.shouldUpgrade(resolved.document, query.durationMs)) return
+    private fun startQualityUpgradeIfNeeded(query: TrackQuery, resolved: CachedLyrics) {
+        val fullSearch = resolver.shouldUpgrade(resolved.document, query.durationMs)
+        if (!fullSearch && !resolver.hasIndexedSources()) return
         if (tasks.contains(upgradeKey(query)) || !qualityUpgradeAttempts.allow(query.key, force = false)) return
         tasks.start(upgradeKey(query)) { isActive ->
             if (automaticWasSuperseded(query)) return@start
-            val upgraded = resolver.resolveAutomaticFully(prepareQuery(query))
+            val prepared = prepareQuery(query)
+            val upgraded = if (fullSearch) resolver.resolveAutomaticFully(prepared)
+                else resolver.resolveIndexUpgrade(prepared)
             if (!isActive() || automaticWasSuperseded(query)) return@start
             val cached = cache.getLyrics(query) ?: return@start
             if (cached.document != resolved.document) return@start
-            if (upgraded != null && resolver.canReplace(query, resolvedFromCache(query, cached), upgraded)) {
-                applyAutomaticResult(query, upgraded, isActive)
-            }
+            if (upgraded != null) applyAutomaticResult(query, prepared.durationMs, upgraded, isActive)
         }
     }
 
     private fun upgradeKey(query: TrackQuery): String = "${query.key}/upgrade"
-
-    private fun resolvedFromCache(query: TrackQuery, cached: CachedLyrics): ResolvedLyrics = ResolvedLyrics(
-        candidate = cached.candidate ?: LyricsCandidate(
-            source = cached.document.source,
-            remoteId = "",
-            title = query.title,
-            artists = query.artists,
-            album = query.album,
-            durationMs = query.durationMs,
-            externalIds = query.externalIds,
-        ),
-        document = cached.document,
-        selectionKey = cached.selectionKey,
-    )
 
     private fun recordAutomaticFailure(query: TrackQuery) {
         if (automaticWasSuperseded(query)) return

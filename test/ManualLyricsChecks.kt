@@ -371,8 +371,8 @@ internal object ManualLyricsChecks {
         }
     }
 
-    private class MemoryCache : LyricsCache {
-        private var lyrics: CachedLyrics? = null
+    internal class MemoryCache : LyricsCache {
+        @Volatile private var lyrics: CachedLyrics? = null
         private val overrides = mutableMapOf<String, ManualOverride>()
 
         override fun getLyrics(query: TrackQuery) = lyrics

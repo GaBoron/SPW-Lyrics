@@ -18,6 +18,8 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -42,6 +44,25 @@ internal class AmllIndexStore(
     fun search(query: TrackQuery, keywords: String, limit: Int, manual: Boolean = false): List<LyricsCandidate> {
         ensureCurrent()
         return searchIndex?.search(query, keywords, limit, manual).orEmpty()
+    }
+
+    // Capture both handles under the same lock so publication cannot fall between them.
+    // Waiting never cancels the shared refresh, even when playback changes tracks.
+    fun automaticSnapshots(deadlineNanos: Long): Sequence<AmllSearchIndex> = sequence {
+        val (local, pending) = synchronized(this@AmllIndexStore) {
+            ensureCurrent()
+            searchIndex to refreshTask?.takeIf { refreshing }
+        }
+        if (local != null && !local.isEmpty) yield(local)
+        if (pending != null) {
+            try {
+                pending.get((deadlineNanos - System.nanoTime()).coerceAtLeast(0L), TimeUnit.NANOSECONDS)
+            } catch (_: TimeoutException) {
+                return@sequence
+            }
+            val latest = searchIndex
+            if (latest != null && latest !== local) yield(latest)
+        }
     }
 
     @Synchronized
@@ -154,20 +175,23 @@ internal class AmllIndexStore(
 
     private fun parseRecord(line: String): AmllRecord? = runCatching {
         val root = providerJson.parseToJsonElement(line) as JsonObject
-        val metadata = (root["metadata"] as? JsonArray).orEmpty().associate { pairElement ->
+        val metadata = (root["metadata"] as? JsonArray).orEmpty().groupBy { pairElement ->
             val pair = pairElement as JsonArray
-            val key = (pair[0] as JsonPrimitive).content
-            val values = (pair[1] as JsonArray).map { (it as JsonPrimitive).content }
-            key to values
+            (pair[0] as JsonPrimitive).content.lowercase()
+        }.mapValues { (_, pairs) ->
+            pairs.flatMap { pair -> ((pair as JsonArray)[1] as JsonArray).map { (it as JsonPrimitive).content } }
+                .filter(String::isNotBlank).distinct()
         }
         val rawLyricFile = root.string("rawLyricFile")?.takeIf(String::isNotBlank)
         val id = rawLyricFile ?: root.string("id")?.takeIf(String::isNotBlank) ?: return@runCatching null
         AmllRecord(
             id = id,
-            titles = metadata["musicName"].orEmpty().filter(String::isNotBlank).ifEmpty { return@runCatching null },
-            artists = metadata["artists"].orEmpty(),
+            titles = listOf("musicname", "musicnamealias", "alias", "aliases", "translatedname")
+                .flatMap { metadata[it].orEmpty() }.distinct().ifEmpty { return@runCatching null },
+            artists = (metadata["artists"].orEmpty() + metadata["artistalias"].orEmpty() +
+                metadata["artistaliases"].orEmpty()).distinct(),
             albums = metadata["album"].orEmpty(),
-            ids = metadata.filterKeys { it.endsWith("Id", true) },
+            ids = metadata.filterKeys { it.endsWith("id") || it == "isrc" || it == "kugouhash" },
             rawLyricFile = rawLyricFile,
         )
     }.getOrNull()
