@@ -12,6 +12,7 @@ export default defineConfig({
   title: 'SPW Lyrics',
   description: '在椒盐音乐 Windows 版里找歌词、校准时间、整理歌曲，或接入自己的播放器。',
   base,
+  cleanUrls: true,
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: base + 'assets/spw-lyrics-logo.svg' }],
   ],
@@ -68,6 +69,6 @@ export default defineConfig({
       modal: { noResultsText: '没有找到相关内容', resetButtonTitle: '清空搜索',
         footer: { selectText: '打开', navigateText: '切换', closeText: '关闭' } }
     } } },
-    footer: { message: '<a href="' + base + 'license.html">MIT 许可证</a> · <a href="' + base + 'notices.html">第三方声明</a> · <a href="https://afdian.com/a/gaboron">赞助支持</a>' }
+    footer: { message: '<a href="' + base + 'license">MIT 许可证</a> · <a href="' + base + 'notices">第三方声明</a> · <a href="https://afdian.com/a/gaboron">赞助支持</a>' }
   }
 })
