@@ -22,7 +22,7 @@
 ## 检查安装包
 
 ```powershell
-$package = "build/libs/spw-lyrics-5.1.0.spmod"
+$package = "build/libs/spw-lyrics-5.1.1.spmod"
 tar -xOf $package classes/META-INF/MANIFEST.MF
 tar -xOf $package classes/preference_config.json
 tar -tf $package | Select-String 'lib/|spw-hook-helper'
