@@ -11,7 +11,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 internal class LyricsHighlighting(textColor: Color) : VisualTransformation {
     // Acrylic surfaces can be translucent white even when the host uses light text.
     private val dark = textColor.luminance() > 0.5f
-    val background = if (dark) Color(0xB8050911) else Color(0xC4FFFFFF)
 
     private val tag = SpanStyle(color = if (dark) Color(0xFFACCBEB) else Color(0xFF204D7A))
     private val key = SpanStyle(color = if (dark) Color(0xFFE3BFFF) else Color(0xFF612D80))

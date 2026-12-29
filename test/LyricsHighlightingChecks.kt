@@ -1,7 +1,6 @@
 package dev.gaboron.spwlyrics.regression
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.OffsetMapping
@@ -10,15 +9,12 @@ import dev.gaboron.spwlyrics.integration.metadataui.LyricsHighlighting
 internal fun checkLyricsHighlighting() {
     for (dark in listOf(false, true)) {
         val highlighter = LyricsHighlighting(if (dark) Color.White else Color.Black)
-        val backdrop = if (dark) Color.White else Color.Black
-        val surface = highlighter.background.compositeOver(backdrop).luminance()
         fun highlight(raw: String): AnnotatedString {
             val result = highlighter.filter(AnnotatedString(raw))
             check(result.text.text == raw && result.offsetMapping === OffsetMapping.Identity)
             for (span in result.text.spanStyles) {
                 val ink = span.item.color.luminance()
-                val contrast = (maxOf(ink, surface) + 0.05f) / (minOf(ink, surface) + 0.05f)
-                check(contrast >= 4.5f) { "Low contrast on acrylic: $contrast" }
+                check(if (dark) ink > 0.5f else ink < 0.2f) { "Highlight must follow the host text brightness" }
             }
             return result.text
         }

@@ -10,7 +10,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.input.VisualTransformation
@@ -20,12 +19,12 @@ import com.moriafly.salt.ui.Text
 
 /** One Salt surface per input, with the same visible frame for empty and populated fields. */
 @Composable
-private fun Modifier.inputSurface(invalid: Boolean, background: Color = DesktopColors.Surface): Modifier {
+private fun Modifier.inputSurface(invalid: Boolean): Modifier {
     var focused by remember { mutableStateOf(false) }
     val stroke by animateColorAsState(when { invalid -> DesktopColors.Error; focused -> DesktopColors.Accent
         else -> SaltTheme.colors.stroke }, tween(150), label = "input focus")
     return onFocusChanged { focused = it.hasFocus }.clip(SaltTheme.shapes.medium)
-        .background(background).border(1.dp, stroke, SaltTheme.shapes.medium)
+        .background(DesktopColors.Surface).border(1.dp, stroke, SaltTheme.shapes.medium)
 }
 
 @Composable
@@ -46,10 +45,9 @@ internal fun DesktopField(value: String, onValueChange: (String) -> Unit, modifi
 @Composable
 internal fun DesktopTextArea(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
     enabled: Boolean = true, placeholder: String = "", invalid: Boolean = false, growWithContent: Boolean = false,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
-    background: Color = DesktopColors.Surface) {
+    visualTransformation: VisualTransformation = VisualTransformation.None) {
     val scroll = rememberScrollState()
-    Box(modifier.inputSurface(invalid, background)) {
+    Box(modifier.inputSurface(invalid)) {
         val textModifier = if (growWithContent) Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)
             else Modifier.fillMaxWidth().padding(end = 12.dp).verticalScroll(scroll).padding(12.dp)
         BasicTextField(value, onChange, textModifier, visualTransformation = visualTransformation,

@@ -21,5 +21,5 @@ internal fun LyricsSourceArea(
     val text = DesktopColors.Text
     val highlighting = remember(text) { LyricsHighlighting(text) }
     DesktopTextArea(value, onChange, modifier, enabled, placeholder, invalid,
-        visualTransformation = highlighting, background = highlighting.background)
+        visualTransformation = highlighting)
 }
