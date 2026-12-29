@@ -5,7 +5,6 @@ import com.xuncorp.spw.workshop.api.config.ConfigHelper
 import com.xuncorp.spw.workshop.api.config.ConfigManager
 import dev.gaboron.spwlyrics.application.LyricsResolver
 import dev.gaboron.spwlyrics.application.LyricsSelectionPolicy
-import dev.gaboron.spwlyrics.application.PreferredSourceMatchPolicy
 import dev.gaboron.spwlyrics.application.ResolvedLyrics
 import dev.gaboron.spwlyrics.domain.LyricLine
 import dev.gaboron.spwlyrics.domain.LyricWord
@@ -63,6 +62,8 @@ internal object LyricsRankingChecks {
             durationMs = 200_000L,
         )
 
+        fun accepts(candidate: LyricsCandidate) = MatchEngine.decide(query, listOf(candidate)).winner != null
+
         // Matching ISRC passes even with localized artist credit.
         val localizedIsrc = base.copy(
             source = LyricsSource.APPLE,
@@ -70,17 +71,17 @@ internal object LyricsRankingChecks {
             externalIds = mapOf("isrc" to "us-aaa-26-00001"),
         )
         check(MatchEngine.score(query, localizedIsrc).isrcMatch)
-        check(PreferredSourceMatchPolicy.accepts(MatchEngine.score(query, localizedIsrc)))
+        check(accepts(localizedIsrc))
 
         // Conflicting ISRC is hard-rejected even when metadata matches identically.
         val wrongIsrc = base.copy(externalIds = mapOf("isrc" to "USBBB2699999"))
         check(MatchEngine.score(query, wrongIsrc).isrcConflict)
-        check(!PreferredSourceMatchPolicy.accepts(MatchEngine.score(query, wrongIsrc)))
+        check(!accepts(wrongIsrc))
 
         // Same-platform ID mismatch is hard-rejected.
         val wrongNeteaseId = base.copy(externalIds = mapOf("ncmMusicId" to "99999"))
         check(MatchEngine.score(query, wrongNeteaseId).platformIdConflict)
-        check(!PreferredSourceMatchPolicy.accepts(MatchEngine.score(query, wrongNeteaseId)))
+        check(!accepts(wrongNeteaseId))
 
         // Cross-platform ID mismatch on an aggregate AMLL record does not block a matching recording.
         val aggregateAmll = base.copy(
@@ -88,14 +89,14 @@ internal object LyricsRankingChecks {
             externalIds = mapOf("ncmMusicId" to "99999"),
         )
         check(!MatchEngine.score(query, aggregateAmll).platformIdConflict)
-        check(PreferredSourceMatchPolicy.accepts(MatchEngine.score(query, aggregateAmll)))
+        check(accepts(aggregateAmll))
 
         // Version and severe duration conflicts reject even when ISRC matches.
-        check(!PreferredSourceMatchPolicy.accepts(MatchEngine.score(query, localizedIsrc.copy(title = "Nightfall (Live)"))))
-        check(!PreferredSourceMatchPolicy.accepts(MatchEngine.score(query, localizedIsrc.copy(title = "Nightfall (伴奏)"))))
-        check(!PreferredSourceMatchPolicy.accepts(MatchEngine.score(query, localizedIsrc.copy(durationMs = 212_000L))))
+        check(!accepts(localizedIsrc.copy(title = "Nightfall (Live)")))
+        check(!accepts(localizedIsrc.copy(title = "Nightfall (伴奏)")))
+        check(!accepts(localizedIsrc.copy(durationMs = 212_000L)))
 
-        // AMLL no longer receives a looser metadata threshold without a matching recording ID.
+        // A similar title and partial artist credit alone cannot establish an AMLL match.
         val borderlineQuery = TrackQuery("Rainy Days", listOf("First Singer"), "Album", durationMs = 180_000L)
         val borderlineAmll = LyricsCandidate(
             source = LyricsSource.AMLL,
@@ -105,8 +106,7 @@ internal object LyricsRankingChecks {
             album = "Other",
             durationMs = 180_000L,
         )
-        val borderlineScore = MatchEngine.score(borderlineQuery, borderlineAmll)
-        check(PreferredSourceMatchPolicy.accepts(borderlineScore) == borderlineScore.passesAutomaticGate)
+        check(MatchEngine.decide(borderlineQuery, listOf(borderlineAmll)).winner == null)
 
         // Rejected same-recording candidates (version or duration conflict) must never block valid ones.
         val badSameRecordingLive = localizedIsrc.copy(remoteId = "bad-live", title = "Nightfall (Live)")
@@ -115,7 +115,6 @@ internal object LyricsRankingChecks {
         val decisionAfterLive = MatchEngine.decide(
             query,
             listOf(badSameRecordingLive, validFallback),
-            PreferredSourceMatchPolicy::accepts,
         )
         check(decisionAfterLive.winner?.candidate?.remoteId == "valid-meta")
         check(decisionAfterLive.ranked.first().candidate.remoteId == "valid-meta")
@@ -124,7 +123,6 @@ internal object LyricsRankingChecks {
         val decisionAfterDuration = MatchEngine.decide(
             query,
             listOf(badSameRecordingDuration, validFallback),
-            PreferredSourceMatchPolicy::accepts,
         )
         check(decisionAfterDuration.winner?.candidate?.remoteId == "valid-meta")
         check(decisionAfterDuration.ranked.first().candidate.remoteId == "valid-meta")
@@ -132,7 +130,6 @@ internal object LyricsRankingChecks {
         val allRejected = MatchEngine.decide(
             query,
             listOf(badSameRecordingLive, badSameRecordingDuration),
-            PreferredSourceMatchPolicy::accepts,
         )
         check(allRejected.winner == null)
     }

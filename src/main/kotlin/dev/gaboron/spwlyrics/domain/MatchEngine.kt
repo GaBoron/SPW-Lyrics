@@ -116,12 +116,11 @@ object MatchEngine {
     fun decide(
         query: TrackQuery,
         candidates: List<LyricsCandidate>,
-        accepts: (CandidateScore) -> Boolean = CandidateScore::passesAutomaticGate,
     ): MatchDecision {
         if (query.title.isBlank() || (query.artists.isEmpty() && query.album.isBlank())) {
             return MatchDecision(null, emptyList(), false)
         }
-        val (eligibleRaw, rejectedRaw) = candidates.map { score(query, it) }.partition(accepts)
+        val (eligibleRaw, rejectedRaw) = candidates.map { score(query, it) }.partition(CandidateScore::passesAutomaticGate)
         val eligible = eligibleRaw.sortedWith(CANDIDATE_COMPARATOR)
         val ranked = eligible + rejectedRaw.sortedWith(CANDIDATE_COMPARATOR)
         val best = eligible.firstOrNull() ?: return MatchDecision(null, ranked, false)

@@ -3,7 +3,6 @@ package dev.gaboron.spwlyrics.regression
 import dev.gaboron.spwlyrics.application.AutomaticReplacementPolicy
 import dev.gaboron.spwlyrics.application.BackgroundAttemptGate
 import dev.gaboron.spwlyrics.application.LyricsLoadPhase
-import dev.gaboron.spwlyrics.application.PreferredSourceMatchPolicy
 import dev.gaboron.spwlyrics.domain.MatchEngine
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.integration.recordingIds
@@ -66,7 +65,7 @@ object RegressionChecks {
         check(index.search(query, "unrelated", 5, manual = true).isEmpty())
         val match = index.search(query, "unrelated", 5, manual = false).single()
         fun accepts(candidate: dev.gaboron.spwlyrics.domain.LyricsCandidate) =
-            MatchEngine.decide(query, listOf(candidate), PreferredSourceMatchPolicy::accepts).winner != null
+            MatchEngine.decide(query, listOf(candidate)).winner != null
         check(accepts(match))
         check(!accepts(match.copy(externalIds = mapOf("serviceId" to id.lowercase()))))
         check(!accepts(match.copy(title = "Track (Live)")))

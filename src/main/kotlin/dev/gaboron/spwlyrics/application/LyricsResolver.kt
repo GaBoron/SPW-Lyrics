@@ -6,7 +6,6 @@ import dev.gaboron.spwlyrics.domain.CandidateScore
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsPreferences
-import dev.gaboron.spwlyrics.domain.LyricsQuality
 import dev.gaboron.spwlyrics.domain.LyricsQualityProfile
 import dev.gaboron.spwlyrics.domain.LyricsQualityRanking
 import dev.gaboron.spwlyrics.domain.LyricsSource
@@ -56,7 +55,6 @@ class LyricsResolver(
     ): ResolvedLyrics? = resolveAutomatic(
         query = query,
         snapshotDeadlineNanos = snapshotDeadlineNanos,
-        minimumQuality = LyricsQuality.PLAIN,
         onSnapshot = onSnapshot,
         taskPool = if (background) precacheTasks else providerTasks,
     )
@@ -64,24 +62,18 @@ class LyricsResolver(
     fun resolveAutomaticFully(
         query: TrackQuery,
         onProgress: (LyricsResolutionProgress) -> Unit = {},
-    ): ResolvedLyrics? {
-        val now = System.nanoTime()
-        return resolveAutomatic(
-            query = query,
-            snapshotDeadlineNanos = now,
-            minimumQuality = LyricsQuality.PLAIN,
-            onSnapshot = {},
-            onProgress = onProgress,
-        )
-    }
+    ): ResolvedLyrics? = resolveAutomatic(
+        query = query,
+        snapshotDeadlineNanos = System.nanoTime(),
+        onSnapshot = {},
+        onProgress = onProgress,
+    )
 
     private fun resolveAutomatic(
         query: TrackQuery,
         snapshotDeadlineNanos: Long,
-        minimumQuality: LyricsQuality,
         onSnapshot: (ResolvedLyrics) -> Unit,
         onProgress: (LyricsResolutionProgress) -> Unit = {},
-        completionDeadlineNanos: Long = Long.MAX_VALUE,
         taskPool: ProviderTaskPool = providerTasks,
     ): ResolvedLyrics? {
         val searchId = searchSequence.incrementAndGet()
@@ -89,7 +81,7 @@ class LyricsResolver(
         val order = preferences()
         // order.sources is sorted by searchPriority (low-latency, high-hit-rate first), so the
         // bounded pool starts fast primary sources first and leaves slower ones queued for cancellation.
-        val selected = order.sources.filter { it != LyricsSource.LOCAL && it.hasLyrics }.mapNotNull(providers::get)
+        val selected = order.sources.filter { it.hasLyrics }.mapNotNull(providers::get)
         val fullTimeoutMillis = maxOf(
             FULL_SEARCH_TIMEOUT_MILLIS,
             (selected.maxOfOrNull { it.automaticSearchBudgetMillis } ?: 0) + PROVIDER_FINISH_ALLOWANCE_MILLIS,
@@ -103,7 +95,6 @@ class LyricsResolver(
                         provider,
                         query,
                         System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(provider.automaticSearchBudgetMillis),
-                        minimumQuality,
                         searchId,
                     ).also { result ->
                         PluginLog.detail { "自动匹配 #$searchId ${provider.source} 质量=${result?.document?.quality ?: "无"}" }
@@ -111,10 +102,7 @@ class LyricsResolver(
                 }
             },
             snapshotDeadlineNanos = snapshotDeadlineNanos,
-            completionDeadlineNanos = minOf(
-                completionDeadlineNanos,
-                System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(fullTimeoutMillis),
-            ),
+            completionDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(fullTimeoutMillis),
             snapshotWhen = { results, _ -> results.isNotEmpty() },
             stopWhen = { results, pending -> shouldStopEarly(results, pending, selected) },
             onProgress = { results, pending ->
@@ -156,7 +144,7 @@ class LyricsResolver(
         onStatus: (ProviderSearchStatus) -> Unit = {},
     ): List<CandidateScore> {
         val selected = if (source == null) {
-            preferences().sources.filter { it != LyricsSource.LOCAL }.mapNotNull(providers::get)
+            preferences().sources.mapNotNull(providers::get)
         } else {
             listOfNotNull(providers[source])
         }
@@ -274,14 +262,11 @@ class LyricsResolver(
         provider: LyricsProvider,
         query: TrackQuery,
         deadlineNanos: Long,
-        minimumQuality: LyricsQuality,
         searchId: Long,
     ): FetchedLyrics? {
         val winner = findWinner(provider, query, deadlineNanos, searchId) ?: return null
         if (System.nanoTime() >= deadlineNanos) return null
-        val document = fetchDocument(provider, winner.candidate)
-            ?.takeIf { it.quality.rank >= minimumQuality.rank }
-            ?: return null
+        val document = fetchDocument(provider, winner.candidate) ?: return null
         val profile = LyricsQualityRanking.profile(document, query.durationMs)
         return FetchedLyrics(
             candidate = winner.candidate,
@@ -309,20 +294,19 @@ class LyricsResolver(
         query: TrackQuery,
         deadlineNanos: Long,
         searchId: Long,
-        accepts: (CandidateScore) -> Boolean = PreferredSourceMatchPolicy::accepts,
     ): CandidateScore? {
         val candidates = linkedMapOf<String, LyricsCandidate>()
         for (keywords in provider.automaticSearchQueries(query)) {
             if (System.nanoTime() >= deadlineNanos) break
             search(provider, query, keywords).forEach { candidates.putIfAbsent(it.remoteId, it) }
-            val decision = MatchEngine.decide(query, candidates.values.toList(), accepts)
+            val decision = MatchEngine.decide(query, candidates.values.toList())
             PluginLog.debug {
                 "自动匹配 #$searchId ${provider.source} 候选=${candidates.size} " +
                     "最高分=${decision.ranked.firstOrNull()?.score} 歧义=${decision.ambiguous} 通过=${decision.winner != null}"
             }
             decision.winner?.let { return it }
         }
-        return MatchEngine.decide(query, candidates.values.toList(), accepts).winner
+        return null
     }
 
     private companion object {
