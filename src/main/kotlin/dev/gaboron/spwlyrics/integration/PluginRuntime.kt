@@ -66,7 +66,7 @@ import dev.gaboron.spwlyrics.diagnostics.PluginPerformance
 import dev.gaboron.spwlyrics.diagnostics.PluginPerformance.Operation
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.Executors
-import kotlin.io.path.Path
+import dev.gaboron.spwlyrics.storage.PluginData
 
 object PluginRuntime {
     @Volatile private var session: PluginRuntimeSession? = null
@@ -124,8 +124,7 @@ object PluginRuntime {
 
 /** Callbacks capture this enable's objects, never a later enable's global state. */
 private class PluginRuntimeSession(private val pluginVersion: String) : AutoCloseable {
-    private val root = (System.getenv("LOCALAPPDATA")?.takeIf(String::isNotBlank)
-        ?.let(::Path) ?: Path(System.getProperty("user.home"))).resolve("SPW Lyrics")
+    private val root = PluginData.root
     val logs = LogWriter(LogFiles(root))
     private val exporting = AtomicBoolean()
     val performance = PluginPerformance()
@@ -541,7 +540,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         localApiAdapter?.onHostPositionUpdated(position)
     }
     fun openCacheFolder() {
-        if (cacheFolderOpener?.open() != true) toastWarning("无法打开 SPW Lyrics 本地缓存文件夹。")
+        if (cacheFolderOpener?.open() != true) toastWarning("无法打开缓存文件夹，请检查 ${root.resolve("cache")}")
     }
     fun exportLogs() {
         if (closed || !exporting.compareAndSet(false, true)) return
@@ -550,7 +549,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                 if (closed) return@whenCompleteAsync
                 if (failure != null) {
                     PluginLog.hostWarning("导出日志失败", failure)
-                    toastWarning("日志导出失败，请检查插件数据目录的写入权限和剩余空间后重试。")
+                    toastWarning("日志导出失败，请检查 $root 的写入权限和剩余空间后重试。")
                 } else {
                     val opened = CacheFolderOpener(path.parent).open()
                     val message = if (opened) "日志已导出：${path.fileName}" else "日志已保存到 $path"

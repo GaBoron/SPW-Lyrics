@@ -80,6 +80,7 @@ dependencies {
         isTransitive = false
     }
     compileOnly("org.pf4j:pf4j:3.12.0")
+    compileOnly("net.java.dev.jna:jna-platform:5.17.0")
 
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.eclipse.jetty:jetty-server:12.1.16")

@@ -278,7 +278,7 @@ effectiveLyricTimeMs = nowPos - lyrics.offsetMs
 
 ## 开启与安全配置
 
-端口与访问令牌独立保存在数据根目录的 `本地歌词API.properties`（Windows：`%LOCALAPPDATA%\SPW Lyrics\本地歌词API.properties`；Linux：`~/SPW Lyrics/本地歌词API.properties`，创建/更新时设为 `0600`），不会写入 `spw-lyrics.json` 或插件日志。
+端口与访问令牌独立保存在[数据根目录](./data.md#本地缓存)的 `本地歌词API.properties` 中，不会写入 `spw-lyrics.json` 或插件日志。Linux 下创建或更新文件时会将权限设为 `0600`。
 
 安全约束：
 

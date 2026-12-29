@@ -8,7 +8,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.Properties
-import kotlin.io.path.Path
+import dev.gaboron.spwlyrics.storage.PluginData
 
 internal data class LocalApiConfig(val port: Int, val token: String)
 
@@ -95,10 +95,7 @@ internal class LocalApiSettingsStore(private val path: Path) {
         private val TOKEN_PATTERN = Regex("^[A-Za-z0-9_-]{32,256}$")
         private val RANDOM = SecureRandom()
 
-        fun defaultPath(root: Path = defaultRoot()): Path = root.resolve("本地歌词API.properties")
-
-        fun defaultRoot(): Path = (System.getenv("LOCALAPPDATA")?.takeIf(String::isNotBlank)
-            ?.let(::Path) ?: Path(System.getProperty("user.home"))).resolve("SPW Lyrics")
+        fun defaultPath(root: Path = PluginData.root): Path = root.resolve("本地歌词API.properties")
 
         fun generateToken(): String {
             val bytes = ByteArray(32)

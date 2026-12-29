@@ -4,7 +4,15 @@
 
 ## 本地缓存
 
-从插件设置点击「查看本地缓存文件夹」可直接打开 `cache`。数据根目录：Windows 为 `%LOCALAPPDATA%\SPW Lyrics`，Linux 通常为 `~/SPW Lyrics`。
+从插件设置点击「查看本地缓存文件夹」可直接打开 `cache`。返回上一级就是数据根目录，导出的日志 ZIP 在同级的 `exports` 文件夹中。
+
+如果资源管理器没有打开，可按下面的路径查找。
+
+- 微软商店版由 Windows 决定实际目录。发生重定向时，通常在 `%LOCALAPPDATA%\Packages\<SPW 包系列名>\LocalCache\Local\SPW Lyrics`。打开 `%LOCALAPPDATA%\Packages`，找到 SPW 对应的文件夹，再逐级进入。
+- Windows 普通版使用 `%LOCALAPPDATA%\SPW Lyrics`。
+- Linux 通常使用 `~/SPW Lyrics`。
+
+如果同时安装了两个 Windows 版本，请在需要排查的版本中打开缓存目录，避免误删另一个版本的数据。
 
 在 `歌词` 中按 `曲名-歌手-7位哈希.json` 查找歌曲。同名歌曲可打开文件核对专辑和词源。没有时间轴时，增强 LRC 和 SPL 字段显示为 `null`，正文仍可在 TTML 中查看。插件会自动清理不兼容的歌词缓存，下次播放时按匹配设置重新获取，手动选择和单曲延迟会保留。
 

@@ -12,6 +12,10 @@ import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.integration.PluginSettings
+import dev.gaboron.spwlyrics.integration.CacheFolderOpener
+import dev.gaboron.spwlyrics.localapi.LocalApiSettingsStore
+import dev.gaboron.spwlyrics.storage.PluginData
+import dev.gaboron.spwlyrics.storage.WindowsLocalData
 import dev.gaboron.spwlyrics.provider.LyricsProvider
 import java.io.IOException
 import java.nio.file.Files
@@ -29,6 +33,7 @@ internal object PluginLogChecks {
     fun run() {
         val root = Files.createTempDirectory("spw-lyrics-logging")
         try {
+            redirectedStorage(root)
             levelsAndExport(root)
             retention(root.resolve("rotation"))
             concurrentWrites(root.resolve("concurrent"))
@@ -39,6 +44,31 @@ internal object PluginLogChecks {
             }
         } finally {
             Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+    }
+
+    private fun redirectedStorage(local: Path) {
+        val physical = local.resolve("Packages/测试包/LocalCache/Local")
+        val root = PluginData.resolve(local, windows = true) { physical }
+        val expected = physical.resolve("SPW Lyrics")
+        check(LocalApiSettingsStore.defaultPath(root).parent == expected)
+        val opened = mutableListOf<Path>()
+        check(CacheFolderOpener(root.resolve("cache"), opened::add).open())
+        LogWriter(LogFiles(root)).use { writer ->
+            writer.record(LogLevel.NORMAL, "redirected")
+            val zip = writer.export().get(5, TimeUnit.SECONDS)
+            check(Files.isRegularFile(zip))
+            check(CacheFolderOpener(zip.parent, opened::add).open())
+        }
+        check(opened == listOf(expected.resolve("cache"), expected.resolve("exports")))
+        check(opened.all { Files.isDirectory(it) })
+        val original = local.resolve("SPW Lyrics")
+        check(!Files.exists(original))
+        check(PluginData.resolve(local, true) { throw NoClassDefFoundError() } == original)
+        check(PluginData.resolve(local, false) { physical } == original)
+        if (System.getProperty("os.name").startsWith("Windows")) {
+            check(WindowsLocalData.physicalPath().isAbsolute)
+            check(PluginData.root == WindowsLocalData.physicalPath().resolve("SPW Lyrics"))
         }
     }
 
