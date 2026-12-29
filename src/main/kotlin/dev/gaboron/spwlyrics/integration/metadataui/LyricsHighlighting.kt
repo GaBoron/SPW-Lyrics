@@ -1,18 +1,23 @@
 package dev.gaboron.spwlyrics.integration.metadataui
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 
-internal class LyricsHighlighting(dark: Boolean) : VisualTransformation {
-    private val tag = SpanStyle(color = if (dark) Color(0xFF8BC7FF) else Color(0xFF1457A6))
-    private val key = SpanStyle(color = if (dark) Color(0xFFD4ACFF) else Color(0xFF7839A3))
-    private val value = SpanStyle(color = if (dark) Color(0xFF81DBBD) else Color(0xFF006950))
-    private val time = SpanStyle(color = if (dark) Color(0xFFFFC078) else Color(0xFF98450B))
-    private val comment = SpanStyle(color = if (dark) Color(0xFFA4B0BD) else Color(0xFF586574))
+internal class LyricsHighlighting(textColor: Color) : VisualTransformation {
+    // Acrylic surfaces can be translucent white even when the host uses light text.
+    private val dark = textColor.luminance() > 0.5f
+    val background = if (dark) Color(0xB8050911) else Color(0xC4FFFFFF)
+
+    private val tag = SpanStyle(color = if (dark) Color(0xFFACCBEB) else Color(0xFF204D7A))
+    private val key = SpanStyle(color = if (dark) Color(0xFFE3BFFF) else Color(0xFF612D80))
+    private val value = SpanStyle(color = if (dark) Color(0xFF9CE2C9) else Color(0xFF00543F))
+    private val time = SpanStyle(color = if (dark) Color(0xFFFFD095) else Color(0xFF793B06))
+    private val comment = SpanStyle(color = if (dark) Color(0xFFBBC4CF) else Color(0xFF454F5B))
 
     override fun filter(text: AnnotatedString): TransformedText {
         val source = text.text
