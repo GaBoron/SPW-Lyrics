@@ -483,7 +483,7 @@ internal class MetadataEditorController(
     private fun loaded(loaded: LoadedSnapshot, format: MetadataLyricsFormat = operations.lyricsFormat()) {
         state = MetadataEditorState(loaded = loaded.snapshot, draft = loaded.snapshot.metadata, format = format, lyricsWritingEnabled = lyricsWritingEnabled,
             originalPreview = loaded.originalPreview, originalMainAgent = loaded.originalMainAgent,
-            status = "已读取歌曲标签。修改后点击“写入歌曲文件”；多值字段每行填写一个值。")
+            status = "已读取歌曲标签")
         preview()
     }
 

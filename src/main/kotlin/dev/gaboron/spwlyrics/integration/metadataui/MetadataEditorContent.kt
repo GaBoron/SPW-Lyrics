@@ -8,7 +8,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.*
@@ -36,21 +38,7 @@ internal fun MetadataEditorContent(controller: MetadataEditorController, timing:
         else false
     }, verticalArrangement = Arrangement.spacedBy(gap)) {
         AnimatedVisibility(!focused, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-            Column(Modifier.tutorialTarget(MetadataTutorialTarget.FILE), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DesktopButton("打开歌曲", controller::openFile, enabled = !state.busy, glyph = DesktopGlyph.Library)
-                    DesktopButton("读取当前歌曲", controller::current, enabled = !state.busy, loading = state.busy)
-                    DesktopButton("重新读取", controller::reload, enabled = state.loaded != null && !state.busy, glyph = DesktopGlyph.Refresh)
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    MetadataContentTransition(state.loaded?.path?.toString() ?: "打开歌曲，编辑信息与内嵌歌词") { path ->
-                        Text(path, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    }
-                    MetadataContentTransition((if (state.dirty) "有未保存的修改。${state.status}" else state.status) to state.error) { (message, error) ->
-                        LyricsStatus(message, error)
-                    }
-                }
-            }
+            MetadataFileBar(controller)
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val wide = maxWidth >= 1000.dp
@@ -91,6 +79,50 @@ internal fun MetadataEditorContent(controller: MetadataEditorController, timing:
             importPage = 0
             page = 1
             controller.applyImport()
+        }
+    }
+}
+
+@Composable
+private fun MetadataFileBar(controller: MetadataEditorController) {
+    val state = controller.state
+    BoxWithConstraints(Modifier.fillMaxWidth().tutorialTarget(MetadataTutorialTarget.FILE)) {
+        val stacked = maxWidth < 640.dp
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DesktopButton("打开歌曲", controller::openFile, enabled = !state.busy, glyph = DesktopGlyph.Library)
+                    DesktopButton("读取当前歌曲", controller::current, enabled = !state.busy, loading = state.busy)
+                    DesktopButton("重新读取", controller::reload, enabled = state.loaded != null && !state.busy, glyph = DesktopGlyph.Refresh)
+                }
+                if (!stacked) MetadataFileSummary(state, Modifier.weight(1f))
+            }
+            if (stacked) MetadataFileSummary(state, Modifier.fillMaxWidth())
+            if (state.error) LyricsStatus(state.status, error = true)
+        }
+    }
+}
+
+@Composable
+private fun MetadataFileSummary(state: MetadataEditorState, modifier: Modifier) {
+    val path = state.loaded?.path
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (state.dirty) Text("未保存", color = SaltTheme.colors.highlight, style = SaltTheme.textStyles.sub)
+        if (path != null) {
+            Box(Modifier.weight(1f, fill = false)) {
+                DesktopTooltip(path.toString()) {
+                    Text(path.fileName.toString(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        if (!state.error && state.status.isNotBlank()) {
+            Box(Modifier.weight(2f)) {
+                DesktopTooltip(state.status) {
+                    Text(state.status, color = SaltTheme.colors.subText, style = SaltTheme.textStyles.sub,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
     }
 }
