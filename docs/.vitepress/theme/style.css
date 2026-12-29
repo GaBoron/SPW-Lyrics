@@ -85,3 +85,17 @@
     scrollbar-color: var(--vp-c-gray-1) transparent;
   }
 }
+
+.vp-doc :not(pre) > code {
+  overflow-wrap: anywhere;
+}
+
+.vp-doc div[class*="language-"] pre,
+.vp-doc div[class*="language-"] code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.vp-doc div[class*="language-"] code {
+  width: 100%;
+}
