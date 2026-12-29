@@ -8,6 +8,15 @@
 
 确认使用与 SPW 匹配的完整安装包，在「设置 → 创意工坊」中导入并启用。当前包为 `.spmod`，不要提前解压或重新打包。SPW 更新后仍无法加载时，完全退出后重启；需要旧宿主版本时，按 [发布说明](https://github.com/GaBoron/SPW-Lyrics/releases) 选择对应版本。
 
+### 创意工坊只显示编号，提示必须恰好有一个插件包
+
+如果编号为 `3821567732`，并提示 `Workshop content must contain exactly one SPMOD, JAR or ZIP plugin`，说明 SPW 在这个订阅目录的第一层没找到插件包，或找到了多个。此时 SPW Lyrics 还没启动。
+
+1. 等 Steam 下载完成，完全退出 SPW（包括托盘）再打开。
+2. 如果仍报错，打开安装 SPW 的 Steam 库，查看 `steamapps/workshop/content/3009140/3821567732/`。正常情况下应直接看到一个 `.spmod` 文件。子目录里的包不算，同一层的 `.jar` 和 `.zip` 也会计入数量。
+3. 如果目录为空、包在子目录里或有多个包，先截图保留文件名，再取消订阅 SPW Lyrics，等 Steam 同步完成后重新订阅。不要删除整个创意工坊目录。
+4. 急需使用时，取消订阅后从 [GitHub Releases](https://github.com/GaBoron/SPW-Lyrics/releases/latest) 下载对应版本的 `.spmod`，直接在 SPW 中导入。若目录里只有一个包却仍报错，请反馈 SPW 版本、完整报错和目录截图（包含扩展名）。
+
 ### 更新时无法移动旧插件目录
 
 1. 停用 SPW Lyrics。
