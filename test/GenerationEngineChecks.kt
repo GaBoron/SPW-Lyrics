@@ -10,20 +10,25 @@ import dev.gaboron.spwlyrics.integration.generationengine.GenerationInput
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationJob
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationModel
+import dev.gaboron.spwlyrics.integration.generationengine.GenerationRuntime
+import dev.gaboron.spwlyrics.integration.generationengine.extractFromTarGz
 import dev.gaboron.spwlyrics.integration.generationui.GenerationController
 import dev.gaboron.spwlyrics.integration.generationui.GenerationPhase
 import dev.gaboron.spwlyrics.storage.LyricsUiStateStore
 import java.awt.EventQueue
+import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPOutputStream
 
 internal object GenerationEngineChecks {
     fun run() {
         backgroundDrafts()
         preservedRows()
         noImplicitSetup()
+        runtimeSelectionAndArchive()
         cancellation()
     }
 
@@ -100,7 +105,7 @@ internal object GenerationEngineChecks {
                     check(LyricsUiStateStore(preferences).autoTiming() == controller.options)
                     controller.generate(listOf(track))
                     check(controller.state.phase == GenerationPhase.CONFIRM)
-                    check(controller.state.missing.toSet() == GenerationModel.entries.toSet())
+                    check(controller.state.missing == listOf(GenerationRuntime.current()) + GenerationModel.entries)
                     controller.cancel()
                     check(!controller.state.busy && controller.state.remaining == 0)
                     controller.configure(controller.options.copy(separate = false))
@@ -114,7 +119,7 @@ internal object GenerationEngineChecks {
                 }
                 EventQueue.invokeAndWait {
                     check(phase == GenerationPhase.CONFIRM && controller.state.single)
-                    check(controller.state.missing == listOf(GenerationModel.HUBERT))
+                    check(controller.state.missing == listOf(GenerationRuntime.current(), GenerationModel.HUBERT))
                     controller.background.detach()
                     check(controller.state.phase == GenerationPhase.CONFIRM)
                     controller.cancel()
@@ -125,6 +130,64 @@ internal object GenerationEngineChecks {
         } finally {
             temp.toFile().deleteRecursively()
         }
+    }
+
+    private fun runtimeSelectionAndArchive() {
+        check(GenerationRuntime.detect("Windows 11", "amd64") == GenerationRuntime.WINDOWS_X64)
+        check(GenerationRuntime.detect("Linux", "x86_64") == GenerationRuntime.LINUX_X64)
+        check(GenerationRuntime.detect("Mac OS X", "aarch64") == null)
+        check(GenerationRuntime.detect("Windows 11", "aarch64") == null)
+        check(GenerationRuntime.detect("Linux", "aarch64") == null)
+
+        val linuxMirror = GenerationRuntime.LINUX_X64.downloadUrls(mirrorFirst = true)
+        check(linuxMirror.first().startsWith("https://ghfast.top/") && linuxMirror.last().startsWith("https://github.com/"))
+        check(GenerationRuntime.LINUX_X64.downloadUrls(mirrorFirst = false) == linuxMirror.reversed())
+        check(GenerationRuntime.WINDOWS_X64.downloadUrls(mirrorFirst = true).size == 2)
+
+        val temp = Files.createTempDirectory("runtime-tar")
+        try {
+            val runtime = GenerationRuntime.current()
+            check(!runtime.installedAt(temp))
+            val dir = runtime.directory(temp)
+            Files.createDirectories(dir)
+            Files.write(dir.resolve(runtime.binaries.first().fileName), byteArrayOf(1, 2, 3))
+            check(!runtime.installedAt(temp))
+            check(!runtime.verify(temp, GenerationJob()))
+
+            val archive = temp.resolve("sample.tgz")
+            val expected = "onnxruntime-binary-payload-1234567890".toByteArray()
+            Files.newOutputStream(archive).use { raw ->
+                GZIPOutputStream(raw).use { gzip ->
+                    gzip.write(tarEntry("pkg/README.txt", "ignore me".toByteArray()))
+                    gzip.write(tarEntry("pkg/lib/libonnxruntime.so.1.24.3", expected))
+                    gzip.write(ByteArray(1024))
+                }
+            }
+            val extracted = temp.resolve("libonnxruntime.so")
+            extractFromTarGz(archive, mapOf("pkg/lib/libonnxruntime.so.1.24.3" to extracted), GenerationJob())
+            check(Files.readAllBytes(extracted).contentEquals(expected))
+            val missing = runCatching {
+                extractFromTarGz(archive, mapOf("pkg/lib/missing.so" to temp.resolve("missing.so")), GenerationJob())
+            }
+            check(missing.isFailure)
+        } finally {
+            temp.toFile().deleteRecursively()
+        }
+    }
+
+    private fun tarEntry(name: String, content: ByteArray): ByteArray {
+        val header = ByteArray(512)
+        name.toByteArray().copyInto(header, 0)
+        "0000755\u0000".toByteArray().copyInto(header, 100)
+        "%011o\u0000".format(content.size).toByteArray().copyInto(header, 124)
+        header[156] = '0'.code.toByte()
+        "ustar\u0000".toByteArray().copyInto(header, 257)
+        val out = ByteArrayOutputStream()
+        out.write(header)
+        out.write(content)
+        val pad = (512 - content.size % 512) % 512
+        if (pad > 0) out.write(ByteArray(pad))
+        return out.toByteArray()
     }
 
     private fun cancellation() {

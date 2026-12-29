@@ -40,10 +40,10 @@ internal object GenerationAudioChecks {
                     "IEYZoj0Xn+pkCC7m",
             ))
             val ffmpeg = BundledFfmpeg(temp).executable()
-            val pcm = decodeVocals(flac, ffmpeg, temp, false, GenerationJob()) {}
+            val pcm = decodeVocals(flac, ffmpeg, temp, temp, false, GenerationJob()) {}
             check(pcm.size == 441 && pcm[11] > 0.12f && pcm[33] < -0.12f)
             val job = GenerationJob()
-            val interrupted = runCatching { decodeVocals(flac, ffmpeg, temp, false, job) { job.cancel() } }
+            val interrupted = runCatching { decodeVocals(flac, ffmpeg, temp, temp, false, job) { job.cancel() } }
             check(interrupted.exceptionOrNull() is CancellationException)
         } finally {
             temp.toFile().deleteRecursively()

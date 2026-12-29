@@ -1,6 +1,7 @@
 package dev.gaboron.spwlyrics.integration.generationengine
 
 import java.net.URI
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -9,14 +10,19 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 import java.util.HexFormat
 
+internal interface GenerationAsset {
+    val label: String
+    val size: Long
+}
+
 /** Pin both revision and digest. Inference has no downloader and cannot silently switch models. */
 internal enum class GenerationModel(
-    val label: String,
+    override val label: String,
     val nameOnDisk: String,
     private val source: String,
-    val size: Long,
+    override val size: Long,
     private val sha256: String,
-) {
+) : GenerationAsset {
     HUBERT(
         "HubertFA 歌声对齐与词典", "1218_hfa_model_new_dict.zip",
         "wolfgitpr/HubertFA/releases/download/v0.0.7/1218_hfa_model_new_dict.zip",
@@ -62,15 +68,23 @@ internal enum class GenerationModel(
         val destination = directory.resolve(nameOnDisk)
         val pending = Files.createTempFile(directory, "model-", ".pending")
         try {
-            ModelDownload(URI("https://$host/$source").toURL(), this, job, progress).save(pending)
+            ModelDownload(URI("https://$host/$source").toURL(), label, size, job, progress).save(pending)
             job.checkActive()
             progress("正在校验 $label…")
             check(Files.size(pending) == size && verifyFile(pending, job, sha256)) { "$label 校验失败，请重新准备。" }
             job.checkActive()
-            Files.move(pending, destination, ATOMIC_MOVE, REPLACE_EXISTING)
+            moveAtomically(pending, destination)
         } finally {
             Files.deleteIfExists(pending)
         }
+    }
+}
+
+internal fun moveAtomically(source: Path, target: Path) {
+    try {
+        Files.move(source, target, ATOMIC_MOVE, REPLACE_EXISTING)
+    } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(source, target, REPLACE_EXISTING)
     }
 }
 

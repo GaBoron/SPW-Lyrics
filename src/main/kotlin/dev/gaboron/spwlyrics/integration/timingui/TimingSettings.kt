@@ -47,7 +47,7 @@ internal fun TimingSettings(controller: LyricsTimingController, openCalibration:
                 ItemSwitcher(options.mirrorFirst, { generation.configure(options.copy(mirrorFirst = it)) },
                     "优先使用大陆镜像", enabled = enabled, sub = "GitHub 使用 ghfast.top，Hugging Face 使用 hf-mirror.net，失败时切换来源。")
                 ItemContainer {
-                    DesktopButton("校验并修复模型", generation::requestRepair, enabled = enabled)
+                    DesktopButton("校验并修复引擎与模型", generation::requestRepair, enabled = enabled)
                 }
                 generation.state.error?.let { ItemTip(it) }
                 if (generation.state.editorPath == null && generation.state.single && generation.state.progress.isNotBlank()) {

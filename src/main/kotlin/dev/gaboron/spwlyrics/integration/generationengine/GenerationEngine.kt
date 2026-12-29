@@ -13,19 +13,31 @@ internal class GenerationEngine(
     cacheDirectory: Path,
     private val ffmpeg: BundledFfmpeg = BundledFfmpeg(cacheDirectory.resolveSibling("音频解码器")),
 ) {
-    private val models = cacheDirectory.toAbsolutePath().normalize().resolve("models")
+    private val root = cacheDirectory.toAbsolutePath().normalize()
+    private val models = root.resolve("models")
+    private val runtimes = root.resolve("runtime")
     private val active = AtomicReference<GenerationJob?>()
 
     private fun requiredModels(separate: Boolean) =
         GenerationModel.entries.filter { it != GenerationModel.VOCALS || separate }
 
     fun isReady(vocalSeparation: Boolean = false): Boolean =
-        runCatching { requiredModels(vocalSeparation).all { it.installedAt(models) } }.getOrDefault(false)
+        runCatching {
+            GenerationRuntime.current().installedAt(runtimes) &&
+                requiredModels(vocalSeparation).all { it.installedAt(models) }
+        }.getOrDefault(false)
 
-    fun missing(vocalSeparation: Boolean) = requiredModels(vocalSeparation).filterNot { it.installedAt(models) }
+    fun missing(vocalSeparation: Boolean): List<GenerationAsset> {
+        val runtime = GenerationRuntime.current()
+        return buildList {
+            if (!runtime.installedAt(runtimes)) add(runtime)
+            addAll(requiredModels(vocalSeparation).filterNot { it.installedAt(models) })
+        }
+    }
 
     fun prepare(vocalSeparation: Boolean = false, mirrorFirst: Boolean = true, onProgress: (String) -> Unit) = runExclusive { job ->
         ffmpeg.executable()
+        GenerationRuntime.current().install(runtimes, job, mirrorFirst, onProgress)
         requiredModels(vocalSeparation).forEach { it.install(models, job, mirrorFirst, onProgress) }
     }
 
@@ -42,18 +54,19 @@ internal class GenerationEngine(
     ): LyricsDocument = runExclusive(GenerationJob(preferGpu, onDevice)) { job ->
         require(Files.isRegularFile(audio)) { "找不到本地音频文件。" }
         val input = GenerationInput(document)
-        onProgress("正在校验本地模型…")
+        onProgress("正在校验本地引擎与模型…")
+        val runtimeDirectory = GenerationRuntime.current().prepareNativeDirectory(runtimes, job)
         for (model in requiredModels(vocalSeparation)) {
             check(model.verify(models, job)) { "${model.label}缺失或校验失败，请重新准备本地引擎。" }
         }
-        val vocals = decodeVocals(audio, ffmpeg.executable(), models, vocalSeparation, job, onProgress)
+        val vocals = decodeVocals(audio, ffmpeg.executable(), models, runtimeDirectory, vocalSeparation, job, onProgress)
         val pcm = resampleVocals(vocals, job)
         job.checkActive()
         val audioMs = pcm.size / 16L
         input.checkAnchors(audioMs)
         onProgress("正在加载逐字对齐模型…")
         val hint = language.takeUnless { it.isBlank() || it == "auto" }
-        SingingAlignment(models, job, vocals, hint).use { aligner ->
+        SingingAlignment(models, runtimeDirectory, job, vocals, hint).use { aligner ->
             val words = alignJoint(pcm, input.targets, vocalSeparation, job::checkActive, onProgress, onLine,
                 prepareWindow = aligner::prepare, language = hint,
                 onEstimated = { onEstimated(input.sourceRows(it)) })

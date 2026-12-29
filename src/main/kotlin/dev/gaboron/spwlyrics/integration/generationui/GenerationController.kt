@@ -14,8 +14,8 @@ import dev.gaboron.spwlyrics.domain.AutoTimingOptions
 import dev.gaboron.spwlyrics.domain.EditableLyrics
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.TrackQuery
+import dev.gaboron.spwlyrics.integration.generationengine.GenerationAsset
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationEngine
-import dev.gaboron.spwlyrics.integration.generationengine.GenerationModel
 import dev.gaboron.spwlyrics.integration.localMediaPath
 import dev.gaboron.spwlyrics.storage.LyricsUiStateStore
 import dev.gaboron.spwlyrics.storage.replaceGenerationFile
@@ -37,7 +37,7 @@ internal data class GenerationState(
     val sourceName: String = "",
     val result: LyricsDocument? = null,
     val estimatedRows: List<Int> = emptyList(),
-    val missing: List<GenerationModel> = emptyList(),
+    val missing: List<GenerationAsset> = emptyList(),
     val device: String = "",
     val line: AlignmentPreview? = null,
     val single: Boolean = false,
@@ -186,7 +186,7 @@ internal class GenerationController(
         run(GenerationPhase.PREPARING) { id ->
             engine.prepare(separate, mirror) { progress(id, it) }
             post(id) {
-                if (continuation == null) idle("本地模型已就绪。")
+                if (continuation == null) idle("本地引擎与模型已就绪。")
                 else continuation()
             }
         }

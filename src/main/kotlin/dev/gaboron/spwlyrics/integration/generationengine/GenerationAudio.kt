@@ -10,6 +10,7 @@ internal fun decodeVocals(
     audio: Path,
     ffmpeg: Path,
     models: Path,
+    runtimeDirectory: Path,
     vocalSeparation: Boolean,
     job: GenerationJob,
     progress: (String) -> Unit,
@@ -28,7 +29,7 @@ internal fun decodeVocals(
     }
     if (!vocalSeparation) return FloatArray(pcm.size) { pcm[it] }
     progress("正在分离人声…")
-    return AcousticSession(models.resolve(GenerationModel.VOCALS.nameOnDisk), job).use { model ->
+    return AcousticSession(models.resolve(GenerationModel.VOCALS.nameOnDisk), runtimeDirectory, job).use { model ->
         DemucsVocals(job).separate(pcm, progress, model::predictVocals)
     }
 }

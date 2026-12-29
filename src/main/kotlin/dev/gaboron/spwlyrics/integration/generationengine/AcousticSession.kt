@@ -12,8 +12,12 @@ import kotlin.math.exp
 import kotlin.math.ln
 
 /** An invocation owns its native session. Only the ONNX environment is process-wide. */
-internal class AcousticSession(private val path: Path, private val job: GenerationJob) : AutoCloseable {
-    private val environment = OrtEnvironment.getEnvironment().apply { setTelemetry(false) }
+internal class AcousticSession(
+    private val path: Path,
+    runtimeDirectory: Path,
+    private val job: GenerationJob,
+) : AutoCloseable {
+    private val environment = GenerationRuntime.openEnvironment(runtimeDirectory)
     private var fallback = "未找到 DirectML 显卡"
     private val devices = if (!job.preferGpu) {
         emptyList()

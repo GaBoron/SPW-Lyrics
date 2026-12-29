@@ -8,6 +8,7 @@ import dev.gaboron.spwlyrics.application.generation.ReadingEdge
 import dev.gaboron.spwlyrics.integration.generationengine.AcousticSession
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationJob
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationModel
+import dev.gaboron.spwlyrics.integration.generationengine.GenerationRuntime
 import dev.gaboron.spwlyrics.integration.generationengine.SingingAlignment
 import dev.gaboron.spwlyrics.integration.generationengine.predictVocals
 import java.nio.FloatBuffer
@@ -59,10 +60,11 @@ internal object SingingAlignmentChecks {
 
     // Optional local smoke test. Uses an existing verified bundle and a writable model cache.
     private fun checkInstalled(directory: Path) {
+        val runtime = GenerationRuntime.current().prepareNativeDirectory(directory.resolveSibling("runtime"), GenerationJob())
         for (gpu in listOf(false, true)) {
             val job = GenerationJob(gpu) { println("Singing model device $it") }
             check(GenerationModel.HUBERT.verify(directory, job))
-            SingingAlignment(directory, job, FloatArray(44100 * 13), null).use { alignment ->
+            SingingAlignment(directory, runtime, job, FloatArray(44100 * 13), null).use { alignment ->
                 for ((index, text) in listOf("你好", "あい", "hello").withIndex()) {
                     val decode = alignment.prepare(FloatArray(16000), 3L + index * 3100, text)
                     check(decode(0, null, 1.0, null).isEmpty()) { "Matched silence: $text" }
@@ -70,7 +72,7 @@ internal object SingingAlignmentChecks {
             }
             if (GenerationModel.VOCALS.installedAt(directory)) {
                 check(GenerationModel.VOCALS.verify(directory, job))
-                AcousticSession(directory.resolve(GenerationModel.VOCALS.nameOnDisk), job).use { model ->
+                AcousticSession(directory.resolve(GenerationModel.VOCALS.nameOnDisk), runtime, job).use { model ->
                     val result = model.predictVocals(FloatBuffer.allocate(2 * 343980), FloatBuffer.allocate(4 * 2048 * 336))
                     check(result.time.remaining() == 2 * 343980 && result.frequency.remaining() == 4 * 2048 * 336)
                     check(result.time[0].isFinite() && result.frequency[0].isFinite())

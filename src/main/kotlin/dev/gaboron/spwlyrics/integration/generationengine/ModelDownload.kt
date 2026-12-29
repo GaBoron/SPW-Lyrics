@@ -19,28 +19,34 @@ import javax.net.ssl.SSLException
 
 internal class ModelDownload(
     private val url: URL,
-    private val model: GenerationModel,
+    private val label: String,
+    private val size: Long,
     private val job: GenerationJob,
     private val progress: (String) -> Unit,
 ) {
     fun save(path: Path) {
-        progress("正在连接 ${url.host} · ${model.label}…")
-        if (model.size < 8L * 1024 * 1024) return transfer(path, 1)
-        for (parts in listOf(64, 16, 4)) {
+        progress("正在连接 ${url.host} · $label…")
+        val plan = when {
+            size < 8L * 1024 * 1024 -> listOf(1)
+            size < 32L * 1024 * 1024 -> listOf(4, 1)
+            else -> listOf(64, 16, 4, 1)
+        }
+        for (index in plan.indices) {
+            val parts = plan[index]
             try {
                 transfer(path, parts)
                 return
             } catch (failure: ExecutionException) {
                 job.checkActive()
-                if (failure.cause !is IOException) throw failure
-                progress("${parts} 路下载失败，正在切换到 ${parts / 4} 路…")
+                if (failure.cause !is IOException || index == plan.lastIndex) throw failure
+                val next = plan[index + 1]
+                progress("${parts} 路下载失败，正在切换到 ${next} 路…")
             }
         }
-        transfer(path, 1)
     }
 
     private fun transfer(path: Path, parts: Int) {
-        val ranges = List(parts) { model.size * it / parts until model.size * (it + 1) / parts }
+        val ranges = List(parts) { size * it / parts until size * (it + 1) / parts }
         val connections = ConcurrentHashMap.newKeySet<HttpsURLConnection>()
         fun disconnect() = connections.forEach { it.disconnect() }
         val meter = Meter(parts)
@@ -82,20 +88,20 @@ internal class ModelDownload(
                 if (meter.parts > 1) connection.setRequestProperty("Range", "bytes=$offset-${range.last}")
                 val status = connection.responseCode
                 if (meter.parts > 1) {
-                    val expected = "bytes $offset-${range.last}/${model.size}"
+                    val expected = "bytes $offset-${range.last}/$size"
                     if (status != 206 || connection.getHeaderField("Content-Range") != expected) {
                         throw IOException("下载源未返回请求的分段（HTTP $status）。")
                     }
                 } else if (status != 200) {
-                    throw IOException("${model.label} 下载失败（HTTP $status）。")
+                    throw IOException("$label 下载失败（HTTP $status）。")
                 }
 
                 connection.inputStream.use { input ->
                     while (offset <= range.last) {
                         job.checkActive()
                         val count = input.read(bytes)
-                        if (count < 0) throw EOFException("模型分段不完整。")
-                        if (offset + count > range.last + 1) throw IOException("模型分段过长。")
+                        if (count < 0) throw EOFException("下载分段不完整。")
+                        if (offset + count > range.last + 1) throw IOException("下载分段过长。")
                         val buffer = ByteBuffer.wrap(bytes, 0, count)
                         while (buffer.hasRemaining()) offset += file.write(buffer, offset)
                         meter.add(count)
@@ -124,10 +130,10 @@ internal class ModelDownload(
             received += count
             val now = System.nanoTime()
             val elapsed = now - lastTick
-            if (elapsed < 250_000_000 && received != model.size) return
+            if (elapsed < 250_000_000 && received != size) return
             val rate = (received - lastBytes) * 1e9 / elapsed.coerceAtLeast(1)
-            progress("${url.host} · ${model.label} · ${parts} 路 · ${received * 100 / model.size}% · " +
-                "${byteSize(received)} / ${byteSize(model.size)} · ${byteSize(rate.toLong())}/s")
+            progress("${url.host} · $label · ${parts} 路 · ${received * 100 / size}% · " +
+                "${byteSize(received)} / ${byteSize(size)} · ${byteSize(rate.toLong())}/s")
             lastTick = now
             lastBytes = received
         }

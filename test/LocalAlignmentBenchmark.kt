@@ -9,6 +9,7 @@ import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationInput
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationJob
+import dev.gaboron.spwlyrics.integration.generationengine.GenerationRuntime
 import dev.gaboron.spwlyrics.integration.generationengine.SingingAlignment
 import dev.gaboron.spwlyrics.integration.generationengine.decodeVocals
 import dev.gaboron.spwlyrics.integration.generationengine.resampleVocals
@@ -31,6 +32,7 @@ internal object LocalAlignmentBenchmark {
         require(jitter in 0..1000)
         val models = path("SPW_MODELS")
         val job = GenerationJob { println(it) }
+        val runtime = GenerationRuntime.current().prepareNativeDirectory(models.resolveSibling("runtime"), job)
         val cases = Files.readAllLines(path("SPW_CASES")).withIndex().drop(first).take(count)
         require(cases.isNotEmpty())
         Files.newBufferedWriter(path("SPW_RESULTS"), StandardOpenOption.CREATE_NEW).use { writer ->
@@ -52,10 +54,10 @@ internal object LocalAlignmentBenchmark {
                     LyricLine(previous, text = it.text, agent = it.agent)
                 }
                 val input = GenerationInput(LyricsDocument(LyricsSource.LOCAL, LyricsFormat.LRC, lines))
-                val vocals = decodeVocals(Path.of(file), ffmpeg, models, false, job) {}
+                val vocals = decodeVocals(Path.of(file), ffmpeg, models, runtime, false, job) {}
                 val pcm = resampleVocals(vocals, job)
                 var estimated = emptySet<Int>()
-                val predictions = SingingAlignment(models, job, vocals, null).use { model ->
+                val predictions = SingingAlignment(models, runtime, job, vocals, null).use { model ->
                     alignJoint(pcm, input.targets, false, job::checkActive, {}, prepareWindow = model::prepare,
                         onEstimated = { estimated = it.toSet() })
                 }

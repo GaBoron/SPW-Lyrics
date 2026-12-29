@@ -27,11 +27,11 @@ internal fun GenerationSetup(controller: GenerationController) {
     if (state.phase != GenerationPhase.CONFIRM) return
     DesktopDialog(controller::cancel) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("下载自动打轴模型？")
+            Text("下载自动打轴组件？")
             state.missing.forEach { Text("${it.label} · ${byteSize(it.size)}") }
             LyricsStatus("音频和歌词只在本机处理。下载与打轴进度可在页面右下角查看。")
-            LyricsStatus(if (controller.options.mirrorFirst) "优先使用 ghfast.top 和 hf-mirror.net，失败后尝试官方源。"
-                else "优先使用官方源，失败后尝试镜像。")
+            LyricsStatus(if (controller.options.mirrorFirst) "优先使用 ghfast.top 和 hf-mirror.net，Windows 运行库使用 NuGet，失败后切换来源。"
+                else "优先使用官方源，失败后尝试备用来源。")
             LyricsActionBar {
                 DesktopButton("取消", controller::cancel)
                 DesktopButton("下载并继续", controller::prepare, primary = true)

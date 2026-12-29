@@ -67,6 +67,7 @@ internal fun unpackHubert(models: Path, job: GenerationJob): Path {
 
 internal class SingingAlignment(
     private val models: Path,
+    private val runtimeDirectory: Path,
     private val job: GenerationJob,
     private val vocals: FloatArray,
     private val language: String?,
@@ -127,7 +128,7 @@ internal class SingingAlignment(
     private fun infer(start: Long, end: Long): Block {
         val from = (start * 441 / 10).toInt()
         val until = (end * 441 / 10).toInt()
-        val model = hubert ?: AcousticSession(unpackHubert(models, job), job).also { hubert = it }
+        val model = hubert ?: AcousticSession(unpackHubert(models, job), runtimeDirectory, job).also { hubert = it }
         val count = until - from
         val (frames, edges) = model.predictOutputs(
             FloatBuffer.wrap(vocals, from, count).slice(), longArrayOf(1, count.toLong()),

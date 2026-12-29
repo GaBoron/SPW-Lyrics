@@ -6,7 +6,8 @@ import kotlin.math.sqrt
 
 /** MMS-FA takes one 16 kHz waveform and returns a log probability for every frame and symbol. */
 internal class MmsSession(models: Path, job: GenerationJob) : AutoCloseable {
-    private val session = AcousticSession(models.resolve("model_int8.onnx"), job)
+    private val runtime = GenerationRuntime.current().prepareNativeDirectory(models.resolveSibling("runtime"), job)
+    private val session = AcousticSession(models.resolve("model_int8.onnx"), runtime, job)
 
     fun predict(pcm: FloatArray): Array<FloatArray> {
         if (pcm.size < 400) return emptyArray() // receptive field of the convolutional frontend
