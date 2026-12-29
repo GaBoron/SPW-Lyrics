@@ -29,6 +29,7 @@ object RegressionChecks {
         LyricsCreditChecks.run()
         LrcCodecChecks.run()
         LyricsDiffChecks.run()
+        checkLyricsHighlighting()
         TimingTextChecks.run()
         AnalysisProcessChecks.run()
         BatchMetadataChecks.run()

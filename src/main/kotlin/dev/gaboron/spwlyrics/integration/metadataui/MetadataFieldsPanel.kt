@@ -35,7 +35,7 @@ internal fun MetadataFieldsPanel(controller: MetadataEditorController, modifier:
             Text("内嵌歌词", color = SaltTheme.colors.subText, style = SaltTheme.textStyles.sub)
             MetadataImportValue(state.draft.lyrics, state.importBefore?.lyrics.orEmpty(),
                 state.importBefore != null, String::isBlank) { value ->
-                MetadataTextArea(value, controller::lyrics, Modifier.fillMaxWidth().height(240.dp),
+                LyricsSourceArea(value, controller::lyrics, Modifier.fillMaxWidth().height(240.dp),
                     enabled = !state.busy, placeholder = "尚无内嵌歌词")
             }
             LyricsStatus("手动修改会取消对应在线项目的勾选；再次勾选可用在线内容替换。")

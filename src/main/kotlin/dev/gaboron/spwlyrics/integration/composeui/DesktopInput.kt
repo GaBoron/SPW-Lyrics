@@ -12,6 +12,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.Text
@@ -43,12 +44,13 @@ internal fun DesktopField(value: String, onValueChange: (String) -> Unit, modifi
 
 @Composable
 internal fun DesktopTextArea(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, placeholder: String = "", invalid: Boolean = false, growWithContent: Boolean = false) {
+    enabled: Boolean = true, placeholder: String = "", invalid: Boolean = false, growWithContent: Boolean = false,
+    visualTransformation: VisualTransformation = VisualTransformation.None) {
     val scroll = rememberScrollState()
     Box(modifier.inputSurface(invalid)) {
         val textModifier = if (growWithContent) Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)
             else Modifier.fillMaxWidth().padding(end = 12.dp).verticalScroll(scroll).padding(12.dp)
-        BasicTextField(value, onChange, textModifier,
+        BasicTextField(value, onChange, textModifier, visualTransformation = visualTransformation,
             readOnly = !enabled, textStyle = SaltTheme.textStyles.main.copy(color = DesktopColors.Text),
             cursorBrush = SolidColor(DesktopColors.Accent),
             decorationBox = { input -> Box { if (value.isEmpty()) Text(placeholder, color = DesktopColors.Muted); input() } })
