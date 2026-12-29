@@ -9,17 +9,26 @@ internal object SecondaryLyricsAligner {
         secondary: List<LyricLine>,
         toleranceMs: Long,
     ): List<LyricLine?> {
-        val usable = secondary.filter { it.text.isNotBlank() }
-        if (usable.isEmpty()) return List(originals.size) { null }
-
-        val timed = usable.filter { it.startMs != null }.sortedBy { it.startMs }
+        if (secondary.isEmpty()) return List(originals.size) { null }
+        val hasTimed = secondary.any { it.startMs != null }
+        val timed = secondary
+            .filter { it.startMs != null && !LyricsContentFilter.isPlaceholderSecondaryText(it.text) }
+            .sortedBy { it.startMs }
         if (timed.isEmpty()) {
-            return if (usable.size == originals.size) usable.map { it } else List(originals.size) { null }
+            if (hasTimed) return List(originals.size) { null }
+            if (secondary.size == originals.size) {
+                return secondary.map { line ->
+                    line.takeUnless { LyricsContentFilter.isPlaceholderSecondaryText(it.text) }
+                }
+            }
+            val usable = secondary.filter { !LyricsContentFilter.isPlaceholderSecondaryText(it.text) }
+            return if (usable.size == originals.size) usable else List(originals.size) { null }
         }
 
         var cursor = 0
-        return originals.map { original ->
-            val start = original.startMs ?: return@map null
+        return originals.mapIndexed { originalIndex, original ->
+            val start = original.startMs ?: return@mapIndexed null
+            val nextStart = originals.drop(originalIndex + 1).firstNotNullOfOrNull(LyricLine::startMs)
             while (cursor < timed.size && timed[cursor].startMs!! < start - toleranceMs) cursor++
 
             var bestIndex = -1
@@ -29,6 +38,7 @@ internal object SecondaryLyricsAligner {
                 val candidateStart = timed[index].startMs!!
                 if (candidateStart > start + toleranceMs) break
                 val distance = abs(candidateStart - start)
+                if (nextStart != null && abs(candidateStart - nextStart) < distance) break
                 if (distance < bestDistance) {
                     bestDistance = distance
                     bestIndex = index

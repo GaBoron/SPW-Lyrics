@@ -8,11 +8,14 @@ import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /** A slow endpoint cannot consume the fallback's entire budget. Only nonempty results are cached. */
-internal class QqSearchClient(http: ProviderHttp, private val timeoutMillis: Long = 5_000,
+internal class QqSearchClient(http: ProviderHttp, private val timeoutMillis: Long = 8_000,
     private val hedgeDelayMillis: Long = 900, private val nanoTime: () -> Long = System::nanoTime) : AutoCloseable {
     private val protocol = QqSearchProtocol(http)
     private val requests = Executors.newVirtualThreadPerTaskExecutor()
     private data class Cached(val rows: List<LyricsCandidate>, val created: Long)
+    private data class Attempt(val variant: QqSearchProtocol.Variant, val result: Result<List<LyricsCandidate>>)
+    @Volatile
+    private var preferredVariant: QqSearchProtocol.Variant? = null
     private val cache = object : LinkedHashMap<String, Cached>(16, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Cached>?): Boolean = size > 64
     }
@@ -24,9 +27,14 @@ internal class QqSearchClient(http: ProviderHttp, private val timeoutMillis: Lon
         synchronized(cache) {
             cache[key]?.takeIf { nanoTime() - it.created < TimeUnit.MINUTES.toNanos(2) }?.let { return it.rows.take(limit) }
         }
-        val completion = ExecutorCompletionService<Result<List<LyricsCandidate>>>(requests)
-        val pending = mutableListOf<Future<Result<List<LyricsCandidate>>>>()
-        val variants = QqSearchProtocol.Variant.entries
+        val completion = ExecutorCompletionService<Attempt>(requests)
+        val pending = mutableListOf<Future<Attempt>>()
+        val preferred = preferredVariant
+        val variants = if (preferred != null) {
+            listOf(preferred) + QqSearchProtocol.Variant.entries.filterNot { it == preferred }
+        } else {
+            QqSearchProtocol.Variant.entries
+        }
         val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         var nextLaunch = nanoTime()
         var finished = 0
@@ -35,7 +43,7 @@ internal class QqSearchClient(http: ProviderHttp, private val timeoutMillis: Lon
 
         fun launchNext() {
             val variant = variants[pending.size]
-            pending += completion.submit { runCatching { protocol.search(variant, key) } }
+            pending += completion.submit { Attempt(variant, runCatching { protocol.search(variant, key) }) }
             nextLaunch = nanoTime() + TimeUnit.MILLISECONDS.toNanos(hedgeDelayMillis)
         }
         try {
@@ -52,9 +60,10 @@ internal class QqSearchClient(http: ProviderHttp, private val timeoutMillis: Lon
                 }
                 finished++
                 val attempt = completed.get()
-                val rows = attempt.getOrElse { lastFailure = it; emptyList() }
-                if (attempt.isSuccess) validResponse = true
+                val rows = attempt.result.getOrElse { lastFailure = it; emptyList() }
+                if (attempt.result.isSuccess) validResponse = true
                 if (rows.isNotEmpty()) {
+                    if (attempt.variant != QqSearchProtocol.Variant.SMARTBOX) preferredVariant = attempt.variant
                     synchronized(cache) { cache[key] = Cached(rows.toList(), nanoTime()) }
                     return rows.take(limit)
                 }
@@ -72,6 +81,7 @@ internal class QqSearchClient(http: ProviderHttp, private val timeoutMillis: Lon
 
     override fun close() {
         requests.shutdownNow()
+        preferredVariant = null
         synchronized(cache) { cache.clear() }
     }
 }

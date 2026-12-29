@@ -194,7 +194,9 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                         indexHttp = ProviderHttpClient(connectTimeout = Duration.ofSeconds(5), requestTimeout = Duration.ofSeconds(30)),
                     )
                 },
-                performance.measure(Operation.QQ) { QqMusicProvider(http) },
+                performance.measure(Operation.QQ) {
+                    QqMusicProvider(ProviderHttpClient(connectTimeout = Duration.ofSeconds(3), requestTimeout = Duration.ofSeconds(8)))
+                },
                 performance.measure(Operation.LRCLIB) { LrclibProvider(http, pluginVersion) },
                 performance.measure(Operation.LUNABEAT) {
                     LunaBeatProvider(

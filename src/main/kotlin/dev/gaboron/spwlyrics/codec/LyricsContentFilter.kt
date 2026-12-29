@@ -66,14 +66,29 @@ object LyricsContentFilter {
             if (collectCredit(line.text) || beforeLyrics && isTitleCard(line.text, title, artists)) return@mapNotNull null
             if (line.text.isNotBlank()) beforeLyrics = false
             line.copy(
-                translation = line.translation?.takeUnless(::collectCredit),
-                romanization = line.romanization?.takeUnless(::collectCredit),
+                translation = cleanSecondaryText(line.translation)?.takeUnless(::collectCredit),
+                romanization = cleanSecondaryText(line.romanization)?.takeUnless(::collectCredit),
             )
         }
         val metadata = if (credits.isEmpty()) document.metadata - "credits"
             else document.metadata + ("credits" to credits.toList())
         return document.copy(lines = lines, metadata = metadata)
             .takeIf { cleaned -> cleaned.lines.any { it.text.isNotBlank() } }
+    }
+
+    fun isPlaceholderSecondaryText(value: String): Boolean {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return true
+        return trimmed.all { ch -> ch.isWhitespace() || ch == '/' || ch == '\\' || ch == '／' || ch == '＼' }
+    }
+
+    internal fun cleanSecondaryText(value: String?): String? {
+        if (value.isNullOrBlank()) return null
+        val kept = value.lineSequence()
+            .map(String::trim)
+            .filter { it.isNotEmpty() && !isPlaceholderSecondaryText(it) }
+            .toList()
+        return kept.takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
     internal fun creditFields(document: LyricsDocument): List<Pair<String, String>> =
