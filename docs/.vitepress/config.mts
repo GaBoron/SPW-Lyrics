@@ -12,6 +12,9 @@ export default defineConfig({
   title: 'SPW Lyrics',
   description: '在椒盐音乐 Windows 版里找歌词、校准时间、整理歌曲，或接入自己的播放器。',
   base,
+  head: [
+    ['link', { rel: 'icon', type: 'image/svg+xml', href: base + 'assets/spw-lyrics-logo.svg' }],
+  ],
   markdown: {
     config(md) {
       // The notices are also shipped verbatim in the plugin, with repository-relative links.
