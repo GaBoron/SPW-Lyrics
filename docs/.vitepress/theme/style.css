@@ -98,4 +98,21 @@
 
 .vp-doc div[class*="language-"] code {
   width: 100%;
+  position: relative;
+  padding-left: 6ch;
+  counter-reset: source-line;
+}
+
+/* Shiki emits one span per source line, even when the text wraps. */
+.vp-doc pre code > .line::before {
+  counter-increment: source-line;
+  content: counter(source-line);
+  position: absolute;
+  left: 0;
+  width: 4ch;
+  text-align: right;
+  color: var(--vp-c-text-3);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  pointer-events: none;
 }
