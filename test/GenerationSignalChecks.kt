@@ -1,13 +1,18 @@
 package dev.gaboron.spwlyrics.regression
 
 import dev.gaboron.spwlyrics.application.generation.GenerationSignal
+import dev.gaboron.spwlyrics.codec.HannFft
+import dev.gaboron.spwlyrics.codec.TimingSpectrumAnalysis
+import dev.gaboron.spwlyrics.domain.TimingPcm
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
 internal object GenerationSignalChecks {
     fun run() {
+        windowedSpectrum()
         val pcm = FloatArray(16000) { sample ->
             fun tone(hz: Int) = sin(2 * PI * sample * hz / 16000).toFloat()
             when (sample / 16) {
@@ -49,6 +54,38 @@ internal object GenerationSignalChecks {
             GenerationSignal.analyze(pcm, true) { if (++polls == 3) throw InterruptedException() }
         }
         check(cancelled.exceptionOrNull() is InterruptedException)
+    }
+
+    private fun windowedSpectrum() {
+        val samples = FloatArray(1345) { sin(it * .17).toFloat() }
+        for (size in listOf(256, 1024)) {
+            val fft = HannFft(size)
+            // Compare reused frames to a direct DFT, including zero padding at both edges.
+            for (center in listOf(0, 672, samples.lastIndex)) {
+                fft.transform(samples, center)
+                for (bin in listOf(0, 1, 7, 28, size / 2, size - 1)) {
+                    var real = 0.0
+                    var imaginary = 0.0
+                    for (i in 0 until size) {
+                        val sample = samples.getOrElse(center + i - size / 2) { 0f }
+                        val value = sample * (.5 - .5 * cos(2 * PI * i / (size - 1)))
+                        val angle = -2 * PI * bin * i / size
+                        real += value * cos(angle)
+                        imaginary += value * sin(angle)
+                    }
+                    check(abs(fft.real[bin] - real) < 1e-9 && abs(fft.imaginary[bin] - imaginary) < 1e-9)
+                }
+            }
+        }
+        // A centered impulse has equal magnitude in every bin, including repeated low bands.
+        val impulse = FloatArray(513).also { it[0] = 1f }
+        val spectrum = TimingSpectrumAnalysis.analyze(TimingPcm(0, 48000, impulse))
+        check(spectrum.columns == 5 && spectrum.peaks.contentEquals(floatArrayOf(1f, 0f, 0f, 0f, 0f)))
+        for (band in 0 until spectrum.bands) {
+            val first = band * spectrum.columns
+            check(spectrum.levels[first] == 142.toByte())
+            check(spectrum.levels[first + 4].toInt() == 0)
+        }
     }
 
     private fun dropoutsAndClipping() {

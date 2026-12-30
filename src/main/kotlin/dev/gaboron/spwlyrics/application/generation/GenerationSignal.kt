@@ -1,6 +1,6 @@
 package dev.gaboron.spwlyrics.application.generation
 
-import dev.gaboron.spwlyrics.codec.TimingSpectrumAnalysis
+import dev.gaboron.spwlyrics.codec.HannFft
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -192,11 +192,11 @@ private class VocalSpectrum {
     var spread = 0f
     var brightness = 0f
     var formantShift = 0f
-    private val real = DoubleArray(256)
-    private val imaginary = DoubleArray(real.size)
-    private val window = DoubleArray(real.size) { .5 - .5 * cos(2 * PI * it / (real.size - 1)) }
-    private val previous = DoubleArray(real.size / 2)
+    private val fft = HannFft(256)
+    private val previous = DoubleArray(fft.real.size / 2)
     private val wave = DoubleArray(160)
+    private val filtered = DoubleArray(wave.size)
+    private var previousCenter = -1
     private val correlations = DoubleArray(64)
     private val resonances = VocalResonances()
     // Windowed-sinc low-pass before 4:1 decimation, to keep sibilants out of the F0 band.
@@ -206,9 +206,9 @@ private class VocalSpectrum {
     }
 
     fun measure(pcm: FloatArray, center: Int) {
-        for (i in real.indices) real[i] = window[i] * pcm.getOrElse(center - real.size / 2 + i) { 0f }
-        imaginary.fill(0.0)
-        TimingSpectrumAnalysis.fft(real, imaginary)
+        fft.transform(pcm, center)
+        val real = fft.real
+        val imaginary = fft.imaginary
         var total = 0.0
         var treble = 0.0
         for (k in 1 until previous.size) {
@@ -240,16 +240,21 @@ private class VocalSpectrum {
     // Use the first strong normalized autocorrelation maximum
     // over 40 ms (roughly 65–800 Hz). Avoid choosing integer multiples of the period.
     private fun estimatePitch(pcm: FloatArray, center: Int) {
-        var mean = 0.0
-        for (i in wave.indices) {
+        // Only reuse raw filter outputs on the same decimation grid. A short final hop
+        // may shift that grid, and each frame needs its own mean in sample order.
+        val shiftSamples = center - previousCenter
+        val sameGrid = previousCenter >= 0 && shiftSamples in 1 until filtered.size * 4 && shiftSamples % 4 == 0
+        val reuse = if (sameGrid) filtered.size - shiftSamples / 4 else 0
+        if (reuse > 0) filtered.copyInto(filtered, startIndex = filtered.size - reuse)
+        previousCenter = center
+        for (i in reuse until filtered.size) {
             val start = center - 320 + i * 4
             var sum = 0.0
             for (j in lowPass.indices) sum += lowPass[j] * pcm.getOrElse(start + j - 10) { 0f }
-            wave[i] = sum
-            mean += sum
+            filtered[i] = sum
         }
-        mean /= wave.size
-        for (i in wave.indices) wave[i] -= mean
+        val mean = filtered.sum() / filtered.size
+        for (i in wave.indices) wave[i] = filtered[i] - mean
         var best = 0.0
         for (lag in 4..63) {
             var cross = 0.0
