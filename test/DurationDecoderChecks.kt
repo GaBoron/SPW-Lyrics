@@ -25,6 +25,12 @@ internal object DurationDecoderChecks {
     )
 
     private fun variantsAndGaps() {
+        // Unreachable spellings must not inherit a path from a previous phone or word.
+        val units = listOf(AlignmentUnit("A", "abc", "z"), AlignmentUnit("B", "xyz", "d"), AlignmentUnit("C", "ef", "z"))
+        val paths = decodePronunciations(tensor("abc_d_ef"), 0, ids, units, 0, 160.0, null, completeLine = true)
+        check(paths.isNotEmpty() && paths.all { it.readings == listOf("abc", "d", "ef") })
+        check(decodePronunciations(tensor("abc_d___"), 0, ids, units, 0, 160.0, null, completeLine = true).isEmpty())
+
         val mixed = AlignmentPronunciation.units("今日 かな", "auto")
         check(pronunciationEdges(mixed, 0).map { it.spelling }.containsAll(listOf("kyou", "jinri")))
         check(AlignmentPronunciation.units("今日 かな", "ja").first().alternate == null)
@@ -149,7 +155,7 @@ internal object DurationDecoderChecks {
         check(search("im", "i'm").first().words.single().text == "i'm")
 
         val options = search("_a_x_a_", "a")
-        check(options.map { it.words.single().startMs }.containsAll(listOf(1020L, 1100L)))
+        check(options.take(2).map { it.words.single().startMs } == listOf(1020L, 1100L))
         check(options.size <= 5 && options.all { it.cost in 0.0..1.0 })
         check(search("a_ab", "a", "b").first().words.size == 2)
         check(search("a__x__b", "a", "b").first().words == listOf(

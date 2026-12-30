@@ -189,10 +189,11 @@ internal fun decodePronunciations(
     val search = DurationSearch(frames, blank, startMs, durationMs, expectedOnsetMs, checkActive, signal, useDuration,
         LabelEvidence(frames, blank, letters.values.filter { it in 0 until width && it != blank }), phones, completeLine)
     var current = Array(frames.size + 1) { Beam() }
+    var next = Array(frames.size + 1) { Beam() }
     current[0].offer(Path(rate = tempoScale.coerceIn(0.65, 1.6)))
     for ((i, edges) in graph.withIndex()) {
         checkActive()
-        val next = Array(frames.size + 1) { Beam() }
+        for (beam in next) beam.clear()
         // An epsilon edge represents an unsung unit. It competes for the whole line, but a winning
         // skip sends the source line to review instead of removing text or inventing word times.
         val skipCost = 2.5 + 5.5 * edges.minOf { it.spelling.length }
@@ -210,7 +211,9 @@ internal fun decodePronunciations(
             }
             search.finish(layer, next, edge.spelling)
         }
+        val previous = current
         current = next
+        next = previous
     }
     return search.results(current, units)
 }
@@ -255,11 +258,17 @@ private class DurationSearch(
         maxOf(silence, best - minOf(5.0, 1.4 + 0.35 * (best - silence)))
     }
 
+    // A spelling only reads the previous phone layer. Keep both layers separate from
+    // the word beams, which must survive until every alternative spelling has finished.
+    private fun phoneLayer() = Array(frames.size + 1) { Beam(if (it == 0) BEAM_MARGIN else margin[it - 1]) }
+    private val firstLayer = phoneLayer()
+    private val secondLayer by lazy(LazyThreadSafetyMode.NONE) { phoneLayer() }
+
     fun advance(
         input: Array<Beam>, id: Int, kind: Dwell, first: Boolean, previous: AlignmentUnit?, penalty: Double,
     ): Array<Beam> {
         val vowel = kind == Dwell.VOWEL
-        val output = Array(frames.size + 1) { Beam(if (it == 0) BEAM_MARGIN else margin[it - 1]) }
+        val output = if (input === firstLayer) secondLayer else firstLayer
         val gapRate = when {
             !useDuration -> 0.0
             !first -> 0.05
@@ -284,6 +293,8 @@ private class DurationSearch(
                 (!completeLine || raw > frames[t][blank] && raw >= frames[t][peakId[t]] - 3.5)
             val entering = if (t == 0) 0.0 else (raw - frames[t - 1][id]).coerceIn(-4.0, 4.0) * 0.035
             val next = output[t + 1]
+            // Slot zero is always empty. Clear each later slot before its first write.
+            next.clear()
             // Waiting paths have consumed at least one intervening frame. Equal adjacent CTC
             // labels may not transition directly; they need a blank (or a different filler).
             // Prune uncompetitive starts against the local blank/filler path, not an absolute
@@ -292,7 +303,8 @@ private class DurationSearch(
                 (t == frames.lastIndex || raw > frames[t + 1][id])
             if (gain >= -BEAM_MARGIN || localPeak) for (source in 0..1) {
                 val entries = if (source == 0) input[t] else waiting
-                for (p in entries) {
+                for (index in entries.indices) {
+                    val p = entries[index]
                     if (source == 0 && p.lastId == id && phones == null) continue
                     val startCost = if (!first) 0.0 else penalty + (if (p.tail == null) prior[t] else 0.0) - 0.45 * onset[t]
                     val separation = if (source == 1) toll else 0.0
@@ -309,7 +321,9 @@ private class DurationSearch(
                     ))
                 }
             }
-            for (p in output[t]) {
+            val active = output[t]
+            for (index in active.indices) {
+                val p = active[index]
                 val elapsed = (ms[t] - ms[p.phoneStart]) / p.rate
                 val after = (ms[t + 1] - ms[p.phoneStart]) / p.rate
                 val durationCost = if (useDuration) kind.continuation(elapsed, after, sustain[t]) else 0.0
@@ -336,7 +350,9 @@ private class DurationSearch(
                 else -> 3.0
             }
             val cost = gapRate * (duration / 20.0) * (1 + 2 * sustain[t] + insertion)
-            for (p in input[t]) {
+            val incoming = input[t]
+            for (index in incoming.indices) {
+                val p = incoming[index]
                 val same = p.lastId == id
                 val blankCost = if (same && raw >= background[t]) background[t] - frames[t][blank] else 0.0
                 val adjusted = p.score + toll - blankCost
@@ -355,7 +371,9 @@ private class DurationSearch(
     fun finish(input: Array<Beam>, output: Array<Beam>, spelling: String) {
         val shape = SyllableShape(spelling, phones?.kinds.orEmpty())
         for (t in 1..frames.size) {
-            for (p in input[t]) {
+            val entries = input[t]
+            for (index in entries.indices) {
+                val p = entries[index]
                 val span = ms[t] - ms[p.wordStart]
                 if (span <= 0 || !p.supported || p.unitGain < -7.5 * spelling.length) continue
                 val ending = if (t == frames.size || p.holding) 0.0
@@ -379,14 +397,24 @@ private class DurationSearch(
     }
 
     fun results(ends: Array<Beam>, units: List<AlignmentUnit>): List<AcousticMatch> {
-        val ordered = ends.asSequence().flatMap { it.asSequence() }.sortedByDescending { it.score }.iterator()
-        if (!ordered.hasNext()) return emptyList()
-        val best = ordered.next()
+        // Each beam is already ordered. Filter by the global margin before sorting,
+        // preserving frame order for ties and keeping missing paths in the competition.
+        val bestScore = ends.maxOf { it.firstOrNull()?.score ?: Double.NEGATIVE_INFINITY }
+        if (bestScore.isNaN()) return emptyList()
+        val candidates = ArrayList<Path>()
+        for (beam in ends) {
+            for (index in beam.indices) {
+                val path = beam[index]
+                if (path.score < bestScore - BEAM_MARGIN) break
+                candidates.add(path)
+            }
+        }
+        candidates.sortByDescending { it.score }
+        val best = candidates.firstOrNull() ?: return emptyList()
         if (best.missing) return emptyList()
         val pauses = units.map { it.pauseAfter }
         val result = mutableListOf<AcousticMatch>()
-        var p = best
-        while (p.score >= best.score - BEAM_MARGIN) {
+        for (p in candidates) {
             if (!p.missing) {
                 val path = generateSequence(p.tail) { it.previous }.toList().asReversed()
                 val words = path.mapIndexed { i, s -> LyricWord(ms[s.from], ms[s.until], units[i].text) }
@@ -398,8 +426,7 @@ private class DurationSearch(
                         (1 - confidence + 0.5 * loss).coerceIn(0.0, 1.0))
                 }
             }
-            if (result.size == KEEP || !ordered.hasNext()) break
-            p = ordered.next()
+            if (result.size == KEEP) break
         }
         return result
     }
