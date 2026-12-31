@@ -5,6 +5,7 @@ import dev.gaboron.spwlyrics.domain.LyricWord
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsFormat
 import dev.gaboron.spwlyrics.domain.LyricsSource
+import dev.gaboron.spwlyrics.integration.generationengine.DownloadProxy
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationEngine
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationInput
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationJob
@@ -17,6 +18,8 @@ import dev.gaboron.spwlyrics.integration.generationui.GenerationPhase
 import dev.gaboron.spwlyrics.storage.LyricsUiStateStore
 import java.awt.EventQueue
 import java.io.ByteArrayOutputStream
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.nio.file.Files
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
@@ -28,8 +31,22 @@ internal object GenerationEngineChecks {
         backgroundDrafts()
         preservedRows()
         noImplicitSetup()
+        downloadProxies()
         runtimeSelectionAndArchive()
         cancellation()
+    }
+
+    private fun downloadProxies() {
+        val expected = Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved("127.0.0.1", 7890))
+        check(DownloadProxy.parse("127.0.0.1:7890") == expected)
+        check(DownloadProxy.parse("http://127.0.0.1:7890/") == expected)
+        check(DownloadProxy.parse("http=localhost:80; https=127.0.0.1:7890") == expected)
+        check(DownloadProxy.parse("http=localhost:80") == null)
+        check(DownloadProxy.parse("http://user:pass@localhost:8000") == null)
+        check(DownloadProxy.parse("localhost:65536") == null)
+        check(DownloadProxy.excluded("hf-mirror.net", "localhost;hf-*.net;<local>", ';'))
+        check(DownloadProxy.excluded("cdn.huggingface.co", "localhost,.huggingface.co:443", ','))
+        check(!DownloadProxy.excluded("huggingface.co", "face.co", ','))
     }
 
     private fun backgroundDrafts() {

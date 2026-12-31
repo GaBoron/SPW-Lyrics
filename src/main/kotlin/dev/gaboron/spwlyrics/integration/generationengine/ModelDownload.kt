@@ -2,6 +2,8 @@ package dev.gaboron.spwlyrics.integration.generationengine
 
 import java.io.EOFException
 import java.io.IOException
+import java.net.Proxy
+import java.net.ProxySelector
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URL
@@ -26,26 +28,32 @@ internal class ModelDownload(
 ) {
     fun save(path: Path) {
         progress("正在连接 ${url.host} · $label…")
-        val plan = when {
-            size < 8L * 1024 * 1024 -> listOf(1)
-            size < 32L * 1024 * 1024 -> listOf(4, 1)
-            else -> listOf(64, 16, 4, 1)
+        // Keep the host's routing first. A JVM configured for direct access can miss
+        // a Windows proxy enabled after the player started.
+        val routes = sequence {
+            if (size >= 8L * 1024 * 1024) yield(4 to null)
+            yield(1 to null)
+            if (ProxySelector.getDefault()?.select(url.toURI()).orEmpty().all { it == Proxy.NO_PROXY }) {
+                for (proxy in DownloadProxy.alternatives(url.host)) yield(1 to proxy)
+            }
         }
-        for (index in plan.indices) {
-            val parts = plan[index]
+        var lastFailure: IOException? = null
+        for ((parts, proxy) in routes) {
+            job.checkActive()
+            if (proxy != null) progress("正在通过代理连接 ${url.host}…")
+            else if (parts == 1 && lastFailure != null) progress("分段下载失败，正在切换到单路下载…")
             try {
-                transfer(path, parts)
+                transfer(path, parts, proxy)
                 return
             } catch (failure: ExecutionException) {
                 job.checkActive()
-                if (failure.cause !is IOException || index == plan.lastIndex) throw failure
-                val next = plan[index + 1]
-                progress("${parts} 路下载失败，正在切换到 ${next} 路…")
+                lastFailure = failure.cause as? IOException ?: throw failure
             }
         }
+        throw IOException("${url.host}（${lastFailure?.message}）", lastFailure)
     }
 
-    private fun transfer(path: Path, parts: Int) {
+    private fun transfer(path: Path, parts: Int, proxy: Proxy?) {
         val ranges = List(parts) { size * it / parts until size * (it + 1) / parts }
         val connections = ConcurrentHashMap.newKeySet<HttpsURLConnection>()
         fun disconnect() = connections.forEach { it.disconnect() }
@@ -56,7 +64,7 @@ internal class ModelDownload(
                     val completed = ExecutorCompletionService<Unit>(executor)
                     try {
                         ranges.forEach { range ->
-                            completed.submit { fetch(range, file, meter, connections) }
+                            completed.submit { fetch(range, file, meter, connections, proxy) }
                         }
                         repeat(parts) { completed.take().get() }
                     } finally {
@@ -73,12 +81,13 @@ internal class ModelDownload(
         file: FileChannel,
         meter: Meter,
         connections: MutableSet<HttpsURLConnection>,
+        proxy: Proxy?,
     ) {
         var offset = range.first
         val bytes = ByteArray(128 * 1024)
         for (attempt in 0..2) {
             job.checkActive()
-            val connection = url.openConnection() as HttpsURLConnection
+            val connection = (if (proxy == null) url.openConnection() else url.openConnection(proxy)) as HttpsURLConnection
             connections.add(connection)
             try {
                 job.checkActive()

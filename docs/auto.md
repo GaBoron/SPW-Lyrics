@@ -12,6 +12,8 @@
 
 - **首次使用**时，弹窗列出缺少的推理运行库和模型，点「下载并继续」即可。仅下载当前系统架构所需的 ONNX Runtime（Windows x64 DirectML 约 12 MiB，Linux x64 CPU 约 8 MiB），HubertFA 和词典约 245 MiB（解压另需约 396 MiB）。韩语使用近似发音。默认开启人声分离，另需下载约 172 MiB。下载时显示大小、百分比和速度，校验通过后可离线使用。音频和歌词都在本机处理。
 - **下载失败**时，在「打轴设置」切换「优先使用大陆镜像」，或点「校验并修复引擎与模型」。HubertFA 和 Linux 运行库使用 ghfast.top 镜像，人声分离模型 HTDemucs 使用 hf-mirror.net 镜像，Windows 运行库使用 NuGet，下载失败时会在备用源与官方源之间自动切换。
+- **提示连接被重置或拒绝**时，如果使用代理，请确认 Windows 系统代理已开启且端口可用，再点修复。插件会先按播放器的网络设置下载，直连失败后会尝试 Windows 手动代理和 `HTTPS_PROXY` 指定的 HTTP 代理。
+- **只有 HTDemucs 下载失败**时，可暂时关闭「人声分离」，直接用原曲打轴。也可手动从[镜像](https://hf-mirror.net/timcsy/demucs-web-onnx/resolve/92e33df61cfc9eb820272aaa62d2ef6dcf4d950d/htdemucs_embedded.onnx)或[原站](https://huggingface.co/timcsy/demucs-web-onnx/resolve/92e33df61cfc9eb820272aaa62d2ef6dcf4d950d/htdemucs_embedded.onnx)下载 `htdemucs_embedded.onnx`。在 Windows 上，等下载任务结束后，将文件原名放入 `%LOCALAPPDATA%\SPW Lyrics\自动生成歌词\引擎\models`，开启人声分离后点「校验并修复引擎与模型」。校验通过的文件会直接复用。
 
 ## 试听和修正
 
