@@ -2,7 +2,6 @@ package dev.gaboron.spwlyrics.integration.metadataui
 
 import dev.gaboron.spwlyrics.integration.tutorialui.tutorialTarget
 
-import androidx.compose.animation.*
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
@@ -30,26 +29,26 @@ internal fun MetadataEditorContent(controller: MetadataEditorController, timing:
     var metadataExpanded by rememberSaveable { mutableStateOf(true) }
     val shownPage = tutorial?.let { if (it.fields) 0 else 1 } ?: page
     LaunchedEffect(state.importId) { importPage = 1 }
-    val gap by animateDpAsState(if (focused) 4.dp else 16.dp, tween(220), label = "editor density")
-    val paneGap by animateDpAsState(if (focused) 0.dp else 12.dp, tween(220), label = "editor pane gap")
+    val gap by animateDpAsState(if (focused) 4.dp else 16.dp, tween(motionMillis(220)), label = "editor density")
+    val paneGap by animateDpAsState(if (focused) 0.dp else 12.dp, tween(motionMillis(220)), label = "editor pane gap")
     Column(Modifier.fillMaxSize().onPreviewKeyEvent {
         if (it.type == KeyEventType.KeyDown && it.isCtrlPressed && it.key == Key.S) { controller.save(); true }
         else if (it.type == KeyEventType.KeyDown && it.key == Key.F5) { controller.reload(); true }
         else false
     }, verticalArrangement = Arrangement.spacedBy(gap)) {
-        AnimatedVisibility(!focused, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+        LyricsDisclosure(!focused) {
             MetadataFileBar(controller)
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val wide = maxWidth >= 1000.dp
             val importWidth = (maxWidth - 24.dp) / 2
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(paneGap)) {
-                AnimatedVisibility(!wide && !focused, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                LyricsDisclosure(!wide && !focused) {
                     if (importing) LyricsTabs(listOf("当前草稿", "在线元数据"), importPage, { importPage = it })
                     else LyricsTabs(listOf("歌曲信息", "内嵌歌词"), shownPage, { page = it })
                 }
                 Row(Modifier.weight(1f).fillMaxWidth()) {
-                    AnimatedVisibility(wide && !focused, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+                    LyricsLeadingPane(wide && !focused) {
                         Row {
                             MetadataSidebar(controller, metadataExpanded || tutorial?.fields == true, { metadataExpanded = it }, Modifier.fillMaxHeight(),
                                 importWidth = if (importing) importWidth else null)

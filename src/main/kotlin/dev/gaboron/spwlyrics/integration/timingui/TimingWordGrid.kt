@@ -1,11 +1,6 @@
 package dev.gaboron.spwlyrics.integration.timingui
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -20,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.*
 import dev.gaboron.spwlyrics.application.PlayingTimingWords
 import dev.gaboron.spwlyrics.codec.TimingPronunciation
+import dev.gaboron.spwlyrics.integration.workspace.LyricsDisclosure
 
 @Composable
 internal fun TimingWordGrid(controller: LyricsTimingController, playing: PlayingTimingWords, follow: Boolean,
@@ -58,7 +54,7 @@ internal fun TimingWordGrid(controller: LyricsTimingController, playing: Playing
                         Column(Modifier.width(108.dp).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             TimingTimeLabel(line.start, start = true)
-                            AnimatedVisibility(line.id in state.skipped, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                            LyricsDisclosure(line.id in state.skipped) {
                                 Text("已跳过", style = SaltTheme.textStyles.sub, color = SaltTheme.colors.subText)
                             }
                             TimingTimeLabel(line.end, start = false)

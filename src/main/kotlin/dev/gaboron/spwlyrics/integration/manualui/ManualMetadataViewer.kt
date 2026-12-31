@@ -1,6 +1,5 @@
 package dev.gaboron.spwlyrics.integration.manualui
 
-import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
@@ -31,7 +30,7 @@ internal fun ManualMetadataViewer(state: ManualSearchState, maxBodyHeight: Dp, f
             count == 0 -> "暂无元数据"
             else -> "$count 项"
         })
-        AnimatedVisibility(expanded || forceExpanded, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        LyricsDisclosure(expanded || forceExpanded) {
             Box(Modifier.fillMaxWidth().heightIn(max = maxBodyHeight)) {
                 SelectionContainer {
                     Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(16.dp).padding(end = 12.dp),

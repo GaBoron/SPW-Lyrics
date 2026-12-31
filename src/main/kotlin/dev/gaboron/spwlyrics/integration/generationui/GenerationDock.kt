@@ -1,6 +1,5 @@
 package dev.gaboron.spwlyrics.integration.generationui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -18,9 +17,10 @@ import com.moriafly.salt.ui.Text
 import dev.gaboron.spwlyrics.integration.composeui.DesktopButton
 import dev.gaboron.spwlyrics.integration.composeui.DesktopGlyph
 import dev.gaboron.spwlyrics.integration.hostui.WorkspaceInputSurface
+import dev.gaboron.spwlyrics.integration.workspace.LyricsDisclosure
+import dev.gaboron.spwlyrics.integration.workspace.LyricsStatus
 import dev.gaboron.spwlyrics.integration.workspace.LyricsToolPage
 import dev.gaboron.spwlyrics.integration.workspace.LyricsWorkspace
-import dev.gaboron.spwlyrics.integration.workspace.LyricsStatus
 
 /** Lives outside the workspace transition, above the reserved player controls. */
 internal fun LyricsWorkspace.dockTitle(): String? {
@@ -57,7 +57,7 @@ internal fun GenerationDock(workspace: LyricsWorkspace, title: String, modifier:
     var expanded by remember { mutableStateOf(false) }
     Column(modifier.padding(start = 16.dp, end = 20.dp, top = 12.dp, bottom = 112.dp),
         horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        AnimatedVisibility(expanded, Modifier.weight(1f, fill = false)) {
+        LyricsDisclosure(expanded, Modifier.weight(1f, fill = false), Alignment.Bottom) {
             val shape = RoundedCornerShape(18.dp)
             WorkspaceInputSurface(Modifier.width(440.dp).shadow(10.dp, shape)
                 .background(SaltTheme.colors.popup, shape).border(1.dp, SaltTheme.colors.stroke, shape)) {

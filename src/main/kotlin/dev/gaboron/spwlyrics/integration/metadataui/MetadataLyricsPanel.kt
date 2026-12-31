@@ -2,9 +2,9 @@ package dev.gaboron.spwlyrics.integration.metadataui
 
 import dev.gaboron.spwlyrics.integration.tutorialui.tutorialTarget
 
-import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.gaboron.spwlyrics.integration.workspace.*
@@ -38,7 +38,7 @@ internal fun MetadataLyricsPanel(controller: MetadataEditorController, timing: L
                 }
             }
         }
-        AnimatedVisibility(!focused, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+        LyricsDisclosure(!focused, anchor = Alignment.Bottom) {
             LyricsStatus(state.previewError ?: if (state.validating) "正在解析歌词…"
                 else "${state.preview?.lines?.size ?: 0} 行歌词 · 修改保存在草稿中，写入后才会更新歌曲文件。", state.previewError != null)
         }

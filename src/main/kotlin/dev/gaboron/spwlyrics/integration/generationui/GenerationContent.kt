@@ -3,7 +3,9 @@ package dev.gaboron.spwlyrics.integration.generationui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -82,7 +84,7 @@ internal fun GenerationFeedback(controller: GenerationController) {
             if (queue || editing) DesktopButton("停止打轴", controller::cancel)
         }
         if (editing || queue || state.single && state.error == null && showLast) {
-            state.line?.let { SplitPreview(it) }
+            state.line?.let { line -> key(state.selected?.path, state.editorPath) { SplitPreview(line) } }
         }
     }
 }
@@ -90,12 +92,17 @@ internal fun GenerationFeedback(controller: GenerationController) {
 /** Each update contains a real acoustic match. The next line never waits for an animation. */
 @Composable
 private fun SplitPreview(line: AlignmentPreview) {
-    val reveal = remember(line) { Animatable(0f) }
-    LaunchedEffect(line) { reveal.animateTo(1f, tween(300, easing = LinearEasing)) }
+    val reduced = LocalReducedMotion.current
+    val reveal = remember(line, reduced) { Animatable(if (reduced) 1f else 0f) }
+    if (!reduced) LaunchedEffect(line) { reveal.animateTo(1f, tween(300, easing = LinearEasing)) }
     val accent = SaltTheme.colors.highlight
-    val fraction = (line.index + 1f) / line.count
-    Box(Modifier.fillMaxWidth().height(3.dp).background(SaltTheme.colors.stroke)) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(accent))
+    val fraction by animateFloatAsState(
+        (line.index + 1f) / line.count.coerceAtLeast(1),
+        progressMotion(),
+        label = "alignment progress",
+    )
+    Canvas(Modifier.fillMaxWidth().height(3.dp).background(SaltTheme.colors.stroke)) {
+        drawRect(accent, size = size.copy(width = size.width * fraction.coerceIn(0f, 1f)))
     }
     FlowRow(Modifier.fillMaxWidth().heightIn(min = 32.dp, max = 72.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp), maxLines = 2) {

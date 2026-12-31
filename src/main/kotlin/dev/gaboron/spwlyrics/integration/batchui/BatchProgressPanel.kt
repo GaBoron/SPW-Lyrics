@@ -30,6 +30,8 @@ import dev.gaboron.spwlyrics.integration.tutorialui.tutorialTarget
 import dev.gaboron.spwlyrics.integration.workspace.ExportLogsLink
 import dev.gaboron.spwlyrics.integration.workspace.LyricsSection
 import dev.gaboron.spwlyrics.integration.workspace.LyricsTransition
+import dev.gaboron.spwlyrics.integration.workspace.motionMillis
+import dev.gaboron.spwlyrics.integration.workspace.progressMotion
 
 /** On-demand task progress card with lifecycle controls anchored beside the status summary. */
 @Composable
@@ -45,7 +47,7 @@ internal fun BatchProgressPanel(
     onViewFailed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val progress by animateFloatAsState(summary.progress.coerceIn(0f, 1f), tween(300), label = "batch progress")
+    val progressSpec = progressMotion()
     val succeededTarget = if (summary.selected > 0) {
         ((summary.completed + summary.cached).toFloat() / summary.selected).coerceIn(0f, 1f)
     } else 0f
@@ -53,13 +55,13 @@ internal fun BatchProgressPanel(
         (summary.failed.toFloat() / summary.selected).coerceIn(0f, 1f - succeededTarget)
     } else 0f
     val succeededFraction by animateFloatAsState(
-        if (!state.active && summary.failed > 0) succeededTarget else progress,
-        tween(300),
+        if (!state.active && summary.failed > 0) succeededTarget else summary.progress.coerceIn(0f, 1f),
+        progressSpec,
         label = "batch success progress",
     )
     val failedFraction by animateFloatAsState(
         if (!state.active && summary.failed > 0) failedTarget else 0f,
-        tween(300),
+        progressSpec,
         label = "batch failed progress",
     )
     val highlightColor = SaltTheme.colors.highlight
@@ -100,8 +102,8 @@ internal fun BatchProgressPanel(
                     DesktopButton("查看结果", onViewResults, enabled = !state.busy)
                     AnimatedVisibility(
                         visible = state.active,
-                        enter = fadeIn(tween(180)) + expandHorizontally(tween(200)),
-                        exit = fadeOut(tween(140)) + shrinkHorizontally(tween(180)),
+                        enter = fadeIn(tween(motionMillis(180))) + expandHorizontally(tween(motionMillis(200))),
+                        exit = fadeOut(tween(motionMillis(140))) + shrinkHorizontally(tween(motionMillis(180))),
                     ) {
                         Row(
                             Modifier.tutorialTarget(BatchTutorialTarget.CONTROL),
@@ -118,10 +120,10 @@ internal fun BatchProgressPanel(
                     }
                     AnimatedVisibility(
                         visible = !state.active && failedTotal > 0,
-                        enter = fadeIn(tween(180)) + expandHorizontally(tween(200)),
-                        exit = fadeOut(tween(140)) + shrinkHorizontally(tween(180)),
+                        enter = fadeIn(tween(motionMillis(180))) + expandHorizontally(tween(motionMillis(200))),
+                        exit = fadeOut(tween(motionMillis(140))) + shrinkHorizontally(tween(motionMillis(180))),
                     ) {
-                        Crossfade(failedTotal, animationSpec = tween(140), label = "retry count") { count ->
+                        Crossfade(failedTotal, animationSpec = tween(motionMillis(140)), label = "retry count") { count ->
                             DesktopButton(
                                 "重试失败项 ($count)",
                                 retry,

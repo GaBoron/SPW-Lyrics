@@ -41,7 +41,7 @@ internal fun GenerationPreview(controller: GenerationController, canEdit: Boolea
                     Modifier.padding(horizontal = 8.dp), compact = true)
             }
             val document = if (original || result == null) state.source else result
-            LyricsTransition(document, Modifier.weight(1f).fillMaxWidth()) { lyrics ->
+            LyricsPageTransition(document, { if (result != null && it === state.source) 1 else 0 }, Modifier.weight(1f).fillMaxWidth()) { lyrics ->
                 when {
                     lyrics != null -> {
                         val main by produceState("v1", lyrics) {

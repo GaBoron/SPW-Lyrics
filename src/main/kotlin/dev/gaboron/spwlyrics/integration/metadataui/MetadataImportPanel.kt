@@ -72,25 +72,27 @@ internal fun MetadataImportPanel(controller: MetadataEditorController, pending: 
                     if (canCompare) {
                         LyricsTabs(listOf("差异对比", "歌词预览"), if (showDiff) 0 else 1, { showDiff = it == 0 }, compact = true)
                     }
-                    if (canCompare && showDiff) {
-                        val diff = remember(state.preview, state.previewMainAgent, lines, pending.lyricsMainAgent) {
-                            LyricsDiff.compareLines(
-                                oldLines = state.preview.lines,
-                                newLines = lines,
-                                oldMainAgent = state.previewMainAgent,
-                                newMainAgent = pending.lyricsMainAgent,
+                    LyricsPageTransition(showDiff, { if (it) 0 else 1 }, Modifier.fillMaxWidth().height(360.dp)) { diffPage ->
+                        if (diffPage && state.preview != null) {
+                            val diff = remember(state.preview, state.previewMainAgent, lines, pending.lyricsMainAgent) {
+                                LyricsDiff.compareLines(
+                                    oldLines = state.preview.lines,
+                                    newLines = lines,
+                                    oldMainAgent = state.previewMainAgent,
+                                    newMainAgent = pending.lyricsMainAgent,
+                                )
+                            }
+                            LyricsDiffView(
+                                diff = diff,
+                                resetKey = state.importId to pending.lyricsParts,
+                                modifier = Modifier.fillMaxSize(),
+                                oldLabel = "当前草稿",
+                                newLabel = "待导入歌词",
+                                noChangesDetail = "待导入歌词与当前草稿的解析内容一致。",
                             )
+                        } else {
+                            LyricsDocumentPreview(lines, pending.lyricsMainAgent, state.importId, Modifier.fillMaxSize())
                         }
-                        LyricsDiffView(
-                            diff = diff,
-                            resetKey = state.importId to pending.lyricsParts,
-                            modifier = Modifier.fillMaxWidth().height(360.dp),
-                            oldLabel = "当前草稿",
-                            newLabel = "待导入歌词",
-                            noChangesDetail = "待导入歌词与当前草稿的解析内容一致。",
-                        )
-                    } else {
-                        LyricsDocumentPreview(lines, pending.lyricsMainAgent, state.importId, Modifier.fillMaxWidth().height(320.dp))
                     }
                 } else Text(pending.lyricsText)
             } else {

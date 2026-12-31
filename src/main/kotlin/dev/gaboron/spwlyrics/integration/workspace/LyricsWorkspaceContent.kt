@@ -2,6 +2,8 @@ package dev.gaboron.spwlyrics.integration.workspace
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.unit.lerp
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -23,9 +25,11 @@ internal fun LyricsWorkspaceContent(session: LyricsWorkspaceSession, close: () -
     val pages = rememberSaveableStateHolder()
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val focused = session.timingFocused
-        val gutter by animateDpAsState(if (focused || maxWidth < 720.dp) 16.dp else 32.dp, tween(220), label = "workspace gutter")
-        val width by animateDpAsState(if (focused) maxWidth else minOf(maxWidth, 1280.dp), tween(220), label = "workspace width")
-        val gap by animateDpAsState(if (focused) 8.dp else 20.dp, tween(220), label = "workspace density")
+        val gutter by animateDpAsState(if (focused || maxWidth < 720.dp) 16.dp else 32.dp, tween(motionMillis(220)), label = "workspace gutter")
+        // Window resizes follow constraints immediately. Only the focus change animates.
+        val expansion by animateFloatAsState(if (focused) 1f else 0f, tween(motionMillis(220)), label = "workspace width")
+        val width = lerp(minOf(maxWidth, 1280.dp), maxWidth, expansion)
+        val gap by animateDpAsState(if (focused) 8.dp else 20.dp, tween(motionMillis(220)), label = "workspace density")
         Column(Modifier.width(width).fillMaxHeight().padding(horizontal = gutter).padding(top = gap),
             verticalArrangement = Arrangement.spacedBy(gap)) {
             LyricsWorkspaceHeader(session.page, focused, session::select) { session.requestClose(close) }

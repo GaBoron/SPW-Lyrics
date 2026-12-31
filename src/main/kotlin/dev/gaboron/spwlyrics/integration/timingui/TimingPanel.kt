@@ -1,11 +1,11 @@
 package dev.gaboron.spwlyrics.integration.timingui
 
-import androidx.compose.animation.*
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.input.key.*
@@ -51,7 +51,7 @@ internal fun TimingPanel(controller: LyricsTimingController, controlsModifier: M
                 controller.calibration.stop(); tool = TimingToolView.LYRICS; true
             } else false
         }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            AnimatedVisibility(tool == TimingToolView.LYRICS, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            LyricsDisclosure(tool == TimingToolView.LYRICS) {
                 RoundedColumn(modifier = controlsModifier, paddingValues = PaddingValues(0.dp)) {
                     TimingTransport(controller) { focusRequest++ }
                     ItemDivider()
@@ -77,13 +77,13 @@ internal fun TimingPanel(controller: LyricsTimingController, controlsModifier: M
                         TimingWordGrid(controller, playing, follow, { focusRequest++ }, Modifier.weight(1f).fillMaxWidth()
                             .focusRequester(focus).onFocusChanged { keyboardActive = it.hasFocus; if (!it.hasFocus) keyboard.clear() }
                             .focusable(), list)
-                        AnimatedVisibility(spectrum, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                        LyricsDisclosure(spectrum, anchor = Alignment.Bottom) {
                             TimingSpectrumPanel(controller, follow, playing, { focus.requestFocus() }, Modifier.fillMaxWidth().height(240.dp))
                         }
                     }
                 }
             }
-            AnimatedVisibility(tool == TimingToolView.LYRICS, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            LyricsDisclosure(tool == TimingToolView.LYRICS, anchor = Alignment.Bottom) {
                 LyricsStatus(if (state.error || !state.available) state.message else
                     listOf(TimingCommand.START, TimingCommand.CONNECT, TimingCommand.END, TimingCommand.PLAY_PAUSE)
                         .joinToString("　") { "${controller.controls.shortcut(it).label} ${it.label}" }, state.error)

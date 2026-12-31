@@ -11,6 +11,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import dev.gaboron.spwlyrics.integration.workspace.LyricsLayoutTransition
+import dev.gaboron.spwlyrics.integration.workspace.LocalReducedMotion
 
 /** Retain outgoing content while fading it out and let surrounding controls follow its size. */
 @Composable
@@ -27,7 +28,7 @@ internal fun <T> MetadataContentTransition(
 @Composable
 internal fun <T> MetadataImportValue(value: T, before: T, applying: Boolean, empty: (T) -> Boolean,
     content: @Composable (T) -> Unit) {
-    if (!applying || before == value) {
+    if (!applying || before == value || LocalReducedMotion.current) {
         content(value)
         return
     }

@@ -1,6 +1,5 @@
 package dev.gaboron.spwlyrics.integration.timingui
 
-import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -71,8 +70,7 @@ internal fun TimingSpectrumPanel(timing: LyricsTimingController, followPlayback:
                     }
                 }
             }
-            AnimatedVisibility(controller.data != null && controller.error != null,
-                enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            LyricsDisclosure(controller.data != null && controller.error != null) {
                 LyricsTransition(controller.error) { error -> error?.let { LyricsStatus(it, true) } }
             }
             LyricsStatus("滚轮横移 · 拖动字块平移，边缘调整词首尾 · ${timing.controls.shortcut(TimingCommand.UNDO).label} 撤销")

@@ -1,6 +1,5 @@
 package dev.gaboron.spwlyrics.integration.timingui
 
-import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -9,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.*
 import dev.gaboron.spwlyrics.domain.InputLatencyCalibration
 import dev.gaboron.spwlyrics.integration.composeui.*
+import dev.gaboron.spwlyrics.integration.workspace.LyricsDisclosure
 import dev.gaboron.spwlyrics.integration.workspace.LyricsLayoutTransition
 
 @OptIn(UnstableSaltUiApi::class)
@@ -32,7 +32,7 @@ internal fun TimingInputLatencySettings(controller: LyricsTimingController, open
         LyricsLayoutTransition(calibration.saved) { saved ->
             ItemTip(saved?.let { "已保存 ${it.delayMs} ms · ${it.device}。更换输出设备后可重新校准。" } ?: "尚未保存输入校准，当前按 0 ms 记录。")
         }
-        AnimatedVisibility(calibration.error, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+        LyricsDisclosure(calibration.error) {
             LyricsLayoutTransition(calibration.message) { ItemTip(it) }
         }
     }

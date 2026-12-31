@@ -54,11 +54,12 @@ internal fun BatchProcessingContent(
     var afterClose by remember { mutableStateOf<(() -> Unit)?>(null) }
     val shownEditing = tutorial?.let { it == BatchTutorialStep.EDIT } ?: editing
     val pane = updateTransition(shownEditing, label = "batch editor")
-    val paneWidth by pane.animateDp(transitionSpec = { tween(240) }, label = "editor and gap") {
+    val paneDuration = motionMillis(220)
+    val paneWidth by pane.animateDp(transitionSpec = { tween(paneDuration) }, label = "editor and gap") {
         if (it) 376.dp else 0.dp
     }
-    LaunchedEffect(pane.currentState, pane.targetState, pane.isRunning, paneWidth, afterClose) {
-        if (!pane.currentState && !pane.targetState && !pane.isRunning && paneWidth == 0.dp) {
+    LaunchedEffect(pane.currentState, pane.targetState, pane.isRunning, afterClose) {
+        if (!pane.currentState && !pane.targetState && !pane.isRunning) {
             afterClose?.let { action ->
                 afterClose = null
                 editor.clear()

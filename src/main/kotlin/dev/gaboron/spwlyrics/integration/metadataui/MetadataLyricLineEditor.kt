@@ -1,21 +1,20 @@
 package dev.gaboron.spwlyrics.integration.metadataui
 
-import dev.gaboron.spwlyrics.integration.tutorialui.tutorialTarget
-
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.animation.*
-import com.moriafly.salt.ui.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moriafly.salt.ui.Text
 import dev.gaboron.spwlyrics.integration.composeui.*
+import dev.gaboron.spwlyrics.integration.tutorialui.tutorialTarget
+import dev.gaboron.spwlyrics.integration.workspace.LyricsDisclosure
 import dev.gaboron.spwlyrics.integration.workspace.LyricsStatus
 
 @Composable
@@ -30,7 +29,7 @@ internal fun MetadataLyricLineEditor(controller: MetadataEditorController, modif
             Text(if (line != null) "第 ${state.lineNumbers[line.id]} 句" else "已选 $count 句",
                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             MetadataLineVoice(controller, enabled)
-            AnimatedVisibility(count > 1, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            LyricsDisclosure(count > 1) {
                 MetadataSelectedTiming(controller, enabled)
             }
             if (line != null) {

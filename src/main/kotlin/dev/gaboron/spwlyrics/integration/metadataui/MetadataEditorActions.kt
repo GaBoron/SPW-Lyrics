@@ -29,19 +29,16 @@ internal fun MetadataEditorActions(controller: MetadataEditorController, focused
         return
     }
     ProvideControlSize(if (focused) ControlSize.Small else ControlSize.Regular) {
-        Row(Modifier.fillMaxWidth().animateContentSize(tween(240)), horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Row(Modifier.fillMaxWidth().animateContentSize(tween(motionMillis(220))), horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                androidx.compose.animation.AnimatedVisibility(focused, enter = fadeIn() + slideInHorizontally { -it / 8 },
-                    exit = fadeOut() + slideOutHorizontally { -it / 8 }) {
+            LyricsTransition(focused, Modifier.weight(1f)) { compact ->
+                if (compact) {
                     Column {
                         Text(state.loaded?.path?.fileName?.toString() ?: "尚未读取歌曲", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         LyricsStatus(state.previewError ?: if (state.dirty && !state.error && !state.busy) "有未保存的修改 · Ctrl+S 写入" else state.status,
                             state.previewError != null || state.error)
                     }
-                }
-                androidx.compose.animation.AnimatedVisibility(!focused, enter = fadeIn() + slideInHorizontally { -it / 8 },
-                    exit = fadeOut() + slideOutHorizontally { -it / 8 }) {
+                } else {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         DesktopButton("在线匹配信息与封面", controller::openSearch, Modifier.tutorialTarget(MetadataTutorialTarget.ONLINE),
                             enabled = state.loaded != null && !state.busy, glyph = DesktopGlyph.Search)
