@@ -186,23 +186,41 @@ object MatchEngine {
         else -> emptySet()
     }
 
-    private fun artistSimilarity(query: TrackQuery, candidate: LyricsCandidate): Double? {
-        val localArtists = query.artists.ifEmpty { query.albumArtists }
-            .distinctBy(TextNormalizer::compact)
-        if (localArtists.isEmpty() || candidate.artists.isEmpty()) return null
+    private class ArtistName(value: String) {
+        val text = TextNormalizer.prepare(value)
+        val blank = value.isBlank()
 
-        if (localArtists.all { local -> candidate.artists.any { TextNormalizer.compact(it) == TextNormalizer.compact(local) } }) {
+        fun similarity(other: ArtistName): Double {
+            // A punctuation-only name normalizes to empty but isn't a blank input.
+            if (blank != other.blank) return 0.0
+            return TextNormalizer.similarity(text, other.text)
+        }
+    }
+
+    private fun artistSimilarity(query: TrackQuery, candidate: LyricsCandidate): Double? {
+        val credits = query.artists.ifEmpty { query.albumArtists }
+        if (credits.isEmpty() || candidate.artists.isEmpty()) return null
+        val localArtists = credits.map(::ArtistName).distinctBy { it.text.compact }
+        val remoteArtists = candidate.artists.map(::ArtistName)
+        if (localArtists.all { local -> remoteArtists.any { it.text.compact == local.text.compact } }) {
             return 1.0
         }
-        val localCoverage = localArtists.map { local ->
-            candidate.artists.maxOf { remote -> TextNormalizer.similarity(local, remote) }
-        }.average()
-        val remoteCoverage = candidate.artists.map { remote ->
-            localArtists.maxOf { local -> TextNormalizer.similarity(local, remote) }
-        }.average()
-        val strongestPair = localArtists.maxOf { local ->
-            candidate.artists.maxOf { remote -> TextNormalizer.similarity(local, remote) }
+
+        // Keep both directions of coverage without storing the full pair matrix.
+        val remoteBest = DoubleArray(remoteArtists.size)
+        var localSum = 0.0
+        for (local in localArtists) {
+            var localBest = 0.0
+            for ((index, remote) in remoteArtists.withIndex()) {
+                val score = local.similarity(remote)
+                localBest = maxOf(localBest, score)
+                remoteBest[index] = maxOf(remoteBest[index], score)
+            }
+            localSum += localBest
         }
+        val localCoverage = localSum / localArtists.size
+        val remoteCoverage = remoteBest.average()
+        val strongestPair = remoteBest.max()
         val balancedCoverage = minOf(localCoverage, remoteCoverage) * 0.35 +
             maxOf(localCoverage, remoteCoverage) * 0.65
         return maxOf(strongestPair * 0.85, balancedCoverage).coerceIn(0.0, 1.0)

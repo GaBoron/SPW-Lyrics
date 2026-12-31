@@ -10,29 +10,29 @@ object TextNormalizer {
     )
     private val bracketRegex = Regex("""[\[【(（].*?[\]】)）]""")
     private val punctuationRegex = Regex("""[^\p{L}\p{N}]+""")
+    private val whitespaceRegex = Regex("\\s+")
     private val artistSplitRegex = Regex(
         """(?i)\s*(?:/|、|,|，|;|；|&|＆|\+|×|\||\bfeat(?:\.|\b)|\bft(?:\.|\b)|\bwith\b)\s*""",
     )
 
     fun normalize(value: String): String = ZhConverterUtil.toSimple(Normalizer.normalize(value, Normalizer.Form.NFKC))
         .lowercase()
-        .replace('’', '\'')
         .replace(bracketRegex, " ")
+        // Each run of nonletters and nondigits already becomes one space.
         .replace(punctuationRegex, " ")
         .trim()
-        .replace(Regex("\\s+"), " ")
 
     fun compact(value: String): String = normalize(value).replace(" ", "")
 
     fun removeVersionNoise(value: String): String = versionRegex.replace(value, " ")
-        .replace(Regex("\\s+"), " ")
+        .replace(whitespaceRegex, " ")
 
     fun versionTokens(value: String): Set<String> = versionRegex.findAll(
         ZhConverterUtil.toSimple(Normalizer.normalize(value, Normalizer.Form.NFKC)).lowercase(),
     ).map { canonicalVersionToken(it.value) }.toSet()
 
     private fun canonicalVersionToken(raw: String): String {
-        val token = raw.replace(Regex("\\s+"), " ").trim().trimEnd('.')
+        val token = raw.replace(whitespaceRegex, " ").trim().trimEnd('.')
         return when (token) {
             "live", "现场", "现场版", "ライブ", "ライブ版", "演唱会", "演唱会版" -> "live"
             "混音", "混音版", "リミックス" -> "remix"
@@ -58,8 +58,9 @@ object TextNormalizer {
     }
 
     // Only use a parenthetical translation as a title when it changes script.
-    fun titleForms(value: String): Set<String> = buildSet {
-        val base = compact(value)
+    fun titleForms(value: String): Set<String> = titleForms(value, compact(value))
+
+    private fun titleForms(value: String, base: String): Set<String> = buildSet {
         if (base.isNotEmpty()) add(base)
         for (part in bracketRegex.findAll(value)) {
             val label = part.value.drop(1).dropLast(1)
@@ -72,10 +73,13 @@ object TextNormalizer {
     }
 
     fun titleSimilarity(left: String, right: String): Double {
-        val forms = titleForms(left)
-        if (titleForms(right).any { it in forms }) return 1.0
-        if (compact(left).isEmpty() || compact(right).isEmpty()) return 0.0
-        return similarity(left, right)
+        val a = prepare(left)
+        val b = prepare(right)
+        if (a.compact.isEmpty() || b.compact.isEmpty()) return 0.0
+        if (a.compact == b.compact) return 1.0
+        val forms = titleForms(left, a.compact)
+        if (titleForms(right, b.compact).any { it in forms }) return 1.0
+        return similarity(a, b)
     }
 
     fun differentVersionDetails(left: String, right: String): Boolean {
@@ -144,26 +148,28 @@ object TextNormalizer {
 
     private fun dice(left: Set<String>, right: Set<String>): Double {
         if (left.isEmpty() || right.isEmpty()) return 0.0
-        val intersection = left.intersect(right).size
+        val intersection = if (left.size <= right.size) left.count { it in right } else right.count { it in left }
         return 2.0 * intersection / (left.size + right.size)
     }
 
     private fun levenshtein(left: String, right: String): Int {
         if (left.isEmpty()) return right.length
         if (right.isEmpty()) return left.length
-        var previous = IntArray(right.length + 1) { it }
+        if (right.length > left.length) return levenshtein(right, left)
+        val row = IntArray(right.length + 1) { it }
         for (i in left.indices) {
-            val current = IntArray(right.length + 1)
-            current[0] = i + 1
+            var diagonal = row[0]
+            row[0] = i + 1
             for (j in right.indices) {
-                current[j + 1] = minOf(
-                    current[j] + 1,
-                    previous[j + 1] + 1,
-                    previous[j] + if (left[i] == right[j]) 0 else 1,
+                val above = row[j + 1]
+                row[j + 1] = minOf(
+                    row[j] + 1,
+                    above + 1,
+                    diagonal + if (left[i] == right[j]) 0 else 1,
                 )
+                diagonal = above
             }
-            previous = current
         }
-        return previous[right.length]
+        return row[right.length]
     }
 }

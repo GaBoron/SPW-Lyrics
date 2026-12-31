@@ -31,10 +31,26 @@ import java.util.function.Consumer
 
 internal object LyricsRankingChecks {
     fun run() {
+        matchingSimilarity()
         hardRecordingGate()
         qualityRankingOverridesSourcePriority()
         progressiveDispatchAndEarlyCancellation()
         independentSourceSwitches()
+    }
+
+    private fun matchingSimilarity() {
+        check(TextNormalizer.titleSimilarity("Nightfall (夜幕)", "夜幕") == 1.0)
+        check(TextNormalizer.titleSimilarity("(Live)", "!!!") == 0.0)
+        check(TextNormalizer.titleSimilarity("kitten", "sitting") == (1.0 - 3.0 / 7) * 0.75)
+        check(TextNormalizer.titleSimilarity("sitting", "kitten") == (1.0 - 3.0 / 7) * 0.75)
+
+        val query = TrackQuery("Nightfall", listOf("Alice", "A lice", "Bob"), "")
+        val candidate = LyricsCandidate(LyricsSource.QQ, "1", "Nightfall", listOf("Alice", "Bobb", "Bobb"))
+        // Local duplicates count once, remote credits keep their original weight.
+        val bob = 0.78 + 0.22 * 3 / 4
+        val local = (1.0 + bob) / 2
+        val remote = (1.0 + bob + bob) / 3
+        check(MatchEngine.score(query, candidate).artistScore == remote * 0.35 + local * 0.65)
     }
 
     private fun hardRecordingGate() {
