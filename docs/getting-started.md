@@ -4,7 +4,7 @@ SPW Lyrics 是 [Salt Player for Windows](https://github.com/Moriafly/SPW)（下�
 
 ## 先确认播放器版本
 
-当前插件 **5.1.1** 适配 **SPW 1.21.0**（Workshop API dev25）。Windows 和 Linux 共用一个包。其他版本请先查看[各版发布说明](https://github.com/GaBoron/SPW-Lyrics/releases)，确认与你的播放器兼容。
+当前插件 **5.1.2** 适配 **SPW 1.21.0**（Workshop API dev25）。Windows 和 Linux 共用一个包。其他版本请先查看[各版发布说明](https://github.com/GaBoron/SPW-Lyrics/releases)，确认与你的播放器兼容。
 
 ## 选择一种安装方式
 
