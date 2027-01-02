@@ -31,7 +31,5 @@ internal fun MetadataWordEditor(line: EditableLyricLine, controller: MetadataEdi
                 DesktopField(word.text, { update { old -> old.copy(text = it) } }, Modifier.weight(1f), enabled = enabled && !word.hasMarkup)
             }
         }
-        if (line.words.any { it.hasMarkup }) Text("含注音等扩展的单词可在此改时间；其文本请在“编辑原文”中修改，以保留扩展信息。",
-            fontSize = 10.sp, lineHeight = 16.sp, color = DesktopColors.Muted)
     }
 }

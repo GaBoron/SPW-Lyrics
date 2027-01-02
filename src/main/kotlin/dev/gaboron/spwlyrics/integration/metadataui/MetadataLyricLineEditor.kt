@@ -38,7 +38,6 @@ internal fun MetadataLyricLineEditor(controller: MetadataEditorController, modif
                     Text("歌词正文", fontSize = 12.sp, color = DesktopColors.Muted)
                     MetadataTextArea(controller.state.lineText(line.id), { value -> controller.editLine { it.copy(text = value, words = emptyList()) } }, Modifier.fillMaxWidth().height(62.dp),
                         enabled = enabled, placeholder = "输入这一句歌词")
-                    if (line.words.isNotEmpty()) Text("替换整句正文会清除本句逐字时间；下方逐字编辑可保留时间。", fontSize = 10.sp, color = DesktopColors.Muted)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text("翻译", fontSize = 12.sp, color = DesktopColors.Muted)
@@ -51,8 +50,7 @@ internal fun MetadataLyricLineEditor(controller: MetadataEditorController, modif
                         Modifier.fillMaxWidth().height(64.dp), enabled = enabled, placeholder = "添加音译")
                 }
                 if (line.words.isNotEmpty()) MetadataWordEditor(line, controller, enabled)
-            } else LyricsStatus(if (count > 1) "声部、背景人声和时间平移会应用于全部所选句子。选择单句后可编辑正文、翻译和逐字时间。"
-                else "选择歌词后编辑属性。")
+            } else if (count == 0) LyricsStatus("选择歌词后编辑属性。")
         }
         VerticalScrollbar(rememberScrollbarAdapter(scroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
     }

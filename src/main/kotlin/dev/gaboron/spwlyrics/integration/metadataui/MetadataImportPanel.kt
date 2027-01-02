@@ -31,7 +31,6 @@ internal fun MetadataImportPanel(controller: MetadataEditorController, pending: 
             DesktopButton("仅补充", { controller.selectImportPreset(true) }, enabled = enabled)
             DesktopButton("全替换", { controller.selectImportPreset(false) }, enabled = enabled)
         }
-        LyricsStatus("勾选即替换，未勾选即保留；在线空值不参与替换。")
         LyricsScroll(Modifier.weight(1f).fillMaxWidth()) {
             pending.notice?.let { LyricsStatus(it) }
             pending.fields.filterValues(String::isNotBlank).forEach { (field, value) ->

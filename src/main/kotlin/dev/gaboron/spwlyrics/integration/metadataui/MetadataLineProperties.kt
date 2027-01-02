@@ -44,8 +44,6 @@ internal fun MetadataLineTiming(line: EditableLyricLine, controller: MetadataEdi
                 }
             }
         }
-        Text("时间格式 mm:ss.mmm，或整数毫秒；平移单位 ms，同时调整整句和逐字时间。",
-            color = DesktopColors.Muted, style = SaltTheme.textStyles.sub)
     }
 }
 
@@ -60,7 +58,6 @@ internal fun MetadataSelectedTiming(controller: MetadataEditorController, enable
             DesktopButton("−100", { controller.shiftSelected("-100") }, enabled = enabled)
             DesktopButton("+100", { controller.shiftSelected("100") }, enabled = enabled)
         }
-        Text("正数延后，负数提前，同时移动所选句子及其逐字时间。", color = DesktopColors.Muted, style = SaltTheme.textStyles.sub)
     }
 }
 

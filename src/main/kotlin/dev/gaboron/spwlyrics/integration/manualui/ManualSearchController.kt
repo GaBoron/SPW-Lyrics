@@ -49,10 +49,12 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
     private var searchGeneration = 0
     private var previewGeneration = 0
     private var automaticGeneration = 0
+    private var chorusGeneration = 0
     private var trackRead: Future<*>? = null
     private var followAfterMutation = false
     private var inspection: Future<*>? = null
     private var automatic: Future<*>? = null
+    private var chorusTask: Future<*>? = null
 
     fun searchMetadata(query: TrackQuery, importTiming: ((LyricsDocument) -> Unit)? = null) {
         if (closed || state.mutating) return
@@ -69,7 +71,9 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
     private fun invalidateTrackResults() {
         inspection?.cancel(true)
         automatic?.cancel(true)
+        chorusTask?.cancel(true)
         automaticGeneration++
+        chorusGeneration++
         searchGeneration++
         previewGeneration++
     }
@@ -148,7 +152,7 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         if (closed || state.mutating || value == state.typeFilter) return
         if (state.selected?.let(value::matches) == false) {
             previewGeneration++
-            state = state.copy(selected = null, document = null, lyricsMetadata = emptyMap(), previewing = false,
+            state = state.copy(selected = null, document = null, lyricsMetadata = emptyMap(), selectedChorus = null, previewing = false,
                 status = if (state.searched) "" else state.status, error = false)
         }
         state = state.copy(typeFilter = value)
@@ -161,7 +165,7 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         inspection?.cancel(true)
         searchGeneration++
         previewGeneration++
-        state = state.copy(candidates = emptyList(), selected = null, document = null, lyricsMetadata = emptyMap(),
+        state = state.copy(candidates = emptyList(), selected = null, document = null, lyricsMetadata = emptyMap(), selectedChorus = null,
             searching = false, previewing = false, searched = false, sourceStatuses = ProviderSearchStatus.unchecked(enabledSources),
             status = "搜索条件已更改，请点击搜索。", error = false)
     }
@@ -185,10 +189,11 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         var refreshPending = false
         inspection?.cancel(true)
         previewGeneration++
-        state = state.copy(candidates = emptyList(), selected = null, document = null, lyricsMetadata = emptyMap(),
+        state = state.copy(candidates = emptyList(), selected = null, document = null, lyricsMetadata = emptyMap(), selectedChorus = null,
             sourceStatuses = ProviderSearchStatus.unchecked(enabledSources),
             searching = true, previewing = false, searched = false, status = "正在搜索…", error = false)
         refreshAutomatic(query)
+        refreshChorus(query)
         lateinit var reportStatus: (ProviderSearchStatus) -> Unit
         fun loadResults() {
             searchRunning = true
@@ -235,6 +240,14 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         }, { state = state.copy(matchingAutomatic = false) })
     }
 
+    private fun refreshChorus(query: TrackQuery) {
+        chorusTask?.cancel(true)
+        val generation = ++chorusGeneration
+        chorusTask = submit({ chorusGeneration == generation }, { operations.chorus(query) }, { resolved ->
+            state = state.copy(chorus = resolved)
+        }, {})
+    }
+
     private fun inspect(rows: List<CandidateScore>, generation: Int) {
         inspection = workers.submit {
             runCatching {
@@ -258,15 +271,20 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
             state.selected?.candidate?.let { sameCandidate(it, row.candidate) } == true && (state.previewing || state.document != null)) return
         val generation = ++previewGeneration
         val automaticDocument = state.automaticDocument.takeIf { state.isAutomatic(row) }
-        state = state.copy(selected = row, document = null, lyricsMetadata = emptyMap(), previewing = true)
+        val durationMs = state.query?.durationMs
+        state = state.copy(selected = row, document = null, lyricsMetadata = emptyMap(), selectedChorus = null, previewing = true)
         submit({ previewGeneration == generation }, {
-            (automaticDocument ?: operations.preview(row.candidate)?.document)
+            val preview = (automaticDocument ?: operations.preview(row.candidate)?.document)
                 ?.let { Triple(it, TtmlVocalParts.mainAgent(it), LyricsMetadataReader.read(it)) }
-        }, { resolved ->
+            val candidateChorus = if (row.candidate.source == LyricsSource.NETEASE) {
+                runCatching { operations.candidateChorus(row.candidate, durationMs) }.getOrNull()
+            } else null
+            preview to candidateChorus
+        }, { (resolved, candidateChorus) ->
             val inspected = row.copy(candidate = row.candidate.copy(qualityHint = resolved?.first?.quality))
             state = state.copy(selected = inspected, candidates = state.candidates.map { if (sameCandidate(it.candidate, row.candidate)) inspected else it },
                 applied = if (state.isApplied(inspected) && resolved != null) inspected else state.applied,
-                document = resolved?.first, lyricsMetadata = resolved?.third.orEmpty(),
+                document = resolved?.first, lyricsMetadata = resolved?.third.orEmpty(), selectedChorus = candidateChorus,
                 previewMainAgent = resolved?.second ?: "v1", previewing = false,
                 status = if (resolved == null && row.candidate.source.hasLyrics) "歌词读取失败，点击此项可重试，或选择其他候选。" else "",
                 error = resolved == null && row.candidate.source.hasLyrics)
@@ -358,9 +376,15 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
         val candidate = state.selected?.candidate ?: return
         val document = state.document
         val preserveDraft = state.metadataOnly
+        val knownChorus = state.effectiveChorus
         val generation = searchGeneration
         state = state.copy(mutating = true, error = false, status = "正在获取在线元数据…")
-        submit({ searchGeneration == generation }, { operations.metadata(candidate) }, { enriched ->
+        submit({ searchGeneration == generation }, {
+            val base = operations.metadata(candidate)
+            val chorus = knownChorus ?: runCatching { operations.chorus(query) }.getOrNull()
+            if (chorus != null) base.copy(metadata = base.metadata + ("chorus" to listOf(chorus.formatRange())))
+            else base
+        }, { enriched ->
             state = state.copy(mutating = false, status = "在线元数据已读取。")
             operations.editMetadata(query, enriched, document, preserveDraft)
             resumeFollowingPlayback()
@@ -417,5 +441,5 @@ internal class ManualSearchController(private val operations: ManualSearchOperat
     }
 
     // A submitted apply/save may finish after the user closes the view, as before.
-    override fun close() { closed = true; trackRead?.cancel(true); inspection?.cancel(true); automatic?.cancel(true); workers.shutdown() }
+    override fun close() { closed = true; trackRead?.cancel(true); inspection?.cancel(true); automatic?.cancel(true); chorusTask?.cancel(true); workers.shutdown() }
 }

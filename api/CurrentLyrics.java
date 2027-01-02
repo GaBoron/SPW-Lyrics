@@ -43,11 +43,7 @@ public final class CurrentLyrics {
         public boolean available() { return startMs >= 0 && endMs > startMs; }
     }
 
-    public record Snapshot(Identity identity, long revision, Track track, Lyrics lyrics, long updatedAtNanos, Chorus chorus) {
-        public Snapshot(Identity identity, long revision, Track track, Lyrics lyrics, long updatedAtNanos) {
-            this(identity, revision, track, lyrics, updatedAtNanos, new Chorus(-1, -1, ""));
-        }
-    }
+    public record Snapshot(Identity identity, long revision, Track track, Lyrics lyrics, long updatedAtNanos, Chorus chorus) {}
 
     /** Null means no active endpoint/current song or an inconsistent read. Discard any older result. */
     public static Snapshot read() {

@@ -6,6 +6,7 @@ import dev.gaboron.spwlyrics.domain.LyricsPart
 import dev.gaboron.spwlyrics.domain.LyricsPlaybackContent
 import dev.gaboron.spwlyrics.domain.LyricsPreferences
 import dev.gaboron.spwlyrics.domain.LyricsSource
+import dev.gaboron.spwlyrics.domain.TrackChorus
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
 import dev.gaboron.spwlyrics.storage.LyricsDelaySettings
@@ -30,6 +31,8 @@ internal data class ManualSearchState(
     val selected: CandidateScore? = null,
     val document: LyricsDocument? = null,
     val lyricsMetadata: Map<String, List<String>> = emptyMap(),
+    val chorus: TrackChorus? = null,
+    val selectedChorus: TrackChorus? = null,
     val previewMainAgent: String = "v1",
     val delayText: String = "0",
     val savedDelay: Int = 0,
@@ -51,6 +54,7 @@ internal data class ManualSearchState(
     fun isAutomatic(row: CandidateScore): Boolean = automatic?.candidate?.let { sameCandidate(it, row.candidate) } == true
     fun isApplied(row: CandidateScore): Boolean = applied?.candidate?.let { sameCandidate(it, row.candidate) } == true
     val selectedIsApplied: Boolean get() = selected?.let(::isApplied) == true
+    val effectiveChorus: TrackChorus? get() = selectedChorus ?: chorus
 
     fun appliedContentIn(available: Set<LyricsPart>): LyricsPlaybackContent? =
         appliedContent.takeIf { selectedIsApplied }?.availableIn(available)

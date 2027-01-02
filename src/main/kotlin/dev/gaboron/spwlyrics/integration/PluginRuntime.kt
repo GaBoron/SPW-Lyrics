@@ -282,6 +282,14 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             val path = snapshot.path
             val current = currentQuery()
             val isCurrent = current != null && runCatching { java.nio.file.Path.of(current.path).toRealPath() == path }.getOrDefault(false)
+            val savedChorus = dev.gaboron.spwlyrics.domain.TrackChorus.parseRange(
+                snapshot.metadata[dev.gaboron.spwlyrics.domain.AudioMetadataField.CHORUS],
+                source = LyricsSource.LOCAL,
+            )
+            if (isCurrent) {
+                chorusCoordinator?.syncSavedLocal(current, savedChorus)
+                localApiService?.notifyStateChanged()
+            }
             localTtmlLyrics.invalidate(path.toString())
             if (lyricsChanged) {
                 val query = if (isCurrent) current else TrackQuery("", emptyList(), "", path = path.toString())
@@ -295,8 +303,11 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             loadLibrary = libraryTracks::load,
             cache = cache,
             resolver = resolver,
-            metadataWriter = dev.gaboron.spwlyrics.application.BatchMetadataWriter(resolver,
-                afterLyricsSaved = { afterMetadataSaved(it, true) }),
+            metadataWriter = dev.gaboron.spwlyrics.application.BatchMetadataWriter(
+                resolver,
+                afterLyricsSaved = { afterMetadataSaved(it, true) },
+                resolveChorus = { query, candidate -> chorusCoordinator?.resolveOnline(query, candidate) },
+            ),
         )
         batchProcessor = batch
         val describeBatchFailure: (Throwable) -> String = { error ->
@@ -361,6 +372,9 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                     if (it) localApiService?.notifyStateChanged()
                 }
             override fun metadata(candidate: LyricsCandidate) = resolver.metadata(candidate)
+            override fun chorus(query: TrackQuery) = chorusCoordinator?.resolveOnline(query)
+            override fun candidateChorus(candidate: LyricsCandidate, durationMs: Long?) =
+                chorusCoordinator?.fetchCandidateChorus(candidate, durationMs)
             override fun editMetadata(query: TrackQuery, candidate: LyricsCandidate, document: LyricsDocument?, preserveDraft: Boolean) {
                 check(!query.isExternalPlayback && localMediaPath(query.path) != null) {
                     "外部音源的歌词选择保存在插件中。写入文件请先打开本地歌曲。"

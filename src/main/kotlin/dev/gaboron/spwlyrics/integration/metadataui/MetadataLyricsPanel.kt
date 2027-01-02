@@ -40,7 +40,7 @@ internal fun MetadataLyricsPanel(controller: MetadataEditorController, timing: L
         }
         LyricsDisclosure(!focused, anchor = Alignment.Bottom) {
             LyricsStatus(state.previewError ?: if (state.validating) "正在解析歌词…"
-                else "${state.preview?.lines?.size ?: 0} 行歌词 · 修改保存在草稿中，写入后才会更新歌曲文件。", state.previewError != null)
+                else "${state.preview?.lines?.size ?: 0} 行歌词", state.previewError != null)
         }
     }
 }

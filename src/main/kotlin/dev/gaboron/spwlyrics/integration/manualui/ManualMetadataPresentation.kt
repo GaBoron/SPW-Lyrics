@@ -2,20 +2,28 @@ package dev.gaboron.spwlyrics.integration.manualui
 
 import dev.gaboron.spwlyrics.domain.AudioMetadataField
 import dev.gaboron.spwlyrics.domain.LyricsCandidate
+import dev.gaboron.spwlyrics.domain.TrackChorus
 import java.util.Locale
 
 internal data class ManualMetadataGroup(val title: String, val entries: List<Pair<String, String>>)
 
 /** Keep candidate song fields and lyric-file metadata separate when their values disagree. */
 internal object ManualMetadataPresentation {
-    fun groups(candidate: LyricsCandidate?, lyrics: Map<String, List<String>>): List<ManualMetadataGroup> = buildList {
+    fun groups(
+        candidate: LyricsCandidate?,
+        lyrics: Map<String, List<String>>,
+        chorus: TrackChorus? = null,
+    ): List<ManualMetadataGroup> = buildList {
         if (candidate != null) {
             val fields = linkedMapOf("title" to listOf(candidate.title), "artist" to candidate.artists,
                 "album" to listOf(candidate.album), "source" to listOf(candidate.source.displayName))
             candidate.durationMs?.let { fields["duration"] = listOf(String.format(Locale.ROOT, "%d:%02d", it / 60000, it / 1000 % 60)) }
+            chorus?.let { fields["chorus"] = listOf(it.formatRange()) }
             candidate.externalIds.forEach { (key, value) -> fields[key] = listOf(value) }
             candidate.metadata.forEach { (key, values) -> if (values.any(String::isNotBlank)) fields[key] = values }
             entries(fields).takeIf { it.isNotEmpty() }?.let { add(ManualMetadataGroup("歌曲信息", it)) }
+        } else if (chorus != null) {
+            add(ManualMetadataGroup("歌曲信息", listOf(label("chorus") to chorus.formatRange())))
         }
         entries(lyrics).takeIf { it.isNotEmpty() }?.let { add(ManualMetadataGroup("歌词元数据", it)) }
     }

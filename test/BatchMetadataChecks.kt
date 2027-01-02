@@ -13,6 +13,7 @@ import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsPart
 import dev.gaboron.spwlyrics.domain.LyricsSource
+import dev.gaboron.spwlyrics.domain.TrackChorus
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.storage.AudioFileRevision
 import dev.gaboron.spwlyrics.storage.AudioMetadataSaved
@@ -35,9 +36,15 @@ internal object BatchMetadataChecks {
     private val options = BatchMetadataOptions(fields = emptySet(), lyrics = true, fillMissing = false)
     private val original = setOf(LyricsPart.ORIGINAL)
 
+    @JvmStatic fun main(args: Array<String>) {
+        run()
+        println("BatchMetadataChecks passed")
+    }
+
     fun run() {
         formatsAndParts()
         missingLyricsAndFillPolicy()
+        chorusBatchWriteChecks()
     }
 
     private fun formatsAndParts() {
@@ -87,6 +94,26 @@ internal object BatchMetadataChecks {
         val noRomanization = resolved(document.copy(rawTtml = null, lines = document.lines.map { it.copy(romanization = null) }))
         writer.write(query, noRomanization, spl.copy(fillMissing = true, lyricsParts = original + LyricsPart.ROMANIZATION))
         check(store.metadata.lyrics == "[00:01.000]<00:01.000>歌<00:02.000>词[00:03.000]" && refreshes == 1)
+    }
+
+    private fun chorusBatchWriteChecks() {
+        val chorus = TrackChorus(45_000L, 78_500L, LyricsSource.NETEASE, "123")
+        val store = MemoryStore()
+        val writer = BatchMetadataWriter(resolver, store, resolveChorus = { _, _ -> chorus })
+        val chorusOptions = BatchMetadataOptions(fields = setOf(AudioMetadataField.CHORUS), lyrics = false, cover = false, fillMissing = true)
+
+        val msg1 = writer.writeChorusOnly(query, chorusOptions)
+        check("已写入副歌点" in msg1 && store.metadata[AudioMetadataField.CHORUS] == "00:45.000 - 01:18.500" && store.saves == 1)
+
+        // fillMissing skips already-populated chorus.
+        val msg2 = writer.writeChorusOnly(query, chorusOptions)
+        check("无需补充" in msg2 && store.saves == 1)
+
+        // Combined write (title + chorus) writes both in one transaction.
+        store.metadata = AudioMetadata()
+        writer.write(query, resolved(), BatchMetadataOptions(fields = setOf(AudioMetadataField.TITLE, AudioMetadataField.CHORUS), fillMissing = false))
+        check(store.metadata[AudioMetadataField.TITLE] == "Matched title" &&
+            store.metadata[AudioMetadataField.CHORUS] == "00:45.000 - 01:18.500")
     }
 
     private fun resolved(source: LyricsDocument = document) =

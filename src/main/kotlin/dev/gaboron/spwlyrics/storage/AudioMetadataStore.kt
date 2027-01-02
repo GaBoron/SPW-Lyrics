@@ -2,6 +2,7 @@ package dev.gaboron.spwlyrics.storage
 
 import dev.gaboron.spwlyrics.domain.AudioMetadata
 import dev.gaboron.spwlyrics.domain.AudioMetadataField
+import dev.gaboron.spwlyrics.domain.TrackChorus
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.audio.mp3.MP3File
 import org.jaudiotagger.tag.FieldKey
@@ -35,7 +36,8 @@ internal class FileAudioMetadataStore : AudioMetadataStore {
         val tag = audio.tag
         val values = AudioMetadataField.entries.associateWith { field ->
             // Unsupported fields must be visible as empty, but are never written unless edited.
-            runCatching { tag?.getAll(field.key())?.joinToString("\n").orEmpty() }.getOrDefault("")
+            if (field == AudioMetadataField.CHORUS) runCatching { tag?.let(EmbeddedChorusTags::read).orEmpty() }.getOrDefault("")
+            else runCatching { tag?.getAll(field.key())?.joinToString("\n").orEmpty() }.getOrDefault("")
         }
         val metadata = AudioMetadata(values, tag?.let(EmbeddedLyricsTags::read).orEmpty(), AudioArtworkTags.read(tag))
         check(before == revision(target)) { "歌曲文件在读取期间发生变化，请重新读取。" }
@@ -49,8 +51,13 @@ internal class FileAudioMetadataStore : AudioMetadataStore {
         }
     }
 
-    private fun saveLocked(original: AudioMetadataSnapshot, edited: AudioMetadata): AudioMetadataSaved {
+    private fun saveLocked(original: AudioMetadataSnapshot, rawEdited: AudioMetadata): AudioMetadataSaved {
         val target = original.path
+        val normalizedChorus = if (rawEdited[AudioMetadataField.CHORUS] != original.metadata[AudioMetadataField.CHORUS]) {
+            TrackChorus.normalizeRange(rawEdited[AudioMetadataField.CHORUS])
+        } else rawEdited[AudioMetadataField.CHORUS]
+        val edited = if (normalizedChorus == rawEdited[AudioMetadataField.CHORUS]) rawEdited
+            else rawEdited.copy(fields = rawEdited.fields + (AudioMetadataField.CHORUS to normalizedChorus))
         require(edited != original.metadata) { "没有需要写入的修改。" }
         require(edited.lyrics.length <= 4_000_000) { "歌词过大，最多支持 400 万字符。" }
         ensureUnchanged(original)
@@ -70,7 +77,9 @@ internal class FileAudioMetadataStore : AudioMetadataStore {
             val changed = AudioMetadataField.entries.filter { edited[it] != original.metadata[it] }
             changed.forEach { field ->
                 val value = edited[field]
-                if (value.isEmpty()) tag.deleteField(field.key())
+                if (field == AudioMetadataField.CHORUS) {
+                    EmbeddedChorusTags.write(tag, value)
+                } else if (value.isEmpty()) tag.deleteField(field.key())
                 else {
                     val values = value.split('\n')
                     // Most jaudiotagger formats consume only the first vararg in setField.
@@ -128,6 +137,7 @@ internal class FileAudioMetadataStore : AudioMetadataStore {
         AudioMetadataField.LYRICIST -> FieldKey.LYRICIST
         AudioMetadataField.LANGUAGE -> FieldKey.LANGUAGE
         AudioMetadataField.COPYRIGHT -> FieldKey.COPYRIGHT
+        AudioMetadataField.CHORUS -> error("CHORUS uses EmbeddedChorusTags")
         AudioMetadataField.COMMENT -> FieldKey.COMMENT
     }
 

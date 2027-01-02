@@ -7,21 +7,35 @@ import dev.gaboron.spwlyrics.domain.MatchEngine
 import dev.gaboron.spwlyrics.domain.TrackChorus
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.provider.NeteaseMusicProvider
+import dev.gaboron.spwlyrics.storage.EmbeddedChorusTags
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 /**
- * Resolves optional song chorus timestamps from NetEase Cloud Music while enforcing
- * strict version matching against the local/playing track via [MatchEngine].
+ * Resolves optional song chorus timestamps from local embedded tags or NetEase Cloud Music
+ * while enforcing strict version matching against the local/playing track via [MatchEngine].
  */
 class ChorusResolver(
     private val netease: NeteaseMusicProvider,
     private val prepareQuery: (TrackQuery) -> TrackQuery = { it },
     private val searchBudgetMillis: Long = DEFAULT_SEARCH_BUDGET_MILLIS,
+    private val readLocalTag: (Path) -> TrackChorus? = EmbeddedChorusTags::readFromFile,
 ) {
-    fun resolve(query: TrackQuery, matchedCandidate: LyricsCandidate? = null): TrackChorus? {
+    fun resolve(
+        query: TrackQuery,
+        matchedCandidate: LyricsCandidate? = null,
+        includeLocalTag: Boolean = true,
+    ): TrackChorus? {
         val prepared = prepareQuery(query)
         val durationMs = prepared.durationMs
+
+        // Priority 0: embedded CHORUS tag in local audio file.
+        if (includeLocalTag && !prepared.isExternalPlayback && prepared.path.isNotBlank()) {
+            runCatching { Path.of(prepared.path) }.getOrNull()?.let(readLocalTag)?.let { embedded ->
+                validate(embedded, durationMs)?.let { return it }
+            }
+        }
 
         // Fast path 1: explicit NetEase song ID on the track query.
         extractNeteaseId(prepared.externalIds)?.let { id ->
@@ -75,6 +89,11 @@ class ChorusResolver(
             return null
         }
         return null
+    }
+
+    fun fetchCandidateChorus(candidate: LyricsCandidate, trackDurationMs: Long? = null): TrackChorus? {
+        if (candidate.source != LyricsSource.NETEASE) return null
+        return fetchValidChorus(candidate.remoteId, trackDurationMs ?: candidate.durationMs)
     }
 
     private fun fetchValidChorus(remoteId: String, trackDurationMs: Long?): TrackChorus? {

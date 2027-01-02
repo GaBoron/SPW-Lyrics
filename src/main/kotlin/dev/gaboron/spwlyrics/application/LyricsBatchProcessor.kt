@@ -1,6 +1,7 @@
 package dev.gaboron.spwlyrics.application
 
 import dev.gaboron.spwlyrics.diagnostics.PluginLog
+import dev.gaboron.spwlyrics.domain.AudioMetadataField
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.storage.LyricsCache
 import java.util.concurrent.CompletableFuture
@@ -160,6 +161,37 @@ internal class LyricsBatchProcessor(
         while (true) {
             val index = takeNext(expectedGeneration) ?: break
             val query = synchronized(lock) { items[index].query }
+            val chorusOnly = writeMetadata != null &&
+                writeMetadata.fields == setOf(AudioMetadataField.CHORUS) &&
+                !writeMetadata.lyrics && !writeMetadata.cover
+            if (chorusOnly) {
+                updateProgress(expectedGeneration, index, 0.5, "匹配副歌点", "正在获取并写入副歌点")
+                val metadata = runCatching { metadataWriter.writeChorusOnly(query, writeMetadata) }
+                synchronized(lock) {
+                    if (generation != expectedGeneration) return@synchronized
+                    items[index] = if (metadata.isSuccess) {
+                        LyricsBatchItem(
+                            query = query,
+                            state = LyricsBatchItemState.COMPLETED,
+                            progress = 1.0,
+                            stage = "处理完成",
+                            message = metadata.getOrNull().orEmpty(),
+                            metadataResult = metadata.getOrNull(),
+                        )
+                    } else {
+                        val failure = metadata.exceptionOrNull()
+                        PluginLog.warning("批量写入副歌点失败 序号=${index + 1}", failure)
+                        LyricsBatchItem(
+                            query = query,
+                            state = LyricsBatchItemState.FAILED,
+                            progress = 1.0,
+                            stage = "处理失败",
+                            message = failure?.message?.take(240) ?: "副歌点写入失败",
+                        )
+                    }
+                }
+                continue
+            }
             val outcome = runCatching { resolveShared(query, expectedGeneration, index, sharedResolutions) }
             val resolved = outcome.getOrNull()?.takeIf { it.selectionKey == resolver.selectionKey() && cache.getSelection(query) == null }
             if (resolved != null && isCurrent(expectedGeneration)) {

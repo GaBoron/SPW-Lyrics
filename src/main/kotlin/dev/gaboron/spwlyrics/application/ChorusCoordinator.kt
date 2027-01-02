@@ -32,6 +32,30 @@ class ChorusCoordinator(
     fun getCached(query: TrackQuery): TrackChorus? =
         if (closed) null else cache.getChorus(query)
 
+    fun resolveOnline(query: TrackQuery, matchedCandidate: LyricsCandidate? = null): TrackChorus? {
+        if (closed) return null
+        cache.getChorus(query)?.takeIf { it.source != LyricsSource.LOCAL }?.let { return it }
+        val resolved = resolver.resolve(query, matchedCandidate, includeLocalTag = false) ?: return null
+        if (!closed && cache.getChorus(query) == null) {
+            cache.putChorus(query, resolved)
+            onResolved(query, resolved)
+        }
+        return resolved
+    }
+
+    fun fetchCandidateChorus(candidate: LyricsCandidate, trackDurationMs: Long? = null): TrackChorus? =
+        if (closed) null else resolver.fetchCandidateChorus(candidate, trackDurationMs)
+
+    fun syncSavedLocal(query: TrackQuery, chorus: TrackChorus?) {
+        if (closed) return
+        if (chorus != null) {
+            cache.putChorus(query, chorus)
+            onResolved(query, chorus)
+        } else {
+            cache.removeChorus(query)
+        }
+    }
+
     fun ensure(query: TrackQuery, matchedCandidate: LyricsCandidate? = null): Future<*>? {
         if (closed) return null
         if (cache.getChorus(query) != null) return null

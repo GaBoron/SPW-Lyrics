@@ -11,7 +11,6 @@ import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.SaltTheme
 import com.moriafly.salt.ui.Text
 import dev.gaboron.spwlyrics.integration.composeui.DesktopButton
-import dev.gaboron.spwlyrics.integration.workspace.LyricsStatus
 
 @Composable
 internal fun MetadataCoverPanel(controller: MetadataEditorController) {
@@ -31,6 +30,5 @@ internal fun MetadataCoverPanel(controller: MetadataEditorController) {
                 Modifier.weight(1f).semantics { contentDescription = "恢复原封面" },
                 enabled = enabled && state.draft.artwork != state.loaded.metadata.artwork)
         }
-        LyricsStatus("JPEG / PNG，最多 20 MiB、2500 万像素。替换正面封面时保留其他图片；移除会清除全部内嵌图片。修改先记入草稿。")
     }
 }

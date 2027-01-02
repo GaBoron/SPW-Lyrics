@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.moriafly.salt.ui.*
 import dev.gaboron.spwlyrics.domain.AudioMetadataField
+import dev.gaboron.spwlyrics.domain.TrackChorus
 import dev.gaboron.spwlyrics.integration.workspace.*
 import dev.gaboron.spwlyrics.integration.composeui.DesktopField
 
@@ -24,7 +25,17 @@ internal fun MetadataFieldsPanel(controller: MetadataEditorController, modifier:
                 val multiple = field in listOf(AudioMetadataField.ARTIST, AudioMetadataField.ALBUM_ARTIST, AudioMetadataField.COMPOSER, AudioMetadataField.LYRICIST, AudioMetadataField.GENRE, AudioMetadataField.COMMENT)
                 MetadataImportValue(state.draft[field], state.importBefore?.get(field).orEmpty(),
                     state.importBefore != null, String::isBlank) { value ->
-                    if (multiple) MetadataTextArea(value, { controller.field(field, it) }, inputModifier,
+                    if (field == AudioMetadataField.CHORUS) {
+                        val (start, end) = TrackChorus.splitRaw(value)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            DesktopField(start, { controller.field(field, TrackChorus.joinRaw(it, end)) },
+                                Modifier.weight(1f).heightIn(min = 40.dp),
+                                enabled = state.loaded != null && !state.busy, placeholder = "开始 01:20.000")
+                            DesktopField(end, { controller.field(field, TrackChorus.joinRaw(start, it)) },
+                                Modifier.weight(1f).heightIn(min = 40.dp),
+                                enabled = state.loaded != null && !state.busy, placeholder = "结束 01:55.000")
+                        }
+                    } else if (multiple) MetadataTextArea(value, { controller.field(field, it) }, inputModifier,
                         enabled = state.loaded != null && !state.busy, placeholder = "填写${field.label}", growWithContent = true)
                     else DesktopField(value, { controller.field(field, it) }, inputModifier,
                         enabled = state.loaded != null && !state.busy, placeholder = "填写${field.label}")
@@ -38,9 +49,6 @@ internal fun MetadataFieldsPanel(controller: MetadataEditorController, modifier:
                 LyricsSourceArea(value, controller::lyrics, Modifier.fillMaxWidth().height(240.dp),
                     enabled = !state.busy, placeholder = "尚无内嵌歌词")
             }
-            LyricsStatus("手动修改会取消对应在线项目的勾选；再次勾选可用在线内容替换。")
         }
-        LyricsStatus("多值标签每行一个值。保存时保留未编辑的封面和其他标签；失败时恢复原文件。")
-        state.loaded?.path?.let { LyricsStatus(it.toString()) }
     }
 }

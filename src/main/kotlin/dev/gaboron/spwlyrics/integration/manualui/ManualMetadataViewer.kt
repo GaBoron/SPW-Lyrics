@@ -19,7 +19,10 @@ import dev.gaboron.spwlyrics.integration.tutorialui.tutorialTarget
 internal fun ManualMetadataViewer(state: ManualSearchState, maxBodyHeight: Dp, forceExpanded: Boolean = false) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val candidate = state.selected?.candidate
-    val groups = remember(candidate, state.lyricsMetadata) { ManualMetadataPresentation.groups(candidate, state.lyricsMetadata) }
+    val chorus = state.effectiveChorus
+    val groups = remember(candidate, state.lyricsMetadata, chorus) {
+        ManualMetadataPresentation.groups(candidate, state.lyricsMetadata, chorus)
+    }
     val count = groups.sumOf { it.entries.size }
     val scroll = rememberScrollState()
     LaunchedEffect(candidate?.source, candidate?.remoteId) { scroll.scrollTo(0) }

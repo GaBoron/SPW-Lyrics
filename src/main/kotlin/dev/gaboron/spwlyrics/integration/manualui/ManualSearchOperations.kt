@@ -9,6 +9,7 @@ import dev.gaboron.spwlyrics.domain.LyricsPreferences
 import dev.gaboron.spwlyrics.domain.LyricsSource
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsPlaybackContent
+import dev.gaboron.spwlyrics.domain.TrackChorus
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.domain.ProviderSearchStatus
 
@@ -34,5 +35,7 @@ internal interface ManualSearchOperations {
     fun delay(query: TrackQuery): Int
     fun setDelay(query: TrackQuery, delayMs: Int): Boolean
     fun metadata(candidate: LyricsCandidate): LyricsCandidate
+    fun chorus(query: TrackQuery): TrackChorus? = null
+    fun candidateChorus(candidate: LyricsCandidate, durationMs: Long?): TrackChorus? = null
     fun editMetadata(query: TrackQuery, candidate: LyricsCandidate, document: LyricsDocument?, preserveDraft: Boolean)
 }

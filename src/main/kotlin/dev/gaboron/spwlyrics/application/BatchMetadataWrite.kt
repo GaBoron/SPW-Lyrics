@@ -5,8 +5,10 @@ import dev.gaboron.spwlyrics.codec.MetadataLyricsFormat
 import dev.gaboron.spwlyrics.codec.selectParts
 import dev.gaboron.spwlyrics.domain.AudioMetadataField
 import dev.gaboron.spwlyrics.domain.LyricLine
+import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsPart
 import dev.gaboron.spwlyrics.domain.OnlineMetadataImport
+import dev.gaboron.spwlyrics.domain.TrackChorus
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.domain.availableParts
 import dev.gaboron.spwlyrics.storage.AudioMetadataSnapshot
@@ -31,6 +33,7 @@ internal class BatchMetadataWriter(
     private val store: AudioMetadataStore = FileAudioMetadataStore(),
     private val artwork: OnlineArtworkImport = OnlineArtworkImport(),
     private val afterLyricsSaved: (AudioMetadataSnapshot) -> Unit = {},
+    private val resolveChorus: (TrackQuery, LyricsCandidate?) -> TrackChorus? = { _, _ -> null },
 ) {
     fun write(query: TrackQuery, resolved: ResolvedLyrics, options: BatchMetadataOptions): String {
         val original = store.read(Path.of(query.path))
@@ -48,7 +51,13 @@ internal class BatchMetadataWriter(
         } else null
         val missingLyrics = if (lyrics && lyricsText == null) "来源未提供所选歌词内容，已保留原歌词。" else ""
 
-        val candidate = if (fields.isNotEmpty() || cover) resolver.metadata(resolved.candidate) else resolved.candidate
+        val nonChorusFields = fields - AudioMetadataField.CHORUS
+        var candidate = if (nonChorusFields.isNotEmpty() || cover) resolver.metadata(resolved.candidate) else resolved.candidate
+        if (AudioMetadataField.CHORUS in fields) {
+            resolveChorus(query, candidate)?.let { chorus ->
+                candidate = candidate.copy(metadata = candidate.metadata + ("chorus" to listOf(chorus.formatRange())))
+            }
+        }
         var pending = OnlineMetadataImport.from(candidate).copy(
             selected = fields, coverSelected = cover, lyricsSelected = lyrics, lyricsText = lyricsText,
         )
@@ -64,5 +73,19 @@ internal class BatchMetadataWriter(
                 ?.let { "歌词已写入，但播放刷新失败，请切歌后重试。" }.orEmpty()
         } else ""
         return "已写入元数据。${saved.notice}$missingLyrics$refreshNotice"
+    }
+
+    fun writeChorusOnly(query: TrackQuery, options: BatchMetadataOptions): String {
+        val original = store.read(Path.of(query.path))
+        if (options.fillMissing && original.metadata[AudioMetadataField.CHORUS].isNotBlank()) {
+            return "已有所选数据，无需补充"
+        }
+        val chorus = resolveChorus(query, null) ?: return "未找到可靠匹配的副歌点"
+        val edited = original.metadata.copy(
+            fields = original.metadata.fields + (AudioMetadataField.CHORUS to chorus.formatRange()),
+        )
+        if (edited == original.metadata) return "已有所选数据，无需补充"
+        val saved = store.save(original, edited)
+        return "已写入副歌点。${saved.notice}"
     }
 }

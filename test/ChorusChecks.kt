@@ -13,15 +13,23 @@ import dev.gaboron.spwlyrics.domain.TrackQuery
 import dev.gaboron.spwlyrics.integration.CurrentLyricsBridge
 import dev.gaboron.spwlyrics.integration.CurrentLyricsState
 import dev.gaboron.spwlyrics.integration.LocalApiAdapter
+import dev.gaboron.spwlyrics.integration.manualui.ManualMetadataPresentation
 import dev.gaboron.spwlyrics.localapi.LocalApiChorus
 import dev.gaboron.spwlyrics.localapi.LocalApiJson
 import dev.gaboron.spwlyrics.localapi.LocalApiSnapshot
 import dev.gaboron.spwlyrics.provider.NeteaseMusicProvider
 import dev.gaboron.spwlyrics.provider.ProviderHttp
 import dev.gaboron.spwlyrics.storage.CHORUS_CACHE_FILE_NAME
+import dev.gaboron.spwlyrics.storage.EmbeddedChorusTags
 import dev.gaboron.spwlyrics.storage.FileChorusCache
 import dev.gaboron.spwlyrics.storage.FileLyricsCache
 import io.github.gaboron.spwhooks.lyrics.HostPlaybackClock
+import org.jaudiotagger.tag.id3.ID3v24Frame
+import org.jaudiotagger.tag.id3.ID3v24Tag
+import org.jaudiotagger.tag.id3.framebody.FrameBodyTXXX
+import org.jaudiotagger.tag.mp4.Mp4Tag
+import org.jaudiotagger.tag.mp4.field.Mp4TagReverseDnsField
+import org.jaudiotagger.tag.vorbiscomment.VorbisCommentTag
 import java.nio.file.Files
 import java.time.Clock
 import java.time.Duration
@@ -46,6 +54,8 @@ object ChorusChecks {
         independentCacheChecks()
         coordinatorChecks()
         apiExposureChecks()
+        formattingAndTagChecks()
+        manualMetadataDisplayChecks()
     }
 
     private fun providerParsingChecks() {
@@ -294,5 +304,53 @@ object ChorusChecks {
         } finally {
             bridge.close()
         }
+    }
+
+    private fun formattingAndTagChecks() {
+        val chorus = TrackChorus(80_615L, 115_684L, LyricsSource.NETEASE, "1901371647")
+        check(chorus.formatRange() == "01:20.615 - 01:55.684")
+        check(TrackChorus.parseRange("01:20.615 - 01:55.684")?.let { it.startMs == 80_615L && it.endMs == 115_684L } == true)
+        check(TrackChorus.parseRange("80615~115684")?.let { it.startMs == 80_615L && it.endMs == 115_684L } == true)
+        check(TrackChorus.parseRange("02:00.000 - 01:00.000") == null)
+        check(TrackChorus.normalizeRange("80615 - 115684") == "01:20.615 - 01:55.684")
+        check(TrackChorus.normalizeRange("   ") == "")
+        check(runCatching { TrackChorus.normalizeRange("invalid") }.isFailure)
+        check(TrackChorus.splitRaw("01:20.615 - 01:55.684") == ("01:20.615" to "01:55.684"))
+        check(TrackChorus.joinRaw("", "") == "")
+
+        // ID3v24 preserves unrelated TXXX frames while updating/removing CHORUS.
+        val id3 = ID3v24Tag()
+        id3.addField(ID3v24Frame("TXXX").apply { body = FrameBodyTXXX(3, "REPLAYGAIN_TRACK_GAIN", "-6.5 dB") })
+        EmbeddedChorusTags.write(id3, "01:20.615 - 01:55.684")
+        check(EmbeddedChorusTags.read(id3) == "01:20.615 - 01:55.684")
+        check(id3.getFields("TXXX").size == 2)
+        EmbeddedChorusTags.write(id3, "")
+        check(EmbeddedChorusTags.read(id3).isEmpty())
+        check(id3.getFields("TXXX").size == 1)
+
+        // VorbisComment round-trip.
+        val vorbis = VorbisCommentTag()
+        EmbeddedChorusTags.write(vorbis, "00:45.000 - 01:15.000")
+        check(EmbeddedChorusTags.read(vorbis) == "00:45.000 - 01:15.000")
+        EmbeddedChorusTags.write(vorbis, "")
+        check(EmbeddedChorusTags.read(vorbis).isEmpty())
+
+        // MP4 reverse-DNS preserves unrelated custom atoms.
+        val mp4 = Mp4Tag()
+        mp4.addField(Mp4TagReverseDnsField(Mp4TagReverseDnsField.IDENTIFIER, "com.apple.iTunes", "iTunNORM", "abc"))
+        EmbeddedChorusTags.write(mp4, "01:00.000 - 01:30.000")
+        check(EmbeddedChorusTags.read(mp4) == "01:00.000 - 01:30.000")
+        check(mp4.getFields(Mp4TagReverseDnsField.IDENTIFIER).size == 2)
+        EmbeddedChorusTags.write(mp4, "")
+        check(EmbeddedChorusTags.read(mp4).isEmpty())
+        check(mp4.getFields(Mp4TagReverseDnsField.IDENTIFIER).size == 1)
+    }
+
+    private fun manualMetadataDisplayChecks() {
+        val qqCandidate = LyricsCandidate(LyricsSource.QQ, "qq-1", "Song", listOf("Singer"), "Album", durationMs = 200_000L)
+        val chorus = TrackChorus(80_615L, 115_684L, LyricsSource.NETEASE, "1901371647")
+        val groups = ManualMetadataPresentation.groups(qqCandidate, emptyMap(), chorus)
+        val songEntries = groups.first { it.title == "歌曲信息" }.entries
+        check(("副歌点" to "01:20.615 - 01:55.684") in songEntries)
     }
 }
