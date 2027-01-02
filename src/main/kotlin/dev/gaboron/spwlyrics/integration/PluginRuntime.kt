@@ -8,6 +8,8 @@ import com.xuncorp.spw.workshop.api.UnstableSpwWorkshopApi
 import com.xuncorp.spw.workshop.api.WorkshopApi
 import com.xuncorp.spw.workshop.api.PluginPermissionDeniedException
 import dev.gaboron.spwlyrics.application.AutomaticReplacementPolicy
+import dev.gaboron.spwlyrics.application.ChorusCoordinator
+import dev.gaboron.spwlyrics.application.ChorusResolver
 import dev.gaboron.spwlyrics.application.LyricsLoadPhase
 import dev.gaboron.spwlyrics.application.LyricsLoadCoordinator
 import dev.gaboron.spwlyrics.application.LyricsBatchProcessor
@@ -43,6 +45,7 @@ import dev.gaboron.spwlyrics.provider.UnisonProvider
 import dev.gaboron.spwlyrics.provider.AppleMusicProvider
 import dev.gaboron.spwlyrics.provider.LrcShareProvider
 import dev.gaboron.spwlyrics.provider.MusicBrainzProvider
+import dev.gaboron.spwlyrics.storage.FileChorusCache
 import dev.gaboron.spwlyrics.storage.FileLyricsCache
 import dev.gaboron.spwlyrics.integration.generationengine.GenerationEngine
 import dev.gaboron.spwlyrics.integration.generationui.GenerationController
@@ -133,6 +136,8 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         Thread(task, "spw-lyrics-maintenance").apply { isDaemon = true }
     }
     @Volatile private var coordinator: LyricsLoadCoordinator? = null
+    @Volatile private var chorusCoordinator: ChorusCoordinator? = null
+    @Volatile private var lyricsCache: FileLyricsCache? = null
     @Volatile private var startupRecovery: LyricsStartupRecovery? = null
     @Volatile private var batchProcessor: LyricsBatchProcessor? = null
     @Volatile private var precache: LyricsPrecache? = null
@@ -167,6 +172,8 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         val (cache, delays) = performance.measure(Operation.STORAGE) {
             FileLyricsCache(cacheDirectory) to FileLyricsDelaySettings(root.resolve("歌词延迟"))
         }
+        lyricsCache = cache
+        val chorusCache = FileChorusCache(cacheDirectory)
         val uiState by lazy { LyricsUiStateStore(root.resolve("界面状态.properties")) }
         resetTutorialState = { uiState.resetTutorials() }
         cacheFolderOpener = CacheFolderOpener(cacheDirectory)
@@ -184,6 +191,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         }) }
         val defaultContentMode = { settings?.defaultLyricsContent() ?: LyricsContentMode.DEFAULT }
         val http = performance.measure(Operation.HTTP) { ProviderHttpClient() }
+        val neteaseProvider = performance.measure(Operation.NETEASE) { NeteaseMusicProvider(http) }
         val providers = performance.measure(Operation.PROVIDERS) {
             listOf(
                 performance.measure(Operation.AMLL) {
@@ -206,7 +214,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                 },
                 performance.measure(Operation.KUGOU) { KugouMusicProvider(http) },
                 performance.measure(Operation.UNISON) { UnisonProvider(http) },
-                performance.measure(Operation.NETEASE) { NeteaseMusicProvider(http) },
+                neteaseProvider,
                 performance.measure(Operation.SODA) { SodaMusicProvider(http) },
                 performance.measure(Operation.KUWO) { KuwoMusicProvider(http) },
                 performance.measure(Operation.APPLE) { AppleMusicProvider(http) },
@@ -221,6 +229,15 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                 performance.measure(Operation.LOCAL) { LocalLyricsProvider() },
             )
         }
+        chorusCoordinator = ChorusCoordinator(
+            cache = chorusCache,
+            resolver = ChorusResolver(neteaseProvider, prepareQuery = libraryTracks::prepare),
+            onResolved = { resolvedQuery, _ ->
+                if (!closed && isCurrentTrack(resolvedQuery)) {
+                    localApiService?.notifyStateChanged()
+                }
+            },
+        )
         val resolver = performance.measure(Operation.RESOLVER) {
             LyricsResolver(providers, preferences = { settings?.lyricsPreferences() ?: dev.gaboron.spwlyrics.domain.LyricsPreferences() })
         }
@@ -327,7 +344,10 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             override fun inspect(candidates: List<LyricsCandidate>, report: (LyricsCandidate) -> Unit) = resolver.inspectManual(candidates, report)
             override fun apply(query: TrackQuery, candidate: LyricsCandidate, content: LyricsPlaybackContent) =
                 (isCurrentTrack(query) && coordinator?.applyManual(query, candidate, content) == true).also {
-                    if (it) localApiService?.notifyStateChanged()
+                    if (it) {
+                        if (candidate.source == LyricsSource.NETEASE) chorusCoordinator?.ensure(query, candidate)
+                        localApiService?.notifyStateChanged()
+                    }
                 }
             override fun useLocal(query: TrackQuery) = (isCurrentTrack(query) && coordinator?.useLocal(query) == true).also {
                 if (it) localApiService?.notifyStateChanged()
@@ -403,6 +423,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                 }?.let(::originalExternalLyrics)
                 else localTtmlLyrics.original(query.path, embedded)
             },
+            chorus = { query -> chorusCoordinator?.getCached(query) },
         )
         currentLyricsApi = CurrentLyricsBridge(
             state = sharedLyricsState,
@@ -485,6 +506,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
                         val phase = if (policy == AutomaticReplacementPolicy.WHEN_LOCAL_MISSING && missing)
                             LyricsLoadPhase.AFTER_LOCAL_MISSING else LyricsLoadPhase.BEFORE_LOCAL
                         coordinator?.onLoad(host, phase, policy)
+                        chorusCoordinator?.ensure(host, cache.getLyrics(host)?.candidate)
                     }
                 }
                 if (next != null) hostRestorePending = false
@@ -639,7 +661,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         cacheWorker.shutdownNow()
         maintenance.shutdownNow()
         val resources = listOfNotNull(localApiService, currentLyricsApi, hostUi, workspace, lyricGeneration, settings, batchProcessor, precache,
-            coordinator)
+            chorusCoordinator, coordinator)
         if (dev.gaboron.spwlyrics.localapi.LocalApiSettings.activeService === localApiService) {
             dev.gaboron.spwlyrics.localapi.LocalApiSettings.activeService = null
         }
@@ -655,6 +677,8 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
         settings = null
         batchProcessor = null
         precache = null
+        chorusCoordinator = null
+        lyricsCache = null
         coordinator = null
         resources.forEach { resource ->
             runCatching { resource.close() }.onFailure {
@@ -684,6 +708,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             startupRecovery?.beforeLoadCompleted(query)
         }
         precache?.trackChanged(query)
+        chorusCoordinator?.ensure(query, lyricsCache?.getLyrics(query)?.candidate)
         localApiService?.notifyStateChanged()
         return result
     }
@@ -698,6 +723,7 @@ private class PluginRuntimeSession(private val pluginVersion: String) : AutoClos
             localEmbedded = { original })
         if (policy == AutomaticReplacementPolicy.WHEN_LOCAL_MISSING && original == null)
             coordinator?.onLoad(query, LyricsLoadPhase.AFTER_LOCAL_MISSING, policy)
+        chorusCoordinator?.ensure(query, lyricsCache?.getLyrics(query)?.candidate)
         localApiService?.notifyStateChanged()
     }
 

@@ -38,7 +38,16 @@ public final class CurrentLyrics {
         public boolean available() { return status.equals("ready") || status.equals("empty"); }
     }
 
-    public record Snapshot(Identity identity, long revision, Track track, Lyrics lyrics, long updatedAtNanos) {}
+    /** Optional chorus (highlight) time range in milliseconds (-1 when unavailable). */
+    public record Chorus(long startMs, long endMs, String source) {
+        public boolean available() { return startMs >= 0 && endMs > startMs; }
+    }
+
+    public record Snapshot(Identity identity, long revision, Track track, Lyrics lyrics, long updatedAtNanos, Chorus chorus) {
+        public Snapshot(Identity identity, long revision, Track track, Lyrics lyrics, long updatedAtNanos) {
+            this(identity, revision, track, lyrics, updatedAtNanos, new Chorus(-1, -1, ""));
+        }
+    }
 
     /** Null means no active endpoint/current song or an inconsistent read. Discard any older result. */
     public static Snapshot read() {
@@ -58,7 +67,8 @@ public final class CurrentLyrics {
                 text(data, "format"), text(data, "ttml"), text(data, "spl"), number(data, "offsetMs"),
                 number(data, "trackOffsetMs"), number(data, "sourceOffsetMs"), text(data, "status"),
                 Boolean.TRUE.equals(data.get("updating")), lines(data));
-            return new Snapshot(identity, number(data, "revision"), track, lyrics, number(data, "updatedAtNanos"));
+            Chorus chorus = new Chorus(number(data, "chorusStartMs", -1), number(data, "chorusEndMs", -1), text(data, "chorusSource"));
+            return new Snapshot(identity, number(data, "revision"), track, lyrics, number(data, "updatedAtNanos"), chorus);
         } catch (Exception | LinkageError unavailable) {
             return null;
         }
@@ -99,7 +109,11 @@ public final class CurrentLyrics {
     }
 
     private static long number(CompositeData data, String key) {
-        return data.containsKey(key) && data.get(key) instanceof Number value ? value.longValue() : 0;
+        return number(data, key, 0);
+    }
+
+    private static long number(CompositeData data, String key, long fallback) {
+        return data.containsKey(key) && data.get(key) instanceof Number value ? value.longValue() : fallback;
     }
 
     private static ObjectName name() {

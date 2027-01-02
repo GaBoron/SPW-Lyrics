@@ -137,6 +137,11 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
     "trackOffsetMs": 200,
     "sourceOffsetMs": 0
   },
+  "chorus": {
+    "startMs": 80615,
+    "endMs": 115684,
+    "source": "NETEASE"
+  },
   "emittedAtMs": 1766566104000
 }
 ```
@@ -182,6 +187,7 @@ curl.exe -N -H "Authorization: Bearer $token" "$base/v1/events"
 | `lyrics.spl` | `string` | SPW 编码歌词（逐字扩展 LRC / 普通 LRC / 纯文本），未叠加本接口偏移 |
 | `lyrics.offsetMs` | `long` | 生效偏移（`trackOffsetMs + sourceOffsetMs`，限制在 ±600000 ms）；**正值表示延后显示** |
 | `lyrics.trackOffsetMs` / `sourceOffsetMs` | `long` | 单曲设置偏移与外部来源偏移分量 |
+| `chorus` | `object \| null` | 可选的歌曲副歌起止时间元数据（`startMs`、`endMs`、`source`），未匹配或不可用时为 `null` |
 | `emittedAtMs` | `long` | 生成本快照时的 Unix 毫秒时间戳 |
 
 ### `lyrics.status` 与状态处理

@@ -109,6 +109,9 @@ internal class CurrentLyricsBridge(
             "status" to snapshot.jmxStatus,
             "updating" to snapshot.updating,
             "updatedAtNanos" to snapshot.updatedAtNanos,
+            "chorusStartMs" to (snapshot.chorus?.startMs ?: -1L),
+            "chorusEndMs" to (snapshot.chorus?.endMs ?: -1L),
+            "chorusSource" to (snapshot.chorus?.source?.name ?: ""),
         )
         val keys = fields.keys.toTypedArray()
         val types = fields.values.map { field ->

@@ -57,7 +57,7 @@ internal class ReadableCacheLayout(private val root: Path) {
             return name == "歌词" || name == "索引" || name == "手动匹配"
         }
         if (!attrs.isRegularFile) return true
-        if (name == "手动匹配.json" || name == "宿主Hook.properties" || name == "缓存说明.txt") return true
+        if (name == "手动匹配.json" || name == CHORUS_CACHE_FILE_NAME || name == "宿主Hook.properties" || name == "缓存说明.txt") return true
         if (name.endsWith(".tmp") && !attrs.lastModifiedTime().toInstant().isBefore(staleBefore)) return true
         return false
     }
@@ -224,6 +224,7 @@ internal class ReadableCacheLayout(private val root: Path) {
             SPW Lyrics 缓存目录
 
             “歌词”保存自动及手动加载的歌词，按“曲名-歌手-7位哈希.json”命名，删除后会在下次播放时重新获取。
+            “副歌.json”保存歌曲副歌起止时间等独立可选元数据，删除后会在下次播放时重新获取。
             “手动匹配.json”保存手动选择的歌词来源、本地歌词锁定等用户记录，不受缓存过期清理影响；删除后会恢复自动匹配。
             “索引”保存 AMLL、LunaBeat、LrcShare 等词源的本地索引与目录，由插件自动更新，删除后会重新下载。
             “宿主Hook.properties”保存宿主页面入口定位缓存，删除后会在下次启用插件时重新生成。

@@ -5,6 +5,7 @@ import dev.gaboron.spwlyrics.codec.SpwLyricsEncoder
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsQuality
 import dev.gaboron.spwlyrics.domain.LyricsSource
+import dev.gaboron.spwlyrics.domain.TrackChorus
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import java.util.UUID
 
@@ -39,6 +40,7 @@ internal data class CurrentLyricsSnapshot(
     val localStatus: String,
     val updating: Boolean,
     val updatedAtNanos: Long,
+    val chorus: TrackChorus? = null,
 )
 
 /** Wrapper carrying session/revision even when playback is stopped and no track is active. */
@@ -54,8 +56,14 @@ internal class CurrentLyricsState(
     private val current: () -> TrackQuery?,
     private val selection: () -> CurrentLyricsSelection?,
     private val original: (TrackQuery, Boolean) -> LyricsDocument?,
+    private val chorus: (TrackQuery) -> TrackChorus? = { null },
 ) {
-    private data class View(val query: TrackQuery, val selected: CurrentLyricsSelection?, val document: LyricsDocument?)
+    private data class View(
+        val query: TrackQuery,
+        val selected: CurrentLyricsSelection?,
+        val document: LyricsDocument?,
+        val chorus: TrackChorus?,
+    )
     private data class Identity(val query: TrackQuery, val generation: Long)
 
     private val lock = Any()
@@ -128,8 +136,9 @@ internal class CurrentLyricsState(
             val document = if (selected?.followingHost == true || externalOriginal) {
                 original(query, selected.embedded)
             } else selected?.document
+            val trackChorus = runCatching { chorus(query) }.getOrNull()
             if (sameTrack(query, current()) && selection()?.takeIf { sameTrack(it.query, query) } == selected && !closed) {
-                return View(query, selected, document)
+                return View(query, selected, document, trackChorus)
             }
         }
         null
@@ -204,6 +213,7 @@ internal class CurrentLyricsState(
             localStatus = localStatus,
             updating = selected?.updating == true,
             updatedAtNanos = System.nanoTime(),
+            chorus = value.chorus,
         )
     }
 

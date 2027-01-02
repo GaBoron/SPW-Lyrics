@@ -8,6 +8,7 @@ import dev.gaboron.spwlyrics.domain.LyricsCandidate
 import dev.gaboron.spwlyrics.domain.LyricsDocument
 import dev.gaboron.spwlyrics.domain.LyricsQuality
 import dev.gaboron.spwlyrics.domain.LyricsSource
+import dev.gaboron.spwlyrics.domain.TrackChorus
 import dev.gaboron.spwlyrics.domain.TrackQuery
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -83,6 +84,36 @@ class NeteaseMusicProvider(private val http: ProviderHttp) : LyricsProvider {
         runCatching { fetchEapi(candidate) }.getOrNull()
             ?: runCatching { fetchFallback(candidate) }.getOrNull()
 
+    fun fetchChorus(remoteId: String): TrackChorus? =
+        fetchChorusBatch(listOf(remoteId))[remoteId.trim()]
+
+    fun fetchChorusBatch(remoteIds: List<String>): Map<String, TrackChorus> {
+        val validIds = remoteIds.mapNotNull { raw ->
+            raw.trim().toLongOrNull()?.takeIf { it > 0L }?.toString()
+        }.distinct()
+        if (validIds.isEmpty()) return emptyMap()
+        val response = http.postForm(
+            CHORUS_URL,
+            mapOf("ids" to "[${validIds.joinToString(",")}]"),
+            HEADERS,
+        )
+        val root = providerJson.parseToJsonElement(response) as JsonObject
+        check(root.long("code") == 200L) { "网易云副歌接口返回错误" }
+        val entries = root.array("chorus") ?: root.array("data") ?: return emptyMap()
+        val result = LinkedHashMap<String, TrackChorus>()
+        for (element in entries) {
+            val item = element.asObject() ?: continue
+            val id = item.long("id")?.takeIf { it > 0L }?.toString()
+                ?: item.string("id")?.trim()?.takeIf { it.toLongOrNull()?.let { n -> n > 0L } == true }
+                ?: continue
+            val startMs = item.long("startTime") ?: continue
+            val endMs = item.long("endTime") ?: continue
+            if (startMs < 0L || endMs <= startMs) continue
+            result.putIfAbsent(id, TrackChorus(startMs = startMs, endMs = endMs, source = source, remoteId = id))
+        }
+        return result
+    }
+
     private fun fetchEapi(candidate: LyricsCandidate): LyricsDocument? {
         val data = linkedMapOf(
             "id" to candidate.remoteId, "cp" to "false", "lv" to "-1", "kv" to "-1", "tv" to "-1",
@@ -133,6 +164,7 @@ class NeteaseMusicProvider(private val http: ProviderHttp) : LyricsProvider {
         private val SEARCH_URLS = listOf(CLOUD_SEARCH_URL, LEGACY_SEARCH_URL)
         const val LYRIC_URL = "https://interface3.music.163.com/eapi/song/lyric/v1"
         const val FALLBACK_LYRIC_URL = "https://music.163.com/api/song/lyric"
+        const val CHORUS_URL = "https://music.163.com/api/song/chorus"
         val HEADERS = mapOf("Referer" to "https://music.163.com/")
     }
 }

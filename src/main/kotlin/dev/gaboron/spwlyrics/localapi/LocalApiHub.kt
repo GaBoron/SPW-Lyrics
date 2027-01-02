@@ -403,6 +403,7 @@ internal class LocalApiHub(
         track = source.track,
         playback = playback.toDto(),
         lyrics = source.lyrics,
+        chorus = source.chorus,
         emittedAtMs = emittedAtMs,
     )
 

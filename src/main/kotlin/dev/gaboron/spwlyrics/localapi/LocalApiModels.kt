@@ -57,6 +57,13 @@ internal data class LocalApiLyrics(
 )
 
 @Serializable
+internal data class LocalApiChorus(
+    val startMs: Long,
+    val endMs: Long,
+    val source: String,
+)
+
+@Serializable
 internal data class LocalApiSnapshot(
     val protocolVersion: Int = LOCAL_API_PROTOCOL_VERSION,
     val sessionId: String,
@@ -67,6 +74,7 @@ internal data class LocalApiSnapshot(
     val track: LocalApiTrack?,
     val playback: LocalApiPlayback,
     val lyrics: LocalApiLyrics,
+    val chorus: LocalApiChorus? = null,
     val emittedAtMs: Long,
 )
 
@@ -105,6 +113,7 @@ internal data class LocalApiSourceSnapshot(
     val active: Boolean,
     val track: LocalApiTrack?,
     val lyrics: LocalApiLyrics,
+    val chorus: LocalApiChorus? = null,
 ) {
     companion object {
         fun stopped(sessionId: String, revision: Long, trackRevision: Long): LocalApiSourceSnapshot =

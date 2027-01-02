@@ -16,6 +16,7 @@ object RegressionChecks {
     @JvmStatic fun main(args: Array<String>) {
         PluginLogChecks.run()
         LocalApiChecks.run()
+        ChorusChecks.run()
         externalRecording()
         AmllCompetitionChecks.run()
         LyricsRankingChecks.run()

@@ -3,6 +3,7 @@ package dev.gaboron.spwlyrics.integration
 import io.github.gaboron.spwhooks.lyrics.HostPlaybackClock
 
 import com.xuncorp.spw.workshop.api.PlaybackExtensionPoint
+import dev.gaboron.spwlyrics.localapi.LocalApiChorus
 import dev.gaboron.spwlyrics.localapi.LocalApiLyrics
 import dev.gaboron.spwlyrics.localapi.LocalApiPlaybackSample
 import dev.gaboron.spwlyrics.localapi.LocalApiSourceSnapshot
@@ -71,6 +72,7 @@ internal class LocalApiAdapter(
             trackOffsetMs = snap.trackOffsetMs,
             sourceOffsetMs = snap.sourceOffsetMs,
         )
+        val chorus = snap.chorus?.let { LocalApiChorus(it.startMs, it.endMs, it.source.name) }
         // Only expose the opaque SHA-256 trackKey; never include paths, trackId, playbackUri, or objectName.
         return LocalApiSourceSnapshot(
             sessionId = snap.sessionId,
@@ -80,6 +82,7 @@ internal class LocalApiAdapter(
             active = true,
             track = track,
             lyrics = lyrics,
+            chorus = chorus,
         )
     }
 

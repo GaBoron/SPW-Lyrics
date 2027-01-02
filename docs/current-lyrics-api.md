@@ -108,6 +108,8 @@ helper 不创建线程、不缓存结果。调用方可在现有歌曲／歌词�
 | `trackOffsetMs`、`sourceOffsetMs` | `Long`，单曲设置与外部原始来源的偏移分量 |
 | `status`、`updating` | `String`、`Boolean`，见上表 |
 | `updatedAtNanos` | `Long`，这次快照变化的同 JVM 单调时刻，不是租约 |
+| `chorusStartMs`、`chorusEndMs` | `Long`，可选副歌起止时间（毫秒），未获取或不可用时为 `-1` |
+| `chorusSource` | `String`，副歌时间来源标识（如 `NETEASE`），不可用时为空 |
 
 ### 结构化歌词行
 
@@ -120,7 +122,7 @@ helper 不创建线程、不缓存结果。调用方可在现有歌曲／歌词�
 | `background` | `Boolean` | 是否为背景人声 |
 | `agent` | `String` | 声部标识 |
 
-旧调用方按字段名读取时可安全忽略 `lines`。
+旧调用方按字段名读取时可安全忽略 `lines` 与副歌字段；使用 `CurrentLyrics.java` 时可通过 `snapshot.chorus()` 读取（`chorus.available()` 判断是否有效）。副歌时间作为独立可选元数据在后台异步解析并缓存，就绪后会递增 `revision`（不改变 `trackRevision`）。
 
 切歌会改变身份令牌，包括经过加载回调的 A → B → A；元数据变化也可能使旧令牌失效。不要用 `trackKey` 单独判断异步工作的有效性。保存过的 `CompositeData`／Java record 是历史快照，调用方仍需继续读取以获知撤回或停用。
 
