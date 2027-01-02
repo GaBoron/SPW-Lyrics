@@ -2,7 +2,7 @@
 
 ## 先确认改动属于哪一层
 
-SPW 是运行插件的程序，也称宿主。优先使用公开的 Workshop API。需要定位宿主内部方法时，由 [SPW Hook Helper](https://github.com/GaBoron/SPW-Hook-Helper) 解析、校验和测试，插件负责权限、界面与回调。宿主内部名称变化时，先查 Helper 的兼容性。
+SPW 是运行插件的程序，也称宿主。优先使用公开的 Workshop API。需要定位宿主内部方法时，由 [SPW Hook Helper](https://github.com/GaBoron/SPW-ModKit) 解析、校验和测试，插件负责权限、界面与回调。宿主内部名称变化时，先查 Helper 的兼容性。
 
 Gradle 按 `gradle.properties` 中的 `spwHookHelperVersion` 获取对应发布包。`verifyEmbeddedHooks` 检查版本，编译时把 Helper 类嵌入插件。用户无需单独安装它。
 
@@ -10,7 +10,7 @@ Gradle 按 `gradle.properties` 中的 `spwHookHelperVersion` 获取对应发布�
 在本机 Gradle 用户目录的 `gradle.properties` 中设置 `spwHookHelperLocalDir`，也可以用环境变量 `SPW_HOOK_HELPER_LOCAL_DIR`。临时联调可执行以下命令。
 
 ```powershell
-.\gradlew.bat test plugin --no-daemon "-PspwHookHelperLocalDir=../SPW Hook Helper"
+.\gradlew.bat test plugin --no-daemon "-PspwHookHelperLocalDir=../SPW ModKit"
 ```
 
 目录应包含 `settings.gradle.kts`。`CI=true` 或 `-Prelease=true` 时自动禁用覆盖。也可传 `-PspwHookHelperDisableLocalOverride=true` 对照发布包验证。
